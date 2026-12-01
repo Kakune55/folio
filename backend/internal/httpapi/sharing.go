@@ -202,7 +202,7 @@ func (a *api) registerSharing(mux *http.ServeMux) {
 		case "metadata":
 			writeJSON(w, 200, file.Metadata)
 		case "content":
-			if file.Metadata.Viewer != "text" && file.Metadata.Viewer != "markdown" {
+			if file.Metadata.Viewer != "text" && file.Metadata.Viewer != "markdown" && file.Metadata.Viewer != "table" {
 				writeError(w, 415, "unsupported_file_type", "此文件仅支持下载或附件预览", nil)
 				return
 			}

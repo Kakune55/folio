@@ -106,7 +106,7 @@ func (s *Store) ImportBundle(directory string, files []BundleFile) (string, erro
 				limit = min(limit, s.limits.Image)
 			case "pdf":
 				limit = min(limit, s.limits.PDF)
-			case "markdown", "text":
+			case "markdown", "text", "table":
 				limit = min(limit, s.limits.Text)
 			}
 		}

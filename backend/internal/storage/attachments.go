@@ -43,6 +43,23 @@ func (s *Store) SetLimits(limits Limits) error {
 	return nil
 }
 func (s *Store) Limits() Limits { s.mu.Lock(); defer s.mu.Unlock(); return s.limits }
+func canSniffPreview(ext string) bool {
+	return ext != ".svg" && ext != ".html" && ext != ".htm" && ext != ".csv" && ext != ".tsv"
+}
+
+func setTextMetadata(m *Metadata, ext string) {
+	switch ext {
+	case ".csv":
+		m.Viewer, m.MediaType = "table", "text/csv"
+	case ".tsv":
+		m.Viewer, m.MediaType = "table", "text/tab-separated-values"
+	case ".md", ".markdown":
+		m.Viewer, m.MediaType = "markdown", "text/markdown"
+	default:
+		m.Viewer, m.MediaType = "text", "text/plain"
+	}
+}
+
 func imageType(data []byte) string {
 	media := http.DetectContentType(data)
 	switch media {
@@ -64,7 +81,7 @@ func (s *Store) metadata(file *os.File, name string, limits Limits) (*Metadata, 
 	header = header[:n]
 	result := &Metadata{Path: name, Size: info.Size(), MediaType: "application/octet-stream", Viewer: "binary", Mtime: info.ModTime().UTC().Format("2006-01-02T15:04:05.999999999Z07:00")}
 	ext := strings.ToLower(path.Ext(name))
-	if media := imageType(header); media != "" && ext != ".svg" && ext != ".html" && ext != ".htm" && info.Size() <= limits.Image {
+	if media := imageType(header); media != "" && canSniffPreview(ext) && info.Size() <= limits.Image {
 		config, _, decodeErr := image.DecodeConfig(io.NewSectionReader(file, 0, info.Size()))
 		if decodeErr == nil && config.Width > 0 && config.Height > 0 && int64(config.Width) <= limits.ImagePixels/int64(config.Height) {
 			result.MediaType = media
@@ -72,7 +89,7 @@ func (s *Store) metadata(file *os.File, name string, limits Limits) (*Metadata, 
 			return result, nil
 		}
 	}
-	if ext != ".svg" && ext != ".html" && ext != ".htm" && strings.HasPrefix(string(header), "%PDF-") && info.Size() <= limits.PDF {
+	if canSniffPreview(ext) && strings.HasPrefix(string(header), "%PDF-") && info.Size() <= limits.PDF {
 		result.MediaType = "application/pdf"
 		result.Viewer = "pdf"
 		return result, nil
@@ -89,12 +106,7 @@ func (s *Store) metadata(file *os.File, name string, limits Limits) (*Metadata, 
 			}
 		}
 		if readErr == nil && utf8.Valid(data) && !strings.ContainsRune(string(data), 0) {
-			result.Viewer = "text"
-			result.MediaType = "text/plain"
-			if ext == ".md" || ext == ".markdown" {
-				result.Viewer = "markdown"
-				result.MediaType = "text/markdown"
-			}
+			setTextMetadata(result, ext)
 		}
 	}
 	return result, nil

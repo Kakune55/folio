@@ -600,8 +600,8 @@ func metadataBytes(name string, data []byte, mtime time.Time, l Limits) (*Metada
 	// 复用本地格式识别规则的纯字节版本。
 	m := &Metadata{Path: name, Size: int64(len(data)), MediaType: "application/octet-stream", Viewer: "binary", Mtime: mtime.UTC().Format(time.RFC3339Nano)}
 	ext := strings.ToLower(path.Ext(name))
-	active := ext == ".svg" || ext == ".html" || ext == ".htm"
-	if !active && int64(len(data)) <= l.Image && imageType(data) != "" {
+	preview := canSniffPreview(ext)
+	if preview && int64(len(data)) <= l.Image && imageType(data) != "" {
 		cfg, err := decodeImageConfig(data)
 		if err == nil && cfg[0] > 0 && cfg[1] > 0 && int64(cfg[0]) <= l.ImagePixels/int64(cfg[1]) {
 			m.Viewer = "image"
@@ -609,18 +609,13 @@ func metadataBytes(name string, data []byte, mtime time.Time, l Limits) (*Metada
 			return m, nil
 		}
 	}
-	if !active && bytes.HasPrefix(data, []byte("%PDF-")) && int64(len(data)) <= l.PDF {
+	if preview && bytes.HasPrefix(data, []byte("%PDF-")) && int64(len(data)) <= l.PDF {
 		m.Viewer = "pdf"
 		m.MediaType = "application/pdf"
 		return m, nil
 	}
 	if int64(len(data)) <= l.Text && textBytes(data) == nil {
-		m.Viewer = "text"
-		m.MediaType = "text/plain"
-		if ext == ".md" || ext == ".markdown" {
-			m.Viewer = "markdown"
-			m.MediaType = "text/markdown"
-		}
+		setTextMetadata(m, ext)
 	}
 	return m, nil
 }

@@ -1,3 +1,4 @@
+import { isEditableViewer } from '../../services/viewer'
 import { SharePasswordInput } from './SharePasswordInput'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -33,7 +34,7 @@ export default function SharePage({ id }: { id: string }) {
  useEffect(() => { const controller = new AbortController();void publicRequest<Share>(`${id}/manifest`, undefined, controller.signal).then(setRecord).catch(() => {});return () => controller.abort() }, [id])
  const file = record?.files.find(file => file.id === params.get('file')) ?? record?.files.find(file => file.path === record.root)
  const metadata = useQuery({ queryKey: ['public-file-metadata', id, record?.version, file?.id], enabled: !!record && !!file, queryFn: () => publicRequest<FileMetadata>(`${id}/files/${file!.id}/metadata`), retry: false, refetchOnWindowFocus: true, refetchInterval: record?.mode === 'live' ? 10000 : false })
- const content = useQuery({ queryKey: ['public-file-content', id, record?.version, file?.id, metadata.data?.mtime, metadata.data?.size], enabled: !!record && !!file && ['markdown', 'text'].includes(metadata.data?.viewer ?? ''), queryFn: () => publicRequest<{ content: string; html: string }>(`${id}/files/${file!.id}/content`), retry: false })
+ const content = useQuery({ queryKey: ['public-file-content', id, record?.version, file?.id, metadata.data?.mtime, metadata.data?.size], enabled: !!record && !!file && isEditableViewer(metadata.data?.viewer ?? ''), queryFn: () => publicRequest<{ content: string; html: string }>(`${id}/files/${file!.id}/content`), retry: false })
  const previewURL = file ? `${shareFileURL(id, file.id, 'preview')}?v=${encodeURIComponent(metadata.data?.mtime ?? '')}` : ''
  const select = (value: string) => {setParams({ file: value });setShowSource(false);setImageError(false)}
  const enter = async (code = password) => { if (entering.current) return;entering.current = true;setBusy(true);setError('');try {setRecord(await publicRequest<Share>(`${id}/enter`, { password: code }));setPassword('')} catch(e) {setError(e instanceof Error ? e.message : '无法进入分享')} finally {entering.current = false;setBusy(false)} }
@@ -47,7 +48,7 @@ export default function SharePage({ id }: { id: string }) {
     {metadata.isPending && <p role="status">正在读取文件…</p>}
     {(metadata.error || content.error) && <div role="alert"><p>{metadata.error?.message ?? content.error?.message}</p><Button onClick={() => {setRecord(undefined);void info.refetch();setError('请重新进入分享；若已暂停或过期，将无法继续读取。')}}>重新检查分享</Button></div>}
     {metadata.data && !metadata.error && <Suspense fallback={<p role="status">正在加载预览…</p>}>
-     {['markdown', 'text'].includes(metadata.data.viewer) ? content.isPending ? <p role="status">正在读取正文…</p> : content.data && (metadata.data.viewer === 'markdown' && !showSource ? <div onClick={event => {
+     {isEditableViewer(metadata.data.viewer) ? content.isPending ? <p role="status">正在读取正文…</p> : content.data && (metadata.data.viewer === 'markdown' && !showSource ? <div onClick={event => {
       const a = event.target instanceof Element ? event.target.closest('a') : null;if (!a) return
       const href = a.getAttribute('href') ?? '';if (href.startsWith('?file=')) {event.preventDefault();const next = new URLSearchParams(href.slice(1)).get('file');if (next && record.files.some(file => file.id === next)) select(next)}
       else if (href === '#not-included') {event.preventDefault();notify.info('此文件未包含在分享中。')}

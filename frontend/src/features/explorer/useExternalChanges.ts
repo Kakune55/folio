@@ -1,3 +1,4 @@
+import { isEditableViewer } from '../../services/viewer'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { workspace } from '../../sessions/current'
@@ -41,7 +42,7 @@ export function useExternalChanges(workspaceId: string) {
             if (session.composing || session.locked || session.pendingUploads || session.state === 'saving') { busy = true; continue }
             const checkedPath = session.path, generation = session.generation, revision = session.revision
             try {
-              if (['markdown', 'text'].includes(session.viewer)) await notices.check(session, signal, origins.get(session.path))
+              if (isEditableViewer(session.viewer)) await notices.check(session, signal, origins.get(session.path))
               else await reconcileSession(workspace, session, signal, true)
             }
             catch (error) {

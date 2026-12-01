@@ -2,9 +2,10 @@ import { clearSourceChangeMarks, sourceChangeMarks } from '../changes/source'
 import { entryMime, hasEntryTransfer, readEntryTransfer } from '../../features/explorer/entry-transfer'
 import { markdownLinkAt } from './links'
 import { SourceNavigation } from '../navigation/SourceNavigation'
+import { TableGrid } from '../table/TableGrid'
 import { literalRange } from '../../features/search/location'
 import type { SearchTarget, SearchLocated } from '../../features/search/location'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, highlightSpecialChars, drawSelection, dropCursor } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -76,6 +77,9 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
   const codeControls = useRef<Extension>([])
   const cellOptions = useRef<TableWidgetOptions>({})
   const isMarkdown = session.viewer === 'markdown'
+  const showTable = session.viewer === 'table' && session.mode === 'rich'
+  const rawTableSource = useCallback(() => session.source, [session])
+  const tableComposition = useCallback((active: boolean, interrupted = false) => sessions.setComposing(session.path, active, interrupted), [sessions, session])
   useEffect(() => {
     if (!session.externalUpdate) editorView.current?.dispatch({ effects: clearSourceChangeMarks.of() })
   }, [session.externalUpdate])
@@ -232,7 +236,8 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
             for (const [id, position] of uploads) uploads.set(id, update.changes.mapPos(position))
             if (!disposed && current()) {
               if (update.view.composing || update.view.compositionStarted) sessions.setComposing(path, true)
-              sessions.update(session.path, lineEndings.serialize(update.state))
+               sessions.update(session.path, lineEndings.serialize(update.state))
+              if (session.viewer === 'table') update.view.dom.dispatchEvent(new Event('folio-table-document'))
             }
           }
         }),
@@ -303,6 +308,7 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
     if (!view || !searchTarget || searchTarget.path !== session.path || session.locked) return
     const range = literalRange(view.state.doc.toString(), searchTarget.query)
     if (range) {
+      if (session.viewer === 'table' && session.mode === 'rich') sessions.setMode(session.path, 'source')
       // 显式搜索导航优先，不能再被初始化的延迟滚动恢复覆盖。
       if (restoreFrame.current !== null) cancelAnimationFrame(restoreFrame.current)
       restoreFrame.current = null
@@ -310,6 +316,9 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
       view.focus()
     }
     onSearchLocated?.(searchTarget, !!range)
-  }, [searchTarget, onSearchLocated, session, session.locked])
-  return <div className="editor-with-navigation"><div className="editor-content-column">{isMarkdown && formatbarVisible && <div id={`formatbar-${session.id}`} className="editor-formatbar" role="toolbar" aria-label="Markdown 格式">{formats.map(({ label, icon: Icon, run }) => <Button key={label} size="icon" aria-label={label} title={label} disabled={session.locked || session.composing} onMouseDown={event => event.preventDefault()} onClick={() => { if (editorView.current) run(editorView.current) }}><Icon size={15} /></Button>)}<TableControls view={navigationView} disabled={!!(session.locked || session.composing || session.compositionInterrupted)} onBlocked={onBlocked} /></div>}<div className={`source-host ${isMarkdown ? 'markdown-host' : ''} ${isMarkdown && session.mode === 'rich' ? 'live-preview-host' : ''}`} data-mode={isMarkdown ? session.mode : 'source'} ref={host} /></div>{navigationOpen && navigationView && <SourceNavigation view={navigationView} markdown={isMarkdown} />}</div>
+  }, [searchTarget, onSearchLocated, session, session.locked, sessions])
+  return <div className="editor-with-navigation"><div className="editor-content-column">{isMarkdown && formatbarVisible && <div id={`formatbar-${session.id}`} className="editor-formatbar" role="toolbar" aria-label="Markdown 格式">{formats.map(({ label, icon: Icon, run }) => <Button key={label} size="icon" aria-label={label} title={label} disabled={session.locked || session.composing} onMouseDown={event => event.preventDefault()} onClick={() => { if (editorView.current) run(editorView.current) }}><Icon size={15} /></Button>)}<TableControls view={navigationView} disabled={!!(session.locked || session.composing || session.compositionInterrupted)} onBlocked={onBlocked} /></div>}
+    <div hidden={showTable} className={`source-host ${isMarkdown ? 'markdown-host' : ''} ${isMarkdown && session.mode === 'rich' ? 'live-preview-host' : ''}`} data-mode={isMarkdown ? session.mode : 'source'} ref={host} />
+    {showTable && navigationView && <TableGrid view={navigationView} raw={rawTableSource} delimiter={/\.tsv$/i.test(session.path) ? '\t' : ','} disabled={session.locked || !!session.compositionInterrupted} imeActive={!!session.composing} onComposition={tableComposition} onSource={() => sessions.setMode(session.path, 'source')} onBlocked={onBlocked} />}
+  </div>{!showTable && navigationOpen && navigationView && <SourceNavigation view={navigationView} markdown={isMarkdown} />}</div>
 }

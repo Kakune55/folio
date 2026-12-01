@@ -1,0 +1,183 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { KeyboardEvent } from 'react'
+import type { EditorView } from '@codemirror/view'
+import type { Text } from '@codemirror/state'
+import { redo, undo } from '@codemirror/commands'
+import * as ContextMenu from '@radix-ui/react-context-menu'
+import * as Menu from '@radix-ui/react-dropdown-menu'
+import { MoreHorizontal, PanelTop, Pencil, Search, X } from 'lucide-react'
+import { Button } from '../../components/ui/button'
+import { checkTableSize, columnName, deleteRow, editCell, editColumn, insertRow, insertRowAbove, parseDelimited } from './delimited'
+import type { Delimiter, Edit, ParsedTable } from './delimited'
+import { visibleRows, type Sort } from './row-order'
+import './table.css'
+
+type Props = {
+  view: EditorView; raw: () => string; delimiter: Delimiter; disabled: boolean; imeActive: boolean
+  onComposition: (active: boolean, interrupted?: boolean) => void
+  onSource: () => void; onBlocked?: (message: string) => void
+}
+const rowHeight = 40
+type Position = { row: number; col: number }
+
+export function TableGrid(props: Props) {
+  const { view, delimiter, raw } = props
+  const subscribe = useCallback((notify: () => void) => {
+    view.dom.addEventListener('folio-table-document', notify)
+    return () => view.dom.removeEventListener('folio-table-document', notify)
+  }, [view])
+  const doc = useSyncExternalStore(subscribe, () => view.state.doc)
+  const parsed = useMemo(() => {
+    try { checkTableSize(raw()); return { table: parseDelimited(doc.toString(), delimiter, false) } }
+    catch (error) { return { error: error instanceof Error ? error.message : '无法解析分隔文本。' } }
+  }, [doc, delimiter, raw])
+  if (!parsed.table) return <div className="editor-error" role="alert"><p>无法显示表格：{parsed.error} 原文已保留。</p><Button variant="outline" onClick={props.onSource}>切换到源码</Button></div>
+  return <Grid {...props} table={parsed.table} doc={doc} />
+}
+
+function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked }: Props & { table: ParsedTable; doc: Text }) {
+  const [query, setQuery] = useState(''), [hide, setHide] = useState(false)
+  const [filters, setFilters] = useState<Record<number, string>>({}), [filterCol, setFilterCol] = useState(0)
+  const [sort, setSort] = useState<Sort>(), [hasHeader, setHasHeader] = useState(true), [searchOpen, setSearchOpen] = useState(false)
+  const [selected, select] = useState<Position>({ row: 0, col: 0 }), [target, setTarget] = useState<Position>()
+  // 输入期间保持显示顺序，避免修改筛选／排序列时焦点跟着行移动。
+  const [editing, setEditing] = useState<{ row: number; col: number; order: number[] }>()
+  const order = useMemo(() => editing?.order ?? visibleRows(table, query, hide, filters, sort, hasHeader), [editing, table, query, hide, filters, sort, hasHeader])
+  const scroll = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null), search = useRef<HTMLInputElement>(null)
+  const composing = useRef(false)
+  const [top, setTop] = useState(0), [height, setHeight] = useState(480)
+  useLayoutEffect(() => {
+    const el = scroll.current!
+    const resize = new ResizeObserver(() => setHeight(el.clientHeight))
+    resize.observe(el); return () => resize.disconnect()
+  }, [])
+  useLayoutEffect(() => () => { if (composing.current) onComposition(false, true) }, [onComposition])
+  useLayoutEffect(() => { if (editing) input.current?.focus({ preventScroll: true }) }, [editing])
+  const start = Math.max(0, Math.floor(top / rowHeight) - 4), end = Math.min(order.length, start + Math.ceil(height / rowHeight) + 9)
+  const indexes = Array.from({ length: Math.max(0, end - start) }, (_, i) => start + i)
+  const editIndex = useMemo(() => editing ? editing.order.indexOf(editing.row) : -1, [editing])
+  if (editIndex >= 0 && (editIndex < start || editIndex >= end)) indexes.push(editIndex)
+  const cols = Array.from({ length: table.columns }, (_, i) => i)
+  const header = (col: number) => hasHeader ? table.rows[0].cells[col]?.value || `第 ${col + 1} 列` : `${columnName(col)} 列`
+  const isHead = (row: number) => hasHeader && row === 0
+  const dataRows = table.rows.length - (hasHeader ? 1 : 0)
+  const filtering = !!query || Object.values(filters).some(Boolean)
+  const closeSearch = () => { setSearchOpen(false); scroll.current?.focus({ preventScroll: true }) }
+  const activeRow = useMemo(() => isHead(selected.row) || order.includes(selected.row) ? selected.row : hasHeader ? 0 : order[0] ?? 0, [selected.row, order, hasHeader]) , activeCol = Math.min(selected.col, table.columns - 1) // eslint-disable-line react-hooks/exhaustive-deps, activeCol = Math.min(selected.col, table.columns - 1)
+  const filter = Math.min(filterCol, table.columns - 1)
+
+  function apply(changes: Edit | Edit[]) {
+    if (disabled || view.state.readOnly || view.state.doc !== doc) { onBlocked?.('表格版本或编辑权限已变化，请核对当前内容后重试。'); return }
+    view.dispatch({ changes, userEvent: 'input.table' })
+  }
+  function begin(row: number, col: number) {
+    if (disabled || !table.rows[row]?.cells[col]) return
+    select({ row, col }); setEditing({ row, col, order })
+  }
+  function finish() {
+    if (composing.current) { composing.current = false; onComposition(false, true) }
+    setEditing(undefined)
+  }
+  function navigate(event: KeyboardEvent<HTMLTextAreaElement>, row: number, col: number) {
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape') { event.preventDefault(); finish(); scroll.current?.focus({ preventScroll: true }); return }
+    if (event.key !== 'Tab' && (event.key !== 'Enter' || event.shiftKey)) return
+    event.preventDefault()
+    const step = event.key === 'Tab' && event.shiftKey ? -1 : 1
+    let next = col + step, target = row
+    if (next < 0 || next >= table.rows[row].cells.length) {
+      const i = (isHead(row) ? -1 : order.indexOf(row)) + step
+      if (i < (hasHeader ? -1 : 0) || i >= order.length) { finish(); scroll.current?.focus({ preventScroll: true }); return }
+      target = i === -1 ? 0 : order[i]; next = step > 0 ? 0 : table.rows[target].cells.length - 1
+      if (i >= 0 && scroll.current) {
+        const el = scroll.current, y = i * rowHeight
+        if (y < el.scrollTop || y + 2 * rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = y
+      }
+    }
+    begin(target, next)
+  }
+  function renderCell(row: number, col: number) {
+    const cell = table.rows[row].cells[col], label = `第 ${row + 1} 行 ${columnName(col)} 列`
+    if (editing?.row === row && editing.col === col && cell) return <textarea ref={input} rows={1} aria-label={`编辑${label}`} value={cell.value} readOnly={disabled}
+      onCompositionStart={() => { composing.current = true; onComposition(true) }} onCompositionEnd={() => { composing.current = false; onComposition(false) }}
+      onBlur={finish} onKeyDown={event => navigate(event, row, col)} onChange={event => {
+        // 无末尾换行的最后一条单列记录，删光字面值会被解析成上一条记录的终止符。
+        if (!event.target.value && !cell.quoted && row > 0 && table.rows[row].cells.length === 1 && table.rows[row].to === table.rows[row].end) {
+          onBlocked?.('无末尾换行的单列记录不能直接清空；可删除整行，或在源码中用一对双引号表示空值。'); return
+        }
+        apply(editCell(cell, table.delimiter, event.target.value, doc.sliceString(cell.from, cell.to)))
+      }} />
+    const content = cell?.value ?? '', match = query ? content.toLowerCase().indexOf(query.toLowerCase()) : -1
+    const text = match < 0 ? content : <>{content.slice(0, match)}<mark>{content.slice(match, match + query.length)}</mark>{content.slice(match + query.length)}</>
+    if (isHead(row)) return <><button type="button" className="dt-value" title={`按${header(col)}排序`} onClick={() => {
+      select({ row, col }); setSort(sort?.col !== col ? { col, direction: 1 } : sort.direction === 1 ? { col, direction: -1 } : undefined)
+    }}>{text || header(col)} {sort?.col === col && (sort.direction === 1 ? '↑' : '↓')}</button>{cell && <button className="dt-pencil" aria-label={`编辑${label}`} onClick={() => begin(row, col)} disabled={disabled}><Pencil size={14} /></button>}</>
+    if (!cell) return <span className="dt-missing" title="原文中没有此单元格">—</span>
+    return <button className="dt-value" aria-label={`${label}：${content}`} title={content} disabled={disabled} onClick={() => begin(row, col)}>{text}</button>
+  }
+  type Kit = { Item: typeof Menu.Item; Separator: typeof Menu.Separator; Label: typeof Menu.Label }
+  /** 右键菜单与“更多”下拉共用；row 为 -1 表示无表头时的列名行。 */
+  function actions({ row, col }: Position, { Item, Separator, Label }: Kit) {
+    const cell = table.rows[row]?.cells[col], record = table.rows[row], dataRow = !!record && !isHead(row)
+    const structure = (edits: Edit | Edit[], resetView = false) => { apply(edits); if (resetView) { setSort(undefined); setFilters({}) } }
+    const copy = (text: string) => { navigator.clipboard.writeText(text).catch(() => onBlocked?.('无法写入剪贴板，请检查浏览器权限。')) }
+    return <>
+      <Label className="tree-menu-label">{row >= 0 ? `第 ${row + 1} 行 · ` : ''}{columnName(col)} 列{hasHeader ? ` · ${header(col)}` : ''}</Label>
+      {cell && <Item disabled={disabled} onSelect={() => begin(row, col)}>编辑单元格</Item>}
+      {cell && <Item onSelect={() => copy(cell.value)}>复制单元格</Item>}
+      {record && <Item onSelect={() => copy(doc.sliceString(record.from, record.to))}>复制整行原文</Item>}
+      {cell && cell.value && <Item onSelect={() => { setFilters({ ...filters, [col]: cell.value }); setFilterCol(col); setSearchOpen(true); resetTop() }}>筛选此值</Item>}
+      <Separator />
+      <Item onSelect={() => setSort({ col, direction: 1 })}>按此列升序</Item>
+      <Item onSelect={() => setSort({ col, direction: -1 })}>按此列降序</Item>
+      {sort && <Item onSelect={() => setSort(undefined)}>恢复原顺序</Item>}
+      {record && <><Separator />
+        <Item disabled={structureDisabled || !dataRow} onSelect={() => structure(insertRowAbove(table, row))}>上方插入行</Item>
+        <Item disabled={structureDisabled} onSelect={() => structure(insertRow(table, row))}>下方插入行</Item></>}
+      <Separator />
+      <Item disabled={structureDisabled} onSelect={() => structure(editColumn(table, col, true, true), true)}>左侧插入列</Item>
+      <Item disabled={structureDisabled} onSelect={() => structure(editColumn(table, col, true), true)}>右侧插入列</Item>
+      <Separator />
+      {record && <Item className="destructive" disabled={structureDisabled || !dataRow || table.rows.length < 2} onSelect={() => { structure(deleteRow(table, row, !hasHeader)); select({ row: hasHeader ? 0 : order[0] ?? 0, col }) }}>删除此行</Item>}
+      <Item className="destructive" disabled={structureDisabled || table.columns === 1} onSelect={() => structure(editColumn(table, col, false), true)}>删除此列</Item>
+    </>
+  }
+  const toggleHeader = (next: boolean) => { finish(); setHasHeader(next); setSort(undefined); resetTop() }
+  const resetTop = () => { if (scroll.current) scroll.current.scrollTop = 0 }
+  const structureDisabled = disabled || imeActive
+  return <section className="dt-editor" aria-label="表格编辑器" onKeyDown={event => {
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || !(event.metaKey || event.ctrlKey) || event.altKey || composing.current || disabled) return
+    const key = event.key.toLowerCase()
+    if (key === 'f') { event.preventDefault(); if (searchOpen) search.current?.focus(); else setSearchOpen(true); return }
+    if (key === 'z' || key === 'y') { event.preventDefault(); finish(); scroll.current?.focus({ preventScroll: true }); (key === 'y' || event.shiftKey ? redo : undo)(view) }
+  }}>
+    <div className="dt-tools dt-actions" aria-label="表格工具"><span>第 {activeRow + 1} 行 · {columnName(activeCol)} 列 · {filtering ? `${order.length} / ${dataRows}` : dataRows} 行</span>
+      <Button size="icon" aria-label="首行为表头" title={hasHeader ? '首行作为表头（点击改为 A、B、C 列名）' : '列名为 A、B、C（点击将首行作为表头）'} aria-pressed={hasHeader} onClick={() => toggleHeader(!hasHeader)}><PanelTop size={15} /></Button>
+      <Button size="icon" className="dt-search-toggle" aria-label="搜索与筛选" title="搜索与筛选（Ctrl+F）" aria-expanded={searchOpen} data-active={filtering || undefined} onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}><Search size={15} /></Button>
+      <Menu.Root><Menu.Trigger asChild><Button size="icon" aria-label="行列操作" title="当前单元格的行列操作（也可在表格中右键）"><MoreHorizontal size={15} /></Button></Menu.Trigger>
+        <Menu.Portal><Menu.Content className="context-menu" align="end" sideOffset={4} onCloseAutoFocus={e => e.preventDefault()}>{actions({ row: activeRow, col: activeCol }, Menu)}</Menu.Content></Menu.Portal></Menu.Root>
+    </div>
+    {searchOpen && <div className="dt-search" role="search" aria-label="搜索与筛选" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); closeSearch() } }}>
+      <input ref={search} autoFocus type="search" aria-label="搜索表格" placeholder="搜索表格" value={query} onChange={e => { setQuery(e.target.value); resetTop() }} />
+      <div className="dt-search-row"><select aria-label="筛选列" value={filter} onChange={e => setFilterCol(Number(e.target.value))}>{cols.map(c => <option key={c} value={c}>{header(c)}{filters[c] ? '（已筛选）' : ''}</option>)}</select>
+        <input aria-label="列筛选：包含" placeholder="列中包含…" value={filters[filter] ?? ''} onChange={e => { setFilters({ ...filters, [filter]: e.target.value }); resetTop() }} /></div>
+      <div className="dt-search-row"><label><input type="checkbox" checked={hide} onChange={e => { setHide(e.target.checked); resetTop() }} />仅显示命中行</label><span>{order.length} 行</span>
+        {filtering && <Button variant="ghost" onClick={() => { setQuery(''); setFilters({}); setHide(false); resetTop() }}>清除</Button>}
+        <Button size="icon" variant="ghost" aria-label="关闭搜索" onClick={closeSearch}><X size={14} /></Button></div>
+    </div>}
+    <ContextMenu.Root modal={false}><ContextMenu.Trigger asChild onContextMenu={event => {
+      const el = (event.target as Element).closest<HTMLElement>('[data-row]')
+      const row = Number(el?.dataset.row ?? NaN), col = el?.dataset.col === undefined ? activeCol : Number(el.dataset.col)
+      if (!el || Number.isNaN(row)) { event.preventDefault(); return }
+      finish(); setTarget({ row, col }); if (row >= 0) select({ row, col })
+    }}>
+    <div className="dt-scroll" aria-label="表格滚动区域" tabIndex={0} ref={scroll} onScroll={e => setTop(e.currentTarget.scrollTop)}>
+      <div role="table" aria-label="分隔文本" aria-rowcount={order.length + 1} aria-colcount={table.columns} style={{ height: (order.length + 1) * rowHeight, minWidth: table.columns * 160 + 44 }}>
+        <div role="row" className="dt-head"><div className="dt-rownum" aria-hidden="true">{hasHeader ? 1 : ''}</div>{cols.map(c => <div role="columnheader" data-row={hasHeader ? 0 : -1} data-col={c} aria-sort={sort?.col === c ? sort.direction === 1 ? 'ascending' : 'descending' : 'none'} key={c}>{hasHeader ? renderCell(0, c) : <button type="button" className="dt-value" title={`按 ${columnName(c)} 列排序`} onClick={() => setSort(sort?.col !== c ? { col: c, direction: 1 } : sort.direction === 1 ? { col: c, direction: -1 } : undefined)}>{columnName(c)} {sort?.col === c && (sort.direction === 1 ? '↑' : '↓')}</button>}</div>)}</div>
+        {indexes.map(i => { const row = order[i]; return table.rows[row] && <div className="dt-row" role="row" aria-rowindex={i + 2} key={row} style={{ top: (i + 1) * rowHeight }}><div role="rowheader" className="dt-rownum" data-row={row} title="原文行号">{row + 1}</div>{cols.map(c => <div role="cell" key={c} data-row={row} data-col={c} data-selected={activeRow === row && activeCol === c || undefined}>{renderCell(row, c)}</div>)}</div> })}
+      </div>
+      {!order.length && <p className="dt-empty">没有可显示的数据行。</p>}
+    </div></ContextMenu.Trigger>
+    <ContextMenu.Portal><ContextMenu.Content className="context-menu" onCloseAutoFocus={e => e.preventDefault()}>{target && actions(target, ContextMenu)}</ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
+  </section>
+}
