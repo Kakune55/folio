@@ -38,13 +38,13 @@ test('CSV 表格排序后编辑，跨模式撤销并校验磁盘原字节', asyn
 test('五万行 TSV 仅挂载视口行，滚动到底及全文筛选仍定位原行', async ({ page }) => {
   await openTable(page, `大表-${Date.now()}.tsv`, '编号\t标签\n' + Array.from({ length: 50_000 }, (_, i) => `${i + 1}\t名称${i}`).join('\n'))
   const table = page.getByRole('table', { name: '分隔文本' })
-  await expect(table).toHaveAttribute('aria-rowcount', '50001')
+  await expect(table).toHaveAttribute('aria-rowcount', '50002')
   expect(await table.getByRole('row').count()).toBeLessThan(100)
   await page.getByLabel('表格滚动区域').evaluate(el => { el.scrollTop = el.scrollHeight })
   await expect(page.getByRole('button', { name: '第 50001 行 A 列：50000' })).toBeVisible()
   await page.getByRole('button', { name: '搜索与筛选' }).click()
   await page.getByLabel('搜索表格').fill('名称49999'); await page.getByLabel('仅显示命中行').check()
-  await expect(table.getByRole('row')).toHaveCount(2)
+  await expect(table.getByRole('row')).toHaveCount(3) // 表头、命中记录及末尾录入行
   await expect(table.locator('mark')).toHaveText('名称49999')
 })
 
@@ -61,7 +61,21 @@ test('关闭首行表头后列名为 A B C，首行参与排序并显示原文�
   const head = page.getByRole('row').first()
   await expect(head.getByRole('columnheader')).toHaveText(['A', 'B'])
   await head.getByRole('button', { name: /^A/ }).click()
-  await expect(page.getByRole('rowheader')).toHaveText(['2', '3', '1'])
+  await expect(page.getByRole('rowheader')).toHaveText(['2', '3', '1', '+'])
+})
+
+test('末尾空行按需写入，Tab 可连续录入并保留原文件换行', async ({ page }) => {
+  const name = `连续录入-${Date.now()}.csv`, original = 'a,b\r\n1,2'
+  await openTable(page, name, original)
+  const root = (await readFile(resolve('../artifacts/browser-workspace-path'), 'utf8')).trim()
+  const saved = () => readFile(join(root, name), 'utf8')
+  const blank = page.getByRole('button', { name: '新增行 B 列' })
+  await blank.click(); await page.keyboard.press('Escape'); await page.keyboard.press('Control+s')
+  await expect.poll(saved).toBe(original)
+  await blank.click(); await page.keyboard.insertText('甲,乙'); await page.keyboard.insertText('丙')
+  await page.keyboard.press('Tab'); await expect(page.getByLabel('编辑第 4 行 A 列')).toBeFocused()
+  await page.keyboard.insertText('下一行'); await page.keyboard.press('Control+s')
+  await expect.poll(saved).toBe(original + '\r\n,"甲,乙丙"\r\n下一行,')
 })
 
 test('右键菜单在对应位置插入、删除行列，仅局部改写原文', async ({ page }) => {

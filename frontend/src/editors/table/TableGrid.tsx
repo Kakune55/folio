@@ -53,9 +53,11 @@ function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked 
   }, [])
   useLayoutEffect(() => () => { if (composing.current) onComposition(false, true) }, [onComposition])
   useLayoutEffect(() => { if (editing) input.current?.focus({ preventScroll: true }) }, [editing])
-  const start = Math.max(0, Math.floor(top / rowHeight) - 4), end = Math.min(order.length, start + Math.ceil(height / rowHeight) + 9)
+  const draftRow = table.rows.length, canAppend = !disabled && !view.state.readOnly
+  const visibleCount = order.length + Number(canAppend)
+  const start = Math.max(0, Math.floor(top / rowHeight) - 4), end = Math.min(visibleCount, start + Math.ceil(height / rowHeight) + 9)
   const indexes = Array.from({ length: Math.max(0, end - start) }, (_, i) => start + i)
-  const editIndex = useMemo(() => editing ? editing.order.indexOf(editing.row) : -1, [editing])
+  const editIndex = useMemo(() => editing ? editing.row === draftRow ? order.length : editing.order.indexOf(editing.row) : -1, [editing, draftRow, order])
   if (editIndex >= 0 && (editIndex < start || editIndex >= end)) indexes.push(editIndex)
   const cols = Array.from({ length: table.columns }, (_, i) => i)
   const header = (col: number) => hasHeader ? table.rows[0].cells[col]?.value || `第 ${col + 1} 列` : `${columnName(col)} 列`
@@ -71,7 +73,7 @@ function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked 
     view.dispatch({ changes, userEvent: 'input.table' })
   }
   function begin(row: number, col: number) {
-    if (disabled || !table.rows[row]?.cells[col]) return
+    if (disabled || !(row === draftRow && canAppend || table.rows[row]?.cells[col])) return
     select({ row, col }); setEditing({ row, col, order })
   }
   function finish() {
@@ -85,10 +87,10 @@ function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked 
     event.preventDefault()
     const step = event.key === 'Tab' && event.shiftKey ? -1 : 1
     let next = col + step, target = row
-    if (next < 0 || next >= table.rows[row].cells.length) {
-      const i = (isHead(row) ? -1 : order.indexOf(row)) + step
-      if (i < (hasHeader ? -1 : 0) || i >= order.length) { finish(); scroll.current?.focus({ preventScroll: true }); return }
-      target = i === -1 ? 0 : order[i]; next = step > 0 ? 0 : table.rows[target].cells.length - 1
+    if (next < 0 || next >= (table.rows[row]?.cells.length ?? table.columns)) {
+      const i = (isHead(row) ? -1 : row === draftRow ? order.length : order.indexOf(row)) + step
+      if (i < (hasHeader ? -1 : 0) || i >= visibleCount) { finish(); scroll.current?.focus({ preventScroll: true }); return }
+      target = i === -1 ? 0 : order[i] ?? draftRow; next = step > 0 ? 0 : table.rows[target].cells.length - 1
       if (i >= 0 && scroll.current) {
         const el = scroll.current, y = i * rowHeight
         if (y < el.scrollTop || y + 2 * rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = y
@@ -97,10 +99,20 @@ function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked 
     begin(target, next)
   }
   function renderCell(row: number, col: number) {
-    const cell = table.rows[row].cells[col], label = `第 ${row + 1} 行 ${columnName(col)} 列`
-    if (editing?.row === row && editing.col === col && cell) return <textarea ref={input} rows={1} aria-label={`编辑${label}`} value={cell.value} readOnly={disabled}
+    const draft = row === draftRow, cell = table.rows[row]?.cells[col], label = `第 ${row + 1} 行 ${columnName(col)} 列`
+    if (editing?.row === row && editing.col === col && (cell || draft)) return <textarea ref={input} rows={1} aria-label={`编辑${label}`} value={cell?.value ?? ''} readOnly={disabled}
       onCompositionStart={() => { composing.current = true; onComposition(true) }} onCompositionEnd={() => { composing.current = false; onComposition(false) }}
       onBlur={finish} onKeyDown={event => navigate(event, row, col)} onChange={event => {
+        if (!cell) {
+          const value = event.target.value
+          if (!value || disabled || view.state.readOnly || view.state.doc !== doc) return
+          const fields = Array<string>(table.columns).fill('')
+          fields[col] = editCell({ from: 0, to: 0, quoted: false, value: '' }, table.delimiter, value, '').insert
+          const last = table.rows[row - 1], record = fields.join(table.delimiter)
+          setEditing({ row, col, order: [...order, row] })
+          apply({ from: last.end, to: last.end, insert: last.to === last.end ? table.newline + record : record + table.newline })
+          return
+        }
         // 无末尾换行的最后一条单列记录，删光字面值会被解析成上一条记录的终止符。
         if (!event.target.value && !cell.quoted && row > 0 && table.rows[row].cells.length === 1 && table.rows[row].to === table.rows[row].end) {
           onBlocked?.('无末尾换行的单列记录不能直接清空；可删除整行，或在源码中用一对双引号表示空值。'); return
@@ -112,6 +124,7 @@ function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked 
     if (isHead(row)) return <><button type="button" className="dt-value" title={`按${header(col)}排序`} onClick={() => {
       select({ row, col }); setSort(sort?.col !== col ? { col, direction: 1 } : sort.direction === 1 ? { col, direction: -1 } : undefined)
     }}>{text || header(col)} {sort?.col === col && (sort.direction === 1 ? '↑' : '↓')}</button>{cell && <button className="dt-pencil" aria-label={`编辑${label}`} onClick={() => begin(row, col)} disabled={disabled}><Pencil size={14} /></button>}</>
+    if (draft) return <button className="dt-value" aria-label={`新增行 ${columnName(col)} 列`} title="输入以新增一行" onClick={() => begin(row, col)} />
     if (!cell) return <span className="dt-missing" title="原文中没有此单元格">—</span>
     return <button className="dt-value" aria-label={`${label}：${content}`} title={content} disabled={disabled} onClick={() => begin(row, col)}>{text}</button>
   }
@@ -172,9 +185,9 @@ function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked 
       finish(); setTarget({ row, col }); if (row >= 0) select({ row, col })
     }}>
     <div className="dt-scroll" aria-label="表格滚动区域" tabIndex={0} ref={scroll} onScroll={e => setTop(e.currentTarget.scrollTop)}>
-      <div role="table" aria-label="分隔文本" aria-rowcount={order.length + 1} aria-colcount={table.columns} style={{ height: (order.length + 1) * rowHeight, minWidth: table.columns * 160 + 44 }}>
+      <div role="table" aria-label="分隔文本" aria-rowcount={visibleCount + 1} aria-colcount={table.columns} style={{ height: (visibleCount + 1) * rowHeight, minWidth: table.columns * 160 + 44 }}>
         <div role="row" className="dt-head"><div className="dt-rownum" aria-hidden="true">{hasHeader ? 1 : ''}</div>{cols.map(c => <div role="columnheader" data-row={hasHeader ? 0 : -1} data-col={c} aria-sort={sort?.col === c ? sort.direction === 1 ? 'ascending' : 'descending' : 'none'} key={c}>{hasHeader ? renderCell(0, c) : <button type="button" className="dt-value" title={`按 ${columnName(c)} 列排序`} onClick={() => setSort(sort?.col !== c ? { col: c, direction: 1 } : sort.direction === 1 ? { col: c, direction: -1 } : undefined)}>{columnName(c)} {sort?.col === c && (sort.direction === 1 ? '↑' : '↓')}</button>}</div>)}</div>
-        {indexes.map(i => { const row = order[i]; return table.rows[row] && <div className="dt-row" role="row" aria-rowindex={i + 2} key={row} style={{ top: (i + 1) * rowHeight }}><div role="rowheader" className="dt-rownum" data-row={row} title="原文行号">{row + 1}</div>{cols.map(c => <div role="cell" key={c} data-row={row} data-col={c} data-selected={activeRow === row && activeCol === c || undefined}>{renderCell(row, c)}</div>)}</div> })}
+        {indexes.map(i => { const row = order[i] ?? draftRow, draft = row === draftRow; return <div className="dt-row" role="row" aria-rowindex={i + 2} key={row} style={{ top: (i + 1) * rowHeight }}><div role="rowheader" className="dt-rownum" data-row={draft ? undefined : row} title={draft ? '输入以新增一行' : '原文行号'}>{draft ? '+' : row + 1}</div>{cols.map(c => <div role="cell" key={c} data-row={draft ? undefined : row} data-col={c} data-selected={selected.row === row && activeCol === c || undefined}>{renderCell(row, c)}</div>)}</div> })}
       </div>
       {!order.length && <p className="dt-empty">没有可显示的数据行。</p>}
     </div></ContextMenu.Trigger>
