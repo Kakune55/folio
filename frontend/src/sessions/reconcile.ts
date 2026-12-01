@@ -1,7 +1,8 @@
+import { isEditableViewer } from '../services/viewer'
 import { api, ApiError } from '../services/api'
 import type { Session, WorkspaceSessions } from './workspace'
 
-const editable = (session: Session) => ['markdown', 'text'].includes(session.viewer)
+const editable = (session: Session) => isEditableViewer(session.viewer)
 const checkpoint = (session: Session) => ({ session, path: session.path, revision: session.revision, generation: session.generation })
 type Checkpoint = ReturnType<typeof checkpoint>
 function current(sessions: WorkspaceSessions, check: Checkpoint) {
@@ -43,7 +44,7 @@ export async function reloadCleanSession(sessions: WorkspaceSessions, session: S
   if (!safe()) throw new Error('本地有修改或操作尚未结束，请先保留草稿并比较版本')
   const signal = parentSignal ? AbortSignal.any([parentSignal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000)
   const metadata = await api.metadata(check.path, signal)
-  const file = ['markdown', 'text'].includes(metadata.viewer) ? await api.read(check.path, signal) : undefined
+  const file = isEditableViewer(metadata.viewer) ? await api.read(check.path, signal) : undefined
   if (!safe()) throw new Error('读取期间本地又有变化，已保留当前正文，请重试')
   sessions.acceptRemote(check.path, file?.content ?? '', file?.revision ?? '', true)
   sessions.setMetadata(check.path, metadata)

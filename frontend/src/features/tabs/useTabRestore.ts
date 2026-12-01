@@ -1,3 +1,4 @@
+import { isEditableViewer, hasRichMode } from '../../services/viewer'
 import { useEffect, useState } from 'react'
 import { api } from '../../services/api'
 import { workspace } from '../../sessions/current'
@@ -50,10 +51,10 @@ export function useTabRestore(workspaceId: string, userId: number) {
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])
           const metadata = await api.metadata(path, signal)
           if (cancelled) return
-          const file = ['markdown', 'text'].includes(metadata.viewer) ? await api.read(path, signal) : undefined
+          const file = isEditableViewer(metadata.viewer) ? await api.read(path, signal) : undefined
           if (cancelled) return
           // 用户已经打开或恢复的会话优先，绝不替换其正文或版本。
-          if (!workspace.has(path)) workspace.add({ path, source: file?.content ?? '', revision: file?.revision ?? '', viewer: metadata.viewer, metadata, mode: metadata.viewer === 'markdown' ? 'rich' : 'source' })
+          if (!workspace.has(path)) workspace.add({ path, source: file?.content ?? '', revision: file?.revision ?? '', viewer: metadata.viewer, metadata, mode: hasRichMode(metadata.viewer) ? 'rich' : 'source' })
         } catch (error) {
           if (cancelled) return
           failed.push(path)

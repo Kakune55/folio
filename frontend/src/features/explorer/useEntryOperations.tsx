@@ -1,3 +1,4 @@
+import { isEditableViewer } from '../../services/viewer'
 import { DialogContent } from '../../components/ui/dialog-content'
 import { useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -60,7 +61,7 @@ export function useEntryOperations({ onRemap, onDelete, onNotice, uploading }: {
         for (const session of affected) {
           try {
             const metadata = await api.metadata(session.path)
-            if (['markdown', 'text'].includes(metadata.viewer) && !['markdown', 'text'].includes(session.viewer)) {
+            if (isEditableViewer(metadata.viewer) && !isEditableViewer(session.viewer)) {
               const file = await api.read(session.path); workspace.acceptRemote(session.path, file.content, file.revision)
             }
             workspace.setMetadata(session.path, metadata)

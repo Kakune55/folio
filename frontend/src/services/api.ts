@@ -1,13 +1,14 @@
 import { uploadLimit, uploadSizeMessage } from './upload-limits'
 import type { UploadLimits } from './upload-limits'
 import { formatBytes } from './format'
+import type { ViewerKind } from './viewer'
+export type { ViewerKind } from './viewer'
 export class ApiError extends Error {
   status: number
   code: string
   details?: Record<string, string>
   constructor(status: number, code: string, message: string, details?: Record<string, string>) { super(message); this.status = status; this.code = code; this.details = details }
 }
-export type ViewerKind = 'markdown' | 'text' | 'image' | 'pdf' | 'binary'
 export type FileMetadata = { path: string; size: number; mediaType: string; viewer: ViewerKind; mtime: string }
 export type EntryRevision = { path: string; kind: 'file' | 'directory'; revision: string }
 export type TrashRecord = { id: string; path: string; kind: string; revision: string; deletedAt: string; state: string }

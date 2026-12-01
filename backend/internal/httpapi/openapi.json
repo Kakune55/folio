@@ -2765,6 +2765,7 @@
             "enum": [
               "markdown",
               "text",
+              "table",
               "image",
               "pdf",
               "binary"

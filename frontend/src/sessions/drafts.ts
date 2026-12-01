@@ -1,8 +1,9 @@
+import { isEditableViewer, type EditableViewer } from '../services/viewer'
 import type { Session, WorkspaceSessions } from './workspace'
 
 export type Draft = {
   version: 1; id: string; scope: string; token: string; path: string
-  source: string; original: string; revision: string; viewer: 'markdown' | 'text'; updatedAt: number
+  source: string; original: string; revision: string; viewer: EditableViewer; updatedAt: number
 }
 export type DraftSummary = { id: string; path: string; updatedAt: number; invalid: boolean }
 type DraftStatus = { phase: 'opening' | 'pending' | 'ready' | 'failed'; warning: string; entries: DraftSummary[] }
@@ -10,7 +11,7 @@ const validPath = (path: string) => !!path && path.length <= 4096 && !Array.from
 export function validDraft(value: unknown, scope: string): value is Draft {
   if (!value || typeof value !== 'object') return false
   const draft = value as Partial<Draft>
-  return draft.version === 1 && draft.scope === scope && typeof draft.id === 'string' && draft.id.length <= 128 && typeof draft.token === 'string' && typeof draft.path === 'string' && validPath(draft.path) && typeof draft.source === 'string' && typeof draft.original === 'string' && typeof draft.revision === 'string' && /^sha256:[a-f0-9]{64}$/.test(draft.revision) && (draft.viewer === 'markdown' || draft.viewer === 'text') && typeof draft.updatedAt === 'number' && Number.isFinite(draft.updatedAt)
+  return draft.version === 1 && draft.scope === scope && typeof draft.id === 'string' && draft.id.length <= 128 && typeof draft.token === 'string' && typeof draft.path === 'string' && validPath(draft.path) && typeof draft.source === 'string' && typeof draft.original === 'string' && typeof draft.revision === 'string' && /^sha256:[a-f0-9]{64}$/.test(draft.revision) && isEditableViewer(draft.viewer) && typeof draft.updatedAt === 'number' && Number.isFinite(draft.updatedAt)
 }
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -73,7 +74,7 @@ export class DraftManager {
     for (const session of this.sessions.list()) {
       active.add(session.id)
       const old = this.seen.get(session.id)
-      if (!session.dirty || !['markdown', 'text'].includes(session.viewer)) {
+      if (!session.dirty || !isEditableViewer(session.viewer)) {
         if (old) { this.pending.set(session.id, null); this.seen.set(session.id, null) }
         continue
       }
@@ -87,7 +88,7 @@ export class DraftManager {
     clearTimeout(this.timer); this.timer = setTimeout(() => void this.flush().catch(() => {}), 150)
   }
   private record(session: Session): Draft {
-    return { version: 1, id: session.id, scope: this.scope, token: crypto.randomUUID(), path: session.path, source: session.source, original: session.original, revision: session.revision, viewer: session.viewer as 'markdown' | 'text', updatedAt: Date.now() }
+    return { version: 1, id: session.id, scope: this.scope, token: crypto.randomUUID(), path: session.path, source: session.source, original: session.original, revision: session.revision, viewer: session.viewer as EditableViewer, updatedAt: Date.now() }
   }
   flush(): Promise<void> {
     clearTimeout(this.timer)

@@ -1,3 +1,4 @@
+import { hasRichMode } from '../services/viewer'
 import { externalMarks } from './external-marks'
 import type { ExternalUpdate } from './external-marks'
 import type { FileMetadata, ViewerKind } from '../services/api'
@@ -187,7 +188,7 @@ export class WorkspaceSessions {
   }
   setMetadata(path: string, metadata: FileMetadata) {
     const session = this.get(path); session.metadata = metadata; session.viewer = metadata.viewer
-    if (metadata.viewer !== 'markdown') session.mode = 'source'
+    if (!hasRichMode(metadata.viewer)) session.mode = 'source'
     session.generation++; this.emit()
   }
   operationFailed(affected: Session[], message: string, conflict: boolean) {
