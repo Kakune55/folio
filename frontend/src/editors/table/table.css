@@ -30,6 +30,7 @@
 .dt-pencil { padding: 0 8px; color: var(--muted-foreground); }
 .dt-scroll textarea { display: block; resize: none; width: 100%; padding: 6px 8px; color: inherit; background: var(--background); font: inherit; }
 .dt-number :is(.dt-value, .dt-missing, textarea) { text-align: right; font-variant-numeric: tabular-nums; }
+.dt-head > .dt-number .dt-sort { justify-content: flex-end; }
 .dt-scroll:where([data-freeze]) :is(.dt-head, .dt-row) > :nth-child(2) { position: sticky; left: var(--dt-rownum-width); z-index: 1; background: var(--sidebar); }
 .dt-scroll :is(.dt-head, .dt-row) > :is([data-selected], [data-range]) { background: var(--selected); }
 .dt-scroll[data-multi] [data-selected] { outline: 1px solid var(--focus); outline-offset: -1px; }
