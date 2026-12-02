@@ -13,6 +13,41 @@ async function openTable(page: Page, name: string, content: string) {
   await page.getByRole('button', { name, exact: true }).click()
 }
 
+test('底栏格式摘要展示原文混合换行、BOM、引号和参差记录，窄屏保留入口', async ({ page }) => {
+  const name = `格式-${Date.now()}.csv`, original = '\ufeff"名称",备注\r\n"甲","格内\n换行"\r末行'
+  await openTable(page, name, original)
+  const button = page.getByRole('button', { name: '格式信息' })
+  await expect(button).toHaveText(/CSV · UTF-8 · 混合 · 2 行 × 2 列/)
+  await expect(button).toHaveCSS('font-family', /ui-monospace/)
+  await button.press('Enter')
+  const details = page.getByRole('menu', { name: '格式信息' })
+  await expect(details).toBeVisible()
+  for (const text of ['逗号（CSV）', 'UTF-8（带 BOM）', '3 个（2 个仅为风格）', '2 行 × 2 列（不含表头）', '混合换行：LF 1 · CRLF 1 · CR 1（含格内）', '列数与首条记录不一致：第 3 行']) {
+    await expect(details.getByText(text, { exact: true })).toBeVisible()
+  }
+  await expect(details.locator('dt').filter({ hasText: '末尾换行' }).locator('+ dd')).toHaveText('无')
+  await page.keyboard.press('Escape')
+  await expect(details).toBeHidden()
+  await expect(button).toBeFocused()
+  await page.getByRole('button', { name: '首行为表头' }).click()
+  await expect(button).toHaveText(/3 行 × 2 列/)
+
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.getByRole('button', { name: '关闭文件列表' }).click()
+  const grid = page.getByLabel('表格滚动区域')
+  await grid.focus(); await grid.press('Control+a')
+  await expect(page.getByRole('status').filter({ hasText: '计数 6' })).toBeVisible()
+  await expect(page.getByText('格式信息', { exact: true })).toBeVisible()
+  await expect(page.getByText(/CSV · UTF-8 · 混合/)).toBeHidden()
+  await button.click()
+  await expect(details).toBeVisible()
+  const box = (await details.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(320)
+  const root = (await readFile(resolve('../artifacts/browser-workspace-path'), 'utf8')).trim()
+  expect(await readFile(join(root, name))).toEqual(Buffer.from(original, 'utf8'))
+})
+
 test('CSV 表格排序后编辑，跨模式撤销并校验磁盘原字节', async ({ page }) => {
   const name = `表格-${Date.now()}.csv`, original = '\ufeff名称,数量\r\n甲,10\r\n"乙\n行",2'
   await openTable(page, name, original)
@@ -66,8 +101,8 @@ test('关闭首行表头后列名为 A B C，首行参与排序并显示原文�
   await expect(page.getByRole('rowheader')).toHaveText(['2', '3', '1', '+'])
 })
 
-test('末尾空行按需写入，Tab 可连续录入并保留原文件换行', async ({ page }) => {
-  const name = `连续录入-${Date.now()}.csv`, original = 'a,b\r\n1,2'
+test('末尾空行按需写入，Tab 可连续录入并沿用主导换行', async ({ page }) => {
+  const name = `连续录入-${Date.now()}.csv`, original = '\ufeff"a",b\n0,"保留"\r\n1,2\r\n3,4'
   await openTable(page, name, original)
   const root = (await readFile(resolve('../artifacts/browser-workspace-path'), 'utf8')).trim()
   const saved = () => readFile(join(root, name), 'utf8')
@@ -75,7 +110,7 @@ test('末尾空行按需写入，Tab 可连续录入并保留原文件换行', a
   await blank.click(); await page.keyboard.press('Escape'); await page.keyboard.press('Control+s')
   await expect.poll(saved).toBe(original)
   await blank.click(); await page.keyboard.insertText('甲,乙'); await page.keyboard.insertText('丙')
-  await page.keyboard.press('Tab'); await expect(page.getByLabel('编辑第 4 行 A 列')).toBeFocused()
+  await page.keyboard.press('Tab'); await expect(page.getByLabel('编辑第 6 行 A 列')).toBeFocused()
   await page.keyboard.insertText('下一行'); await page.keyboard.press('Control+s')
   await expect.poll(saved).toBe(original + '\r\n,"甲,乙丙"\r\n下一行,')
 })
@@ -93,6 +128,22 @@ test('右键菜单在对应位置插入、删除行列，仅局部改写原文',
   await page.keyboard.press('Control+s')
   const root = (await readFile(resolve('../artifacts/browser-workspace-path'), 'utf8')).trim()
   await expect.poll(() => readFile(join(root, name), 'utf8')).toBe('a,,b\r\n,,\r\n1,,2\r\n')
+})
+
+test('无法同时保留换行和未编辑字段时，拒绝清空或删行，磁盘原文不变', async ({ page }) => {
+  const name = `保留字节-${Date.now()}.csv`, original = 'a,b\r甲\n\n乙,x'
+  await openTable(page, name, original)
+  await page.getByRole('button', { name: '第 2 行 A 列：甲' }).click()
+  await page.keyboard.press('Escape')
+  await page.getByLabel('表格滚动区域').press('Delete')
+  await expect(page.getByText(/此操作会合并相邻的 CR 和 LF/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '第 2 行 A 列：甲' })).toBeVisible()
+  await page.getByRole('button', { name: '第 4 行 A 列：乙' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '删除此行' }).click()
+  await expect(page.getByText(/删除此行会改变上一条空记录的引号/)).toBeVisible()
+  await page.getByLabel('表格滚动区域').press('Control+s')
+  const root = (await readFile(resolve('../artifacts/browser-workspace-path'), 'utf8')).trim()
+  expect(await readFile(join(root, name))).toEqual(Buffer.from(original, 'utf8'))
 })
 
 test('Shift 选区按排序结果复制 TSV，底栏显示计数、求和和平均', async ({ page, context }) => {

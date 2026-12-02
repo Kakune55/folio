@@ -17,7 +17,7 @@ import { codeTheme } from '../theme'
 import type { Session, WorkspaceSessions } from '../../sessions/workspace'
 import type { EditorBridge } from '../bridge'
 import { imageMarkdown, referenceMarkdown, resolveFileLink } from '../bridge'
-import { preserveLineEndings } from './line-endings'
+import { countLineEndings, preserveLineEndings } from './line-endings'
 import { markdownLivePreview } from './live-preview'
 import { markdownPreviewBlocks } from './preview-blocks'
 import { codeBlockControls } from './code-blocks'
@@ -97,7 +97,8 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
     const current = () => sessions.has(path) && sessions.get(path) === session && session.path === path && session.generation === generation
     const canEdit = () => !disposed && current() && !session.locked && !sessions.isLocked(path)
     const canEditWidget = () => canEdit() && !session.composing && !session.compositionInterrupted
-    const lineEndings = preserveLineEndings(session.source)
+    const isTable = session.viewer === 'table'
+    const lineEndings = preserveLineEndings(session.source, isTable ? countLineEndings(session.source).dominant : undefined)
     tableSerializer.current = lineEndings.serialize
     const countWords = createWordCounter()
     let positionWarning = false
@@ -188,7 +189,8 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
         EditorState.transactionFilter.of(transaction => {
           if (!transaction.docChanged) return transaction
           if (!canEdit()) { queueMicrotask(() => onBlocked?.('文件正在处理，暂不能修改；当前正文已保留。')); return [] }
-          try { lineEndings.serialize(transaction.state); return transaction }
+          const tableEdit = isTable && (transaction.isUserEvent('input.table') || transaction.isUserEvent('input.paste.table') || transaction.isUserEvent('delete.table'))
+          try { lineEndings.serialize(transaction.state, tableEdit); return transaction }
           catch (error) { queueMicrotask(() => onBlocked?.(error instanceof Error ? error.message : '原始字节映射校验失败，未应用编辑。')); return [] }
         }),
         EditorView.domEventHandlers({

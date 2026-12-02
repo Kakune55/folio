@@ -11,7 +11,7 @@ export function checkTableSize(raw: string) {
   }
 }
 
-export function readField(text: string, delimiter: Delimiter, start: number, row: number, col: number): Cell {
+export function readField(text: string, delimiter: Delimiter | ';', start: number, row: number, col: number): Cell {
   let pos = start
   const quoted = text[pos] === '"'
   let value: string
@@ -89,8 +89,9 @@ export function insertRowAbove(table: ParsedTable, index: number): Edit {
 export function deleteRow(table: ParsedTable, index: number, allowFirst = false): Edit[] {
   if (index === 0) return allowFirst && table.rows.length > 1 ? [{ from: table.rows[0].from, to: table.rows[0].end, insert: '' }] : []
   const row = table.rows[index], prev = table.rows[index - 1], lastWithoutEnding = row.to === row.end
-  // 删除最后一条记录时，上一条空记录不能被误读为文件末尾换行。
-  return [{ from: lastWithoutEnding ? prev.to : row.from, to: row.end, insert: lastWithoutEnding && index > 1 && prev.from === prev.to ? '""' : '' }]
+  // 此时保留上一条空记录只能给它补引号，不能改写不在操作范围内的字段。
+  if (lastWithoutEnding && index > 1 && prev.from === prev.to) throw new Error('删除此行会改变上一条空记录的引号或文件末尾换行，原文已保留；请在源码中核对。')
+  return [{ from: lastWithoutEnding ? prev.to : row.from, to: row.end, insert: '' }]
 }
 export function editColumn(table: ParsedTable, col: number, insert: boolean, left = false): Edit[] {
   if (!insert && table.columns <= 1) return []
@@ -98,8 +99,11 @@ export function editColumn(table: ParsedTable, col: number, insert: boolean, lef
     const cell = cells[col]
     if (!cell) return [] // 不补齐参差的记录。
     if (insert) { const at = left ? cell.from : cell.to; return [{ from: at, to: at, insert: table.delimiter }] }
-    const leavesEmptyRecord = cells.length === 1 || (cells.length === 2 && cells[1 - col].from === cells[1 - col].to)
-    return [{ from: cells[col + 1] ? cell.from : (cells[col - 1]?.to ?? cell.from), to: cells[col + 1]?.from ?? cell.to, insert: index > 0 && to === end && leavesEmptyRecord ? '""' : '' }]
+    const lastWithoutEnding = index > 0 && to === end
+    if (lastWithoutEnding && cells.length === 2 && cells[1 - col].from === cells[1 - col].to) {
+      throw new Error('删除此列会改变末行未编辑字段的引号或文件末尾换行，原文已保留；请在源码中核对。')
+    }
+    return [{ from: cells[col + 1] ? cell.from : (cells[col - 1]?.to ?? cell.from), to: cells[col + 1]?.from ?? cell.to, insert: lastWithoutEnding && cells.length === 1 ? '""' : '' }]
   })
 }
 

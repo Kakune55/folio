@@ -10,6 +10,8 @@ import { Button } from '../../components/ui/button'
 import { checkTableSize, columnName, deleteRow, editCell, editColumn, insertRow, insertRowAbove, parseDelimited } from './delimited'
 import type { Delimiter, Edit, ParsedTable } from './delimited'
 import { inferColumnTypes } from './column-types'
+import { delimiterNames, inspectTableFormat, suggestCsvDelimiter } from './format'
+import { TableFormatInfo } from './TableFormatInfo'
 import { visibleRows, type Sort } from './row-order'
 import { includesCell, originalCell, planClear, planPaste, rangeRows, rectangle, selectionSummary, serializeTsv, type Position } from './selection'
 import { executeQuery } from './query/worker-client'
@@ -48,10 +50,16 @@ export function TableGrid(props: Props) {
   }, [view])
   const doc = useSyncExternalStore(subscribe, () => view.state.doc)
   const parsed = useMemo(() => {
-    try { checkTableSize(raw()); return { table: parseDelimited(doc.toString(), delimiter, false) } }
-    catch (error) { return { error: error instanceof Error ? error.message : '无法解析分隔文本。' } }
+    const source = raw()
+    let withinSize = false
+    try { checkTableSize(source); withinSize = true; return { table: parseDelimited(doc.toString(), delimiter, false) } }
+    catch (error) {
+      return { error: error instanceof Error ? error.message : '无法解析分隔文本。', suggested: withinSize && delimiter === ',' ? suggestCsvDelimiter(source) : undefined }
+    }
   }, [doc, delimiter, raw])
-  if (!parsed.table) return <div className="editor-error" role="alert"><p>无法显示表格：{parsed.error} 原文已保留。</p><Button variant="outline" onClick={props.onSource}>切换到源码</Button></div>
+  if (!parsed.table) return <div className="editor-error" role="alert"><p>无法显示表格：{parsed.error} 原文已保留。</p>
+    {parsed.suggested && <p className="dt-format-warning">看起来像{delimiterNames[parsed.suggested]}分隔，未切换分隔符。</p>}
+    <Button variant="outline" onClick={props.onSource}>切换到源码</Button></div>
   return <Grid key={props.queryKey} {...props} table={parsed.table} doc={doc} />
 }
 
@@ -65,6 +73,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   const [selected, select] = useState<ActiveCell>({ row: 0, col: 0 }), [target, setTarget] = useState<Position>()
   const [freeze, setFreeze] = useState(loadFreeze)
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>()
+  const format = useMemo(() => inspectTableFormat(raw(), table, hasHeader), [raw, table, hasHeader])
   const columnTypes = useMemo(() => inferColumnTypes(table, hasHeader), [table, hasHeader])
   // 输入期间保持显示顺序，避免修改筛选／排序列时焦点跟着行移动。
   const [editing, setEditing] = useState<Position & { slot: number; order: number[] }>()
@@ -188,7 +197,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
       const changes = paste?.changes ?? planClear(source, bounds)
       if (changes.length) {
         const state = view.state
-        const transaction = state.update({ changes, userEvent: paste ? 'input.paste' : 'delete.table', annotations: isolateHistory.of('full') })
+        const transaction = state.update({ changes, userEvent: paste ? 'input.paste.table' : 'delete.table', annotations: isolateHistory.of('full') })
         if (!transaction.docChanged) return report('编辑权限或原文映射已变化，原文已保留。')
         checkTableSize(raw(transaction.state))
         view.dispatch(transaction)
@@ -296,7 +305,12 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   /** 右键菜单与“更多”下拉共用；row 为 -1 表示无表头时的列名行。 */
   function actions({ row, col }: Position, { Item, Separator, Label }: Kit) {
     const cell = table.rows[row]?.cells[col], record = table.rows[row], dataRow = !!record && !isHead(row)
-    const structure = (edits: Edit | Edit[], resetView = false) => { setRange(undefined); apply(edits); if (resetView) { setSort(undefined); setFilters({}) } }
+    const structure = (edits: () => Edit | Edit[], resetView = false) => {
+      try {
+        const changes = edits()
+        setRange(undefined); apply(changes); if (resetView) { setSort(undefined); setFilters({}) }
+      } catch (error) { onBlocked?.(error instanceof Error ? error.message : '表格结构无法安全修改，原文已保留。') }
+    }
     const copy = (text: string) => { navigator.clipboard.writeText(text).catch(() => onBlocked?.('无法写入剪贴板，请检查浏览器权限。')) }
     return <>
       <Label className="tree-menu-label">{row >= 0 ? `第 ${row + 1} 行 · ` : ''}{columnName(col)} 列{hasHeader ? ` · ${header(col)}` : ''}</Label>
@@ -309,14 +323,14 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
       <Item disabled={sqlMode} onSelect={() => setSort({ col, direction: -1 })}>按此列降序</Item>
       {!sqlMode && sort && <Item onSelect={() => setSort(undefined)}>恢复原顺序</Item>}
       {record && <><Separator />
-        <Item disabled={structureDisabled || !dataRow} onSelect={() => structure(insertRowAbove(table, row))}>上方插入行</Item>
-        <Item disabled={structureDisabled} onSelect={() => structure(insertRow(table, row))}>下方插入行</Item></>}
+        <Item disabled={structureDisabled || !dataRow} onSelect={() => structure(() => insertRowAbove(table, row))}>上方插入行</Item>
+        <Item disabled={structureDisabled} onSelect={() => structure(() => insertRow(table, row))}>下方插入行</Item></>}
       <Separator />
-      <Item disabled={structureDisabled} onSelect={() => structure(editColumn(table, col, true, true), true)}>左侧插入列</Item>
-      <Item disabled={structureDisabled} onSelect={() => structure(editColumn(table, col, true), true)}>右侧插入列</Item>
+      <Item disabled={structureDisabled} onSelect={() => structure(() => editColumn(table, col, true, true), true)}>左侧插入列</Item>
+      <Item disabled={structureDisabled} onSelect={() => structure(() => editColumn(table, col, true), true)}>右侧插入列</Item>
       <Separator />
-      {record && <Item className="destructive" disabled={structureDisabled || !dataRow || table.rows.length < 2} onSelect={() => { structure(deleteRow(table, row, !hasHeader)); select({ row: hasHeader ? 0 : order[0] ?? 0, col }) }}>删除此行</Item>}
-      <Item className="destructive" disabled={structureDisabled || table.columns === 1} onSelect={() => structure(editColumn(table, col, false), true)}>删除此列</Item>
+      {record && <Item className="destructive" disabled={structureDisabled || !dataRow || table.rows.length < 2} onSelect={() => { structure(() => deleteRow(table, row, !hasHeader)); select({ row: hasHeader ? 0 : order[0] ?? 0, col }) }}>删除此行</Item>}
+      <Item className="destructive" disabled={structureDisabled || table.columns === 1} onSelect={() => structure(() => editColumn(table, col, false), true)}>删除此列</Item>
     </>
   }
   const toggleHeader = (next: boolean) => { finish(); setRange(undefined); setHasHeader(next); setSort(undefined); resetTop() }
@@ -410,11 +424,14 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
       {!pending && !(derived?.rows.length ?? order.length) && !(outcome && 'message' in outcome) && <p className="dt-empty">没有可显示的数据行。</p>}
     </div></ContextMenu.Trigger>
     {!noActions && <ContextMenu.Portal><ContextMenu.Content className="context-menu" onCloseAutoFocus={e => e.preventDefault()}>{target && actions(target, ContextMenu)}</ContextMenu.Content></ContextMenu.Portal>}</ContextMenu.Root>
-    {(sqlMode && !searchOpen || feedback || summary || freeze.unavailable) && <div className="dt-query-footer">
-      {sqlMode && !searchOpen && statusLine}
-      {summary && <span role="status" className="dt-sql-status">{summary}</span>}
-      {feedback && <span role={feedback.error ? 'alert' : 'status'} className="dt-sql-status">{feedback.text}</span>}
-      {freeze.unavailable && <span role="status" className="dt-sql-status">无法记住本机冻结首列偏好</span>}
-    </div>}
+    <div className="dt-query-footer">
+      <TableFormatInfo format={format} hasHeader={hasHeader} />
+      {(sqlMode && !searchOpen || feedback || summary || freeze.unavailable) && <div className="dt-footer-status">
+        {sqlMode && !searchOpen && statusLine}
+        {summary && <span role="status" className="dt-sql-status">{summary}</span>}
+        {feedback && <span role={feedback.error ? 'alert' : 'status'} className="dt-sql-status">{feedback.text}</span>}
+        {freeze.unavailable && <span role="status" className="dt-sql-status">无法记住本机冻结首列偏好</span>}
+      </div>}
+    </div>
   </section>
 }
