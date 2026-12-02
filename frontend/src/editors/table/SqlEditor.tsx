@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { EditorState, Prec } from '@codemirror/state'
-import { Decoration, EditorView, keymap, placeholder, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { Decoration, drawSelection, EditorView, keymap, placeholder, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, startCompletion } from '@codemirror/autocomplete'
 import { diagnosticCount, forceLinting, linter } from '@codemirror/lint'
@@ -41,6 +41,7 @@ export function SqlEditor(props: Props) {
     const view = new EditorView({ parent: host.current!, state: EditorState.create({
       doc: singleLineSql(latest.current.value ?? latest.current.draft.current),
       extensions: [
+        drawSelection(),
         history(), keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorState.transactionFilter.of(tr => tr.docChanged && tr.newDoc.lines !== 1 ? [] : tr),
         EditorView.clipboardInputFilter.of(singleLineSql),

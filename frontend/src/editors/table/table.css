@@ -45,7 +45,9 @@
 .dt-sql-editor:has(.cm-content:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .dt-sql-editor .cm-editor.cm-focused, .dt-sql-editor .cm-content:focus-visible { outline: none; }
 .dt-sql-editor .cm-scroller { font: inherit; line-height: 1.5; overflow: auto; scrollbar-width: none; }
-.dt-sql-editor .cm-content { padding: 4px 0; }
+.dt-sql-editor .cm-content { padding: 4px 0; caret-color: var(--foreground); }
+.dt-sql-editor .cm-cursor { border-left: 2px solid var(--foreground); }
+.dt-sql-editor .cm-selectionBackground, .dt-sql-editor .cm-focused .cm-selectionBackground { background: var(--selection); }
 .dt-sql-editor .cm-line { padding: 0 6px; }
 .dt-sql-editor .cm-placeholder { color: var(--muted-foreground); }
 .dt-sql-editor .dt-sql-keyword { color: var(--syntax-keyword); }
