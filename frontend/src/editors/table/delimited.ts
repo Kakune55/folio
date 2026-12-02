@@ -11,6 +11,31 @@ export function checkTableSize(raw: string) {
   }
 }
 
+export function readField(text: string, delimiter: Delimiter, start: number, row: number, col: number): Cell {
+  let pos = start
+  const quoted = text[pos] === '"'
+  let value: string
+  if (quoted) {
+    pos++
+    for (;;) {
+      const quote = text.indexOf('"', pos)
+      if (quote < 0) throw new Error(`第 ${row + 1} 行第 ${col + 1} 列的引号未闭合。`)
+      pos = quote + 1
+      if (text[pos] !== '"') break
+      pos++
+    }
+    value = text.slice(start + 1, pos - 1).replace(/""/g, '"')
+    if (pos < text.length && text[pos] !== delimiter && text[pos] !== '\r' && text[pos] !== '\n') throw new Error(`第 ${row + 1} 行的闭引号后有多余字符。`)
+  } else {
+    while (pos < text.length && text[pos] !== delimiter && text[pos] !== '\n' && text[pos] !== '\r') {
+      if (text[pos] === '"') throw new Error(`第 ${row + 1} 行含有未转义的引号。`)
+      pos++
+    }
+    value = text.slice(start, pos)
+  }
+  return { from: start, to: pos, quoted, value }
+}
+
 // 偏移以输入字符串的 UTF-16 单元计；传入 CM 文档时与事务坐标完全一致。
 // CM 的 BOM 已由换行映射移出，此时不能再次跳过首字符。
 export function parseDelimited(text: string, delimiter: Delimiter, stripBom = true): ParsedTable {
@@ -24,27 +49,9 @@ export function parseDelimited(text: string, delimiter: Delimiter, stripBom = tr
     for (;;) {
       if (cells.length >= TABLE_LIMITS.columns) throw new Error(`列数超过 ${TABLE_LIMITS.columns}。`)
       if (++count > TABLE_LIMITS.cells) throw new Error(`单元格数超过 ${TABLE_LIMITS.cells}。`)
-      const start = pos, quoted = text[pos] === '"'
-      let value: string
-      if (quoted) {
-        pos++
-        for (;;) {
-          const quote = text.indexOf('"', pos)
-          if (quote < 0) throw new Error(`第 ${rows.length + 1} 行第 ${cells.length + 1} 列的引号未闭合。`)
-          pos = quote + 1
-          if (text[pos] !== '"') break
-          pos++
-        }
-        value = text.slice(start + 1, pos - 1).replace(/""/g, '"')
-        if (pos < text.length && text[pos] !== delimiter && text[pos] !== '\r' && text[pos] !== '\n') throw new Error(`第 ${rows.length + 1} 行的闭引号后有多余字符。`)
-      } else {
-        while (pos < text.length && text[pos] !== delimiter && text[pos] !== '\n' && text[pos] !== '\r') {
-          if (text[pos] === '"') throw new Error(`第 ${rows.length + 1} 行含有未转义的引号。`)
-          pos++
-        }
-        value = text.slice(start, pos)
-      }
-      cells.push({ from: start, to: pos, quoted, value })
+      const cell = readField(text, delimiter, pos, rows.length, cells.length)
+      cells.push(cell)
+      pos = cell.to
       if (text[pos] !== delimiter) break
       pos++
     }

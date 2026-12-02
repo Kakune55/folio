@@ -76,9 +76,14 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
   const displayedMode = useRef(session.mode)
   const codeControls = useRef<Extension>([])
   const cellOptions = useRef<TableWidgetOptions>({})
+  const tableSerializer = useRef<(state: EditorState) => string>(undefined)
   const isMarkdown = session.viewer === 'markdown'
   const showTable = session.viewer === 'table' && session.mode === 'rich'
-  const rawTableSource = useCallback(() => session.source, [session])
+  const rawTableSource = useCallback((state?: EditorState) => {
+    if (!state) return session.source
+    if (!tableSerializer.current) throw new Error('表格原始字节映射已失效，未应用编辑。')
+    return tableSerializer.current(state)
+  }, [session])
   const tableComposition = useCallback((active: boolean, interrupted = false) => sessions.setComposing(session.path, active, interrupted), [sessions, session])
   useEffect(() => {
     if (!session.externalUpdate) editorView.current?.dispatch({ effects: clearSourceChangeMarks.of() })
@@ -93,6 +98,7 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
     const canEdit = () => !disposed && current() && !session.locked && !sessions.isLocked(path)
     const canEditWidget = () => canEdit() && !session.composing && !session.compositionInterrupted
     const lineEndings = preserveLineEndings(session.source)
+    tableSerializer.current = lineEndings.serialize
     const countWords = createWordCounter()
     let positionWarning = false
     const warnPosition = () => {
@@ -285,7 +291,7 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
       if (sessions.has(session.path) && sessions.get(session.path) === session && session.composing) sessions.setComposing(session.path, false, true)
       if (restoreFrame.current !== null) cancelAnimationFrame(restoreFrame.current)
       restoreFrame.current = null
-      editorView.current = null; view.destroy()
+      tableSerializer.current = undefined; editorView.current = null; view.destroy()
     }
   }, [session, sessions, onBlocked, bridge, isMarkdown, positionKey, onWordCount])
   useEffect(() => {
