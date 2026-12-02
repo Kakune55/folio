@@ -36,7 +36,7 @@ export function ShareAttachmentsDialog({ root, selected, onClose, onConfirm }: {
    {files.length === 1 && <p className="small-label">没有找到可分享的本地附件。</p>}
    {analysis.data.warnings.length > 0 && <div className="share-warnings" role="status"><p>以下引用不会包含：</p>{analysis.data.warnings.map((warning, index) => <p key={index}>{warning}</p>)}</div>}
   </>}
-  <div className="dialog-actions"><Button onClick={onClose}>取消</Button><Button className="share-confirm" disabled={!analysis.data || analysis.isFetching || !!analysis.error} onClick={() => onConfirm(files, chosen)}>确认选择</Button></div>
+  <div className="dialog-actions"><Button onClick={onClose}>取消</Button><Button variant="primary" disabled={!analysis.data || analysis.isFetching || !!analysis.error} onClick={() => onConfirm(files, chosen)}>确认选择</Button></div>
   <Button className="dialog-close" size="icon" aria-label="关闭附件选择" onClick={onClose}><X size={16}/></Button>
  </DialogContent></Dialog.Portal></Dialog.Root>
 }

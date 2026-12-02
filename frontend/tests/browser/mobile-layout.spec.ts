@@ -6,9 +6,12 @@ test('手机长文本行号紧凑，底栏全部内容在固定单行内可见',
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   const login = page.getByRole('button', { name: '进入工作区' })
-  for (const theme of ['light', 'dark']) {
+  for (const [theme, foreground, background] of [['light', 'rgb(32, 33, 36)', 'rgb(255, 255, 255)'], ['dark', 'rgb(238, 238, 238)', 'rgb(32, 33, 36)']]) {
     await page.evaluate(value => document.documentElement.dataset.theme = value, theme)
-    await expect(login).toHaveClass(/button-outline/)
+    await expect(login).toHaveClass(/\bbutton-primary\b/)
+    await expect(login).toHaveCSS('background-color', foreground)
+    await expect(login).toHaveCSS('border-top-color', foreground)
+    await expect(login).toHaveCSS('color', background)
     const formWidth = await login.evaluate(button => button.closest('form')!.getBoundingClientRect().width)
     expect((await login.boundingBox())!.width).toBe(formWidth)
   }

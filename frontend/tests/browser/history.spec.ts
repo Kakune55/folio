@@ -68,6 +68,8 @@ test('保存两次后按原文比较和恢复，未保存修改时禁止恢复',
   const restore = panel.getByRole('button', { name: '恢复此版本' })
   await expect(restore).toHaveAttribute('title', /清空编辑器撤销历史/)
   await expect(restore).toBeDisabled()
+  await expect(restore).toHaveCSS('opacity', '0.45')
+  await expect(restore).toHaveCSS('cursor', 'not-allowed')
   await expect(panel.getByText('有未保存修改，请先保存或放弃修改。')).toBeVisible()
   await editor.press('Control+z')
   // 被拦截的自动保存可能已失败；撤销回原文后解除拦截并显式保存，回到已保存状态。

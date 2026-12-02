@@ -46,7 +46,7 @@ export function HistoryPanel({ session, onRestore }: { session: Session; onResto
       {content.isPending && <p role="status">正在读取快照…</p>}
       {content.isError && <p role="alert">{content.error.message} <Button onClick={() => { void list.refetch(); void content.refetch() }}>重试</Button></p>}
       {content.data && <><DiffView key={chosen.id} before={content.data.content} after={original} label="版本行差异" />
-        <div className="history-restore"><Button variant="outline" title="恢复会保留当前保存版，并清空编辑器撤销历史。" disabled={!!blocked || restoring} onClick={async () => {
+        <div className="history-restore"><Button variant="primary" title="恢复会保留当前保存版，并清空编辑器撤销历史。" disabled={!!blocked || restoring} onClick={async () => {
           setRestoring(true); setFailure('')
           try { await onRestore(chosen.id); changePage(0); void list.refetch() }
           catch (error) { setFailure(error instanceof Error ? error.message : '恢复结果未确认，请核对当前正文后重试。') }

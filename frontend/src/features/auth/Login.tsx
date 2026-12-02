@@ -20,6 +20,6 @@ export function Login({ onLogin, expired, notice = '' }: { onLogin: (principal: 
     <label htmlFor="username">账号</label><input id="username" name="username" value={username} onChange={(event) => setUsername(event.target.value)} required maxLength={64} autoComplete="username" />
     <label htmlFor="password">密码</label><input id="password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required autoFocus maxLength={1024} />
     {error && <p className="form-error" role="alert">{error}</p>}
-    <Button variant="outline" className="login-submit" type="submit" disabled={busy}>{busy ? '正在登录…' : '进入工作区'}</Button>
+    <Button variant="primary" className="login-submit" type="submit" disabled={busy}>{busy ? '正在登录…' : '进入工作区'}</Button>
   </form></main>
 }

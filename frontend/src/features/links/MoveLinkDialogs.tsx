@@ -39,7 +39,7 @@ export function MoveLinkPreview({ prompt, choose }: { prompt: MovePrompt; choose
     {prompt.error && <p className="form-error" role="alert">{prompt.error}</p>}
     {warnings.length > 0 && <ul className="move-links-warnings">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
     {plan && <div className="move-links-preview"><DiffView files={files} context={0} label="链接改写预览" /></div>}
-    <div className="dialog-actions"><Button onClick={() => choose('cancel')}>取消</Button><Button variant="outline" onClick={() => choose('only')}>仅移动</Button>{plan && <Button ref={primary} className="move-links-primary" onClick={() => choose('update')}>移动并更新链接</Button>}</div>
+    <div className="dialog-actions"><Button onClick={() => choose('cancel')}>取消</Button><Button variant={plan ? 'outline' : 'primary'} onClick={() => choose('only')}>仅移动</Button>{plan && <Button ref={primary} variant="primary" onClick={() => choose('update')}>移动并更新链接</Button>}</div>
   </DialogContent></Dialog.Portal></Dialog.Root>
 }
 

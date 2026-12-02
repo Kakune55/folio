@@ -565,7 +565,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
           await client.invalidateQueries({ queryKey: ['tree'] }); setCreateKind(null)
         } catch (error) { setCreateError(error instanceof Error ? error.message : '创建失败') }
         finally { setBusy(false) }
-      }}><label htmlFor="entry-name">名称</label><input id="entry-name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={255} autoFocus onFocus={(event) => event.target.select()} />{createError && <p className="form-error" role="alert">{createError}</p>}<div className="dialog-actions"><Button type="button" disabled={busy} onClick={() => setCreateKind(null)}>取消</Button><Button type="submit" variant="outline" disabled={busy}>{busy ? '正在创建…' : '创建'}</Button></div></form>
+      }}><label htmlFor="entry-name">名称</label><input id="entry-name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={255} autoFocus onFocus={(event) => event.target.select()} />{createError && <p className="form-error" role="alert">{createError}</p>}<div className="dialog-actions"><Button type="button" disabled={busy} onClick={() => setCreateKind(null)}>取消</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? '正在创建…' : '创建'}</Button></div></form>
     </DialogContent></Dialog.Portal></Dialog.Root>
 
     <Dialog.Root open={!!comparison} onOpenChange={(value) => { if (!value) closeComparison() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content conflict-dialog" onOpenAutoFocus={event => { event.preventDefault(); useMineButton.current?.focus() }}><Dialog.Title>文件版本发生冲突</Dialog.Title>

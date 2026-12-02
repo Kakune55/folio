@@ -67,7 +67,7 @@ export function ShareImportDialog({ shareId, file, includeAttachments, principal
       <input id="import-folder-name" value={name} disabled={busy || blocked} maxLength={255} required aria-invalid={!validName} aria-describedby="import-destination" onChange={(event) => { setName(event.target.value); setError('') }} />
       <p id="import-destination" className="share-import-destination">{validName ? `保存至：工作区 / ${destination}` : '请输入单个文件夹名称，不能包含路径分隔符或使用系统保留名称。'}</p>
       {error && <p role="alert" className="form-error">{error}</p>}
-      <div className="dialog-actions"><Button type="button" disabled={busy} onClick={close}>{blocked ? '关闭' : '取消'}</Button><Button type="submit" variant="outline" disabled={busy || blocked || !ready || !validName}>{busy ? '正在转存…' : '确认转存'}</Button></div>
+      <div className="dialog-actions"><Button type="button" disabled={busy} onClick={close}>{blocked ? '关闭' : '取消'}</Button><Button type="submit" variant="primary" disabled={busy || blocked || !ready || !validName}>{busy ? '正在转存…' : '确认转存'}</Button></div>
     </form>
   </DialogContent></Dialog.Portal></Dialog.Root>
 }

@@ -33,11 +33,11 @@ test('表格左上角用单元格引用和总行数，没有单元格时仅显�
   await expect(position).toHaveText('共 3 行')
 })
 
-test('底栏格式摘要展示原文混合换行、BOM、引号和参差记录，窄屏保留入口', async ({ page }) => {
+test('底栏仅显示格式差异，菜单保留原文换行、BOM、引号和参差记录', async ({ page }) => {
   const name = `格式-${Date.now()}.csv`, original = '\ufeff"名称",备注\r\n"甲","格内\n换行"\r末行'
   await openTable(page, name, original)
   const button = page.getByRole('button', { name: '格式信息' })
-  await expect(button).toHaveText(/CSV · 逗号 · UTF-8 · 混合 · 2 行 × 2 列/)
+  await expect(button).toHaveText('UTF-8 · BOM · 混合 · 列数不一致')
   await expect(button).toHaveCSS('font-family', /ui-monospace/)
   await button.press('Enter')
   const details = page.getByRole('menu', { name: '格式信息' })
@@ -50,15 +50,14 @@ test('底栏格式摘要展示原文混合换行、BOM、引号和参差记录�
   await expect(details).toBeHidden()
   await expect(button).toBeFocused()
   await page.getByRole('button', { name: '首行为表头' }).click()
-  await expect(button).toHaveText(/3 行 × 2 列/)
+  await expect(button).toHaveText('UTF-8 · BOM · 混合 · 列数不一致')
 
   await page.setViewportSize({ width: 320, height: 740 })
   await page.getByRole('button', { name: '关闭文件列表' }).click()
   const grid = page.getByLabel('表格滚动区域')
   await grid.focus(); await grid.press('Control+a')
   await expect(page.getByRole('status').filter({ hasText: '计数 6' })).toBeVisible()
-  await expect(page.getByText('格式信息', { exact: true })).toBeVisible()
-  await expect(page.getByText(/CSV · 逗号 · UTF-8 · 混合/)).toBeHidden()
+  await expect(button.getByText('UTF-8 · BOM · 混合 · 列数不一致')).toBeVisible()
   await button.click()
   await expect(details).toBeVisible()
   const box = (await details.boundingBox())!
@@ -68,11 +67,30 @@ test('底栏格式摘要展示原文混合换行、BOM、引号和参差记录�
   expect(await readFile(join(root, name))).toEqual(Buffer.from(original, 'utf8'))
 })
 
+for (const [extension, delimiter, label] of [['csv', ',', '逗号'], ['tsv', '\t', '制表符']]) {
+  test(`${extension.toUpperCase()} 默认格式在桌面和手机都只显示图标`, async ({ page }) => {
+    await openTable(page, `默认-${Date.now()}.${extension}`, `名称${delimiter}备注\n甲${delimiter}原样\n`)
+    const trigger = page.getByRole('button', { name: '格式信息', exact: true })
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 740 })
+      if (width === 320) await page.getByRole('button', { name: '关闭文件列表' }).click()
+      await expect(trigger).toHaveText('')
+      await expect(trigger.locator('svg')).toHaveAttribute('width', '16')
+      await expect(trigger).toHaveAttribute('title', `${extension.toUpperCase()} · ${label} · UTF-8 · LF · 1 行 × 2 列\n扩展名默认`)
+      await trigger.click()
+      const menu = page.getByRole('menu', { name: '格式信息' })
+      await expect(menu.getByRole('menuitem', { name: `分隔符：${label}` })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(menu).toBeHidden()
+    }
+  })
+}
+
 test('PSV 使用竖线解析，编辑仅改写原单元格并按需加引号', async ({ page }) => {
   const name = `竖线-${Date.now()}.psv`, original = '\ufeff"名称"|备注\r\n甲|"原样"\n乙|末行'
   await openTable(page, name, original)
   await expect(page.getByRole('table', { name: '分隔文本' })).toHaveAttribute('aria-colcount', '2')
-  await expect(page.getByRole('button', { name: '格式信息' })).toContainText('DSV · 竖线 · UTF-8')
+  await expect(page.getByRole('button', { name: '格式信息' })).toHaveText('UTF-8 · BOM · 混合')
   await page.getByRole('button', { name: '第 2 行 A 列：甲' }).click()
   await page.getByRole('textbox', { name: '编辑第 2 行 A 列' }).fill('甲|新')
   await page.keyboard.press('Control+s')
@@ -83,7 +101,7 @@ test('PSV 使用竖线解析，编辑仅改写原单元格并按需加引号', a
 test('欧洲 CSV 自动使用分号，摘要显示自动状态且 SQL 沿用分号', async ({ page }) => {
   await openTable(page, `自动-${Date.now()}.csv`, '名称;金额\n甲;"1,5"\n乙;"2,5"')
   const summary = page.getByRole('button', { name: '格式信息' })
-  await expect(summary).toContainText('CSV · 分号 · 自动 · UTF-8 · LF · 2 行 × 2 列')
+  await expect(summary).toHaveText('分号 · 自动')
   await expect(summary).toHaveAttribute('title', /默认逗号下列数不一致/)
   await expect(page.getByRole('button', { name: '第 2 行 B 列：1,5' })).toBeVisible()
   await page.getByRole('button', { name: 'SQL', exact: true }).click()
@@ -111,7 +129,7 @@ test('格式弹层切换分隔符会关闭编辑、重新解析并记住偏好�
   await expect(page.getByRole('textbox', { name: '编辑第 2 行 A 列' })).toBeFocused()
   await choose('分号', '逗号')
   await expect(page.getByRole('textbox', { name: '编辑第 2 行 A 列' })).toBeHidden()
-  await expect(summary).toContainText('DSV · 逗号 · UTF-8')
+  await expect(summary).toHaveText('混合')
   await expect(table).toHaveAttribute('aria-colcount', '1')
   await expect(table.getByRole('button', { name: '第 2 行 A 列：甲;原样' })).toBeVisible()
   await page.getByRole('button', { name: '源码', exact: true }).click()
@@ -128,7 +146,9 @@ test('格式弹层切换分隔符会关闭编辑、重新解析并记住偏好�
   expect(box.x + box.width).toBeLessThanOrEqual(320)
   await menu.getByRole('menuitemradio', { name: '自动', exact: true }).click()
   await expect(table).toHaveAttribute('aria-colcount', '2')
-  await expect(summary).toContainText('DSV · 分号 · 自动')
+  await expect(summary).toHaveText('分号 · 自动 · 混合')
+  await choose('分号', '竖线')
+  await expect(summary).toHaveText('竖线 · 手动 · 混合')
   await page.keyboard.press('Control+s')
   expect(await readFile(file)).toEqual(Buffer.from(original))
   expect((await stat(file)).mtimeMs).toBe(before.mtimeMs)

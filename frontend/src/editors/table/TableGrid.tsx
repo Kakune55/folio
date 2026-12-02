@@ -428,7 +428,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
         <div className="dt-sql-input-row">
           <SqlEditor editorRef={sqlEditor} draft={draftSql} data={sqlData} onRun={submit} onExit={exitSql} />
           {statusLine}
-          <Button type="submit" size="icon" className="dt-sql-run" aria-label="执行" title="执行查询（Enter）"><Play size={14} fill="currentColor" /></Button>
+          <Button type="submit" variant="primary" size="icon" aria-label="执行" title="执行查询（Enter）"><Play size={14} fill="currentColor" /></Button>
           <Button type="button" size="icon" aria-label="退出 SQL" title="退出 SQL 并恢复普通视图（Esc）" onClick={exitSql}><X size={14} /></Button>
         </div>
       </form>}

@@ -97,7 +97,7 @@ function SaveAsForm({ initialPath, defaultName, onCancel, onSave }: Omit<Props, 
         <DirectoryPicker directory={directory} entries={[]} disabled={initializing || saving} onReadyChange={setPickerReady} onReadError={setPickerError} onChange={changeDirectory} />
         <div className="save-as-name"><label htmlFor={id}>文件名</label><input ref={input} id={id} value={name} disabled={saving} aria-invalid={invalid || undefined} onChange={event => { setCustomName(event.target.value); setError('') }} /></div>
         {message && <p className="form-error" role="alert" title={message}>{message}</p>}
-        <div className="dialog-actions"><Button type="button" disabled={saving} onClick={cancel}>取消</Button><Button type="submit" variant="outline" disabled={!canSave}>{saving ? '正在保存…' : '保存'}</Button></div>
+        <div className="dialog-actions"><Button type="button" disabled={saving} onClick={cancel}>取消</Button><Button type="submit" variant="primary" disabled={!canSave}>{saving ? '正在保存…' : '保存'}</Button></div>
       </form>
     </DialogContent>
   </Dialog.Portal></Dialog.Root>

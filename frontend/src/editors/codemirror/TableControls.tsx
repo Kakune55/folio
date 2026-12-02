@@ -112,7 +112,7 @@ export function TableControls({ view, disabled, onBlocked, local, canEdit }: Pro
       }}>
         <div className="folio-table-size"><label>正文行数<input type="number" min={1} max={20} step={1} required value={rows} onChange={event => setRows(event.target.value)} /></label><label>列数<input type="number" min={1} max={20} step={1} required value={columns} onChange={event => setColumns(event.target.value)} /></label></div>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <div className="dialog-actions"><Dialog.Close asChild><Button type="button">取消</Button></Dialog.Close><Button variant="outline" disabled={disabled} type="submit">插入</Button></div>
+        <div className="dialog-actions"><Dialog.Close asChild><Button type="button">取消</Button></Dialog.Close><Button variant="primary" disabled={disabled} type="submit">插入</Button></div>
       </form>
     </DialogContent></Dialog.Portal></Dialog.Root>
   </>

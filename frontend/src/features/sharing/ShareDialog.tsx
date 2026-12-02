@@ -71,7 +71,7 @@ export function ShareDialog({ record = 'new', initialPath = '', fixedPath = fals
      {visitsOn && <input aria-label="可访问次数" type="number" min={1} max={1000000} step={1} value={maxVisits} disabled={busy} onChange={e => setMaxVisits(e.target.value)} required />}
     {record !== 'new' && <label className="share-checkbox"><input type="checkbox" checked={disabled} onChange={e => setDisabled(e.target.checked)} />暂停此分享</label>}
     {busy && <p role="status">正在处理分享文件…</p>}
-     {error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><Button type="button" onClick={close} disabled={busy}>取消</Button><Button type="submit" variant="outline" disabled={busy || (record === 'new' && files === null)}>{busy ? '正在保存…' : record === 'new' ? '创建' : '保存访问设置'}</Button></div>
+      {error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><Button type="button" onClick={close} disabled={busy}>取消</Button><Button type="submit" variant="primary" disabled={busy || (record === 'new' && files === null)}>{busy ? '正在保存…' : record === 'new' ? '创建' : '保存访问设置'}</Button></div>
     </form></>}
   {attachmentsOpen && <ShareAttachmentsDialog root={root} selected={attachmentsConfirmed || record !== 'new' ? selected : null} onClose={() => setAttachmentsOpen(false)} onConfirm={(nextFiles, nextSelected) => {setFiles(nextFiles);setSelected(nextSelected);setAttachmentsConfirmed(true);if(nextSelected.length > 1) setMode('snapshot');setTitle(current => current.trim() ? current : root.split('/').at(-1) ?? root);setError('');setAttachmentsOpen(false)}} />}
   </DialogContent></Dialog.Portal></Dialog.Root>)
