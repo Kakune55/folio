@@ -35,7 +35,7 @@ export class TableWidget extends WidgetType {
     super(); this.rows = rows; this.raw = raw; this.options = options; this.alignments = alignments; this.document = document
   }
   eq(other: TableWidget) { return this.document === other.document && this.raw === other.raw && this.rows[0][0].from === other.rows[0][0].from && this.options === other.options }
-  get estimatedHeight() { return this.rows.length * 38 + 48 }
+  get estimatedHeight() { return this.rows.length * 38 + 52 }
   toDOM(outer: EditorView) {
     const root = document.createElement('div'), table = document.createElement('table')
     root.className = 'folio-preview-table'
@@ -78,7 +78,7 @@ export class TableWidget extends WidgetType {
     }
     const writable = () => !destroyed && outer.dom.isConnected && !outer.state.readOnly && outer.state.facet(EditorView.editable) && (widget.options.canEditCell?.() ?? widget.options.canEdit?.() ?? true)
     const report = (message: string) => widget.options.onBlocked?.(message)
-    const controlsHost = document.createElement('div')
+    const controlsHost = document.createElement('div'), initialHost = document.createElement('div')
     const controls = createRoot(controlsHost)
     const composing = () => outer.composing || outer.compositionStarted || !!(active?.composing || active?.view.composing || active?.view.compositionStarted)
     const canControl = () => writable() && widget.options.canEdit?.() !== false && !composing()
@@ -124,7 +124,7 @@ export class TableWidget extends WidgetType {
         },
         mount: host => {
           if (!host || destroyed) return
-          host.append(grid); outer.requestMeasure()
+          host.append(grid); initialHost.remove(); outer.requestMeasure()
           if (focusPending) queueMicrotask(focusSelection)
         },
       } }))
@@ -151,7 +151,7 @@ export class TableWidget extends WidgetType {
     }
     const focusSelection = () => {
       if (destroyed || returningToBody || !outer.dom.isConnected) return
-      if (!grid.isConnected) { focusPending = true; return }
+      if (!controlsHost.contains(grid) || !grid.isConnected) { focusPending = true; return }
       focusPending = false
       const selection = outer.state.selection.main
       for (const [row, values] of widget.rows.entries()) for (const [column, cell] of values.entries()) {
@@ -338,7 +338,12 @@ export class TableWidget extends WidgetType {
       outer.dispatch(result.spec)
       if (result.ignored) report(`超出表格范围，已截断 ${result.ignored} 个单元格。`)
     })
-    render(); grid.append(table, edge('column', '在末尾追加列'), edge('row', '在末尾追加行')); root.append(controlsHost)
+    render(); grid.append(table, edge('column', '在末尾追加列'), edge('row', '在末尾追加行'))
+    // 短文档的 .cm-content 已填满视口，异步挂载表格不改变其总高度，CM 可能不再测量各块。
+    // 在首次测量前就挂载网格并留出工具条高度，等上下文菜单挂载后再移入它的触发容器。
+    const toolbarSpacer = document.createElement('div'), initialGridHost = document.createElement('div')
+    toolbarSpacer.className = 'folio-table-local-controls'; toolbarSpacer.setAttribute('aria-hidden', 'true')
+    initialGridHost.append(grid); initialHost.append(toolbarSpacer, initialGridHost); root.append(initialHost, controlsHost)
     root.addEventListener('folio-table-focus', focusSelection)
     lives.set(root, {
       update: next => {

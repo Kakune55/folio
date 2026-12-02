@@ -266,7 +266,7 @@ func (r *S3Store) Move(from, to, revision string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ready(); err != nil {
+	if err := r.historyReady(); err != nil {
 		return err
 	}
 	nodes, err := r.tree()
@@ -290,7 +290,14 @@ func (r *S3Store) Move(from, to, revision string) error {
 	if err != nil {
 		return err
 	}
-	return r.run(op)
+	action, err := r.history.relocate("move", from, to)
+	if err != nil {
+		return err
+	}
+	if err = r.run(op); err != nil {
+		return err
+	}
+	return r.history.complete(action)
 }
 func (r *S3Store) Trash(name, revision string) (*trash.Record, error) {
 	if err := ValidPath(name, false); err != nil {
@@ -301,7 +308,7 @@ func (r *S3Store) Trash(name, revision string) (*trash.Record, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ready(); err != nil {
+	if err := r.historyReady(); err != nil {
 		return nil, err
 	}
 	nodes, err := r.tree()
@@ -316,15 +323,20 @@ func (r *S3Store) Trash(name, revision string) (*trash.Record, error) {
 		return nil, &Error{Code: "revision_conflict", Revision: current}
 	}
 	rec := &trash.Record{ID: nonce(), Path: name, Kind: kind, Revision: revision, DeletedAt: time.Now().UTC().Format(time.RFC3339Nano), State: "ready"}
-	op, err := r.movePlan(name, ".folio/trash/"+rec.ID+"/payload", "trash")
+	target := trashHistoryPath(rec.ID)
+	op, err := r.movePlan(name, target, "trash")
 	if err != nil {
 		return nil, err
 	}
 	op.Trash = rec
+	action, err := r.history.relocate("trash", name, target)
+	if err != nil {
+		return nil, err
+	}
 	if err = r.run(op); err != nil {
 		return rec, err
 	}
-	return rec, nil
+	return rec, r.history.complete(action)
 }
 func (r *S3Store) trashRecord(id string) (trash.Record, s3Object, error) {
 	if !trash.ValidID(id) {
@@ -373,7 +385,7 @@ func (r *S3Store) TrashList(offset, limit int) ([]trash.Record, int, error) {
 func (r *S3Store) Restore(id string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ready(); err != nil {
+	if err := r.historyReady(); err != nil {
 		return "", err
 	}
 	rec, o, err := r.trashRecord(id)
@@ -397,25 +409,33 @@ func (r *S3Store) Restore(id string) (string, error) {
 	if actual != rec.Revision {
 		return "", fail("trash_damaged")
 	}
-	op, err := r.movePlan(".folio/trash/"+id+"/payload", rec.Path, "restore")
+	source := trashHistoryPath(id)
+	op, err := r.movePlan(source, rec.Path, "restore")
 	if err != nil {
 		return "", err
 	}
 	op.RemoveRecord = ".folio/trash/" + id + "/record.json"
 	op.RemoveETag = o.ETag
+	action, err := r.history.relocate("restore", source, rec.Path)
+	if err != nil {
+		return "", err
+	}
 	if err = r.run(op); err != nil {
 		return "", err
 	}
-	return rec.Path, nil
+	return rec.Path, r.history.complete(action)
 }
 func (r *S3Store) Purge(id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ready(); err != nil {
+	if err := r.historyReady(); err != nil {
 		return err
 	}
 	_, record, err := r.trashRecord(id)
 	if err != nil {
+		return err
+	}
+	if err = r.history.purge(trashHistoryPath(id)); err != nil {
 		return err
 	}
 	if err = r.removePrefix(".folio/trash/" + id + "/payload/"); err != nil {

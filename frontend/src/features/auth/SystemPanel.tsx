@@ -32,7 +32,7 @@ function ConfigurationForm({ initial }: { initial: SystemConfiguration }) {
         onChange={(event) => { const number = Math.round(Number(event.target.value) * scale); setValue((old) => key === 'indexLimit' ? { ...old, indexLimit: number } : { ...old, limits: { ...old.limits, [key]: number } }) }} /><span>{key === 'ImagePixels' ? '百万像素' : 'MiB'}</span></div>
     </div>)}
     {error && <p role="alert" className="form-error">{error}</p>}
-    <Button variant="outline" type="submit" disabled={busy}>{busy ? '正在保存…' : '保存设置'}</Button>
+    <Button variant="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : '保存设置'}</Button>
   </form>
 }
 

@@ -36,7 +36,8 @@ function NotificationViewport({ onRemoteSlot }: { onRemoteSlot: (element: HTMLDi
   const [paused] = useState(() => new Set<string>())
   useLayoutEffect(() => {
     // 原生顶层避免被弹窗的 transform / overflow 裁切，不改变焦点。
-    root.current?.showPopover()
+    // 两层弹窗同时关闭时，注册状态更新前的挂载点可能已经脱离文档。
+    if (root.current?.isConnected) root.current.showPopover()
   }, [])
   useEffect(() => {
     let previous = performance.now()

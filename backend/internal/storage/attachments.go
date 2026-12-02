@@ -316,6 +316,9 @@ func (s *Store) UploadConditional(directory, name string, reader io.Reader, imag
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err = s.history.ready(); err != nil {
+		return nil, "", err
+	}
 	if err = s.checkQuota(count - oldSize); err != nil {
 		return nil, "", err
 	}
@@ -334,16 +337,54 @@ func (s *Store) UploadConditional(directory, name string, reader io.Reader, imag
 			return nil, "", fail("file_changed")
 		}
 	}
+	next := "sha256:" + hex.EncodeToString(sum.Sum(nil))
+	var action *historyAction
+	if create {
+		action, err = s.history.newLocal(parent, base, full)
+	} else if s.history != nil && oldSize <= limits.Text {
+		var old []byte
+		old, err = s.historyText(full, limits.Text)
+		if isCode(err, "unsupported_file_type") {
+			err = nil
+		} else if err == nil {
+			if current := digest(old); current != expectedRevision {
+				return nil, "", &Error{Code: "revision_conflict", Revision: current}
+			}
+			if historyEligible(full, old, limits) {
+				action, err = s.history.stage(full, old, expectedRevision, next, HistoryAPI)
+			}
+		}
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if action != nil && !create {
+		current, info, checkErr := s.attachmentVersion(full, limits.Attachment)
+		if checkErr == nil && current != expectedRevision {
+			checkErr = &Error{Code: "revision_conflict", Revision: current}
+		}
+		if checkErr == nil && info.Mode().Perm() != mode {
+			checkErr = fail("file_changed")
+		}
+		if checkErr == nil {
+			checkErr = s.verifyParent(full, parent)
+		}
+		if checkErr != nil {
+			s.history.cancel(action)
+			return nil, "", checkErr
+		}
+	}
 	if create {
 		err = fileio.Rename(parent, temp, parent, base)
 	} else {
 		err = parent.Rename(temp, base)
 	}
 	if err != nil {
+		s.history.cancel(action)
 		return nil, "", mapError(err)
 	}
 	if err = fileio.SyncRoot(parent); err != nil {
 		return nil, "", fail("durability_uncertain")
 	}
-	return metadata, "sha256:" + hex.EncodeToString(sum.Sum(nil)), nil
+	return metadata, next, s.history.complete(action)
 }

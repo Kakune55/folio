@@ -27,22 +27,12 @@ export function lineDiff(original: string, modified: string) {
   }
   while (i < endA) push('delete')
   while (j < endB) push('insert')
-  // 只保留差异周围三行上下文；首尾大段相同行不进入 DOM。
-  const visible: (DiffLine | null)[] = []
-  const context: DiffLine[] = []
-  for (let x = Math.max(0, start - 3); x < start; x++) context.push({ kind: 'equal', text: a[x], before: x + 1, after: x + 1 })
-  for (let x = 0; x < Math.min(3, a.length - endA); x++) rows.push({ kind: 'equal', text: a[endA + x], before: endA + x + 1, after: endB + x + 1 })
-  const all = [...context, ...rows]
-  for (let x = 0; x < all.length;) {
-    if (all[x].kind !== 'equal') { visible.push(all[x++]); continue }
-    let end = x
-    while (end < all.length && all[end].kind === 'equal') end++
-    if (end - x > 6) visible.push(...all.slice(x, x + 3), null, ...all.slice(end - 3, end))
-    else visible.push(...all.slice(x, end))
-    x = end
+  let deleted = 0, inserted = 0
+  for (const row of rows) {
+    if (row.kind === 'delete') deleted++
+    if (row.kind === 'insert') inserted++
   }
-  return { rows: visible, limited, deleted: rows.filter(r => r.kind === 'delete').length, inserted: rows.filter(r => r.kind === 'insert').length }
-}
-export function displayLine(line: string) {
-  return line.endsWith('\r\n') ? `${line.slice(0, -2)} [CRLF]` : line.endsWith('\r') ? `${line.slice(0, -1)} [CR]` : line.endsWith('\n') ? `${line.slice(0, -1)} [LF]` : `${line} [EOF]`
+  const prefix = a.slice(0, start).map((text, x): DiffLine => ({ kind: 'equal', text, before: x + 1, after: x + 1 }))
+  const suffix = a.slice(endA).map((text, x): DiffLine => ({ kind: 'equal', text, before: endA + x + 1, after: endB + x + 1 }))
+  return { rows: prefix.concat(rows, suffix), limited, deleted, inserted }
 }

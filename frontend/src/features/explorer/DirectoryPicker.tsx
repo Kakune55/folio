@@ -10,12 +10,13 @@ export function isDirectoryForbidden(directory: string, entries: Entry[]) {
   return entries.some(entry => entry.kind === 'directory' && (directory === entry.path || directory.startsWith(`${entry.path}/`)))
 }
 
-export function DirectoryPicker({ directory, entries, disabled, onChange, onReadyChange, workspaceId }: {
+export function DirectoryPicker({ directory, entries, disabled, onChange, onReadyChange, onReadError, workspaceId }: {
   directory: string
   entries: Entry[]
   disabled: boolean
   onChange: (path: string) => void
   onReadyChange: (ready: boolean) => void
+  onReadError?: (message: string) => void
   workspaceId?: string
 }) {
   const forbidden = isDirectoryForbidden(directory, entries)
@@ -29,6 +30,7 @@ export function DirectoryPicker({ directory, entries, disabled, onChange, onRead
   })
   const ready = !disabled && !forbidden && query.isSuccess && query.fetchStatus === 'idle'
   useEffect(() => { onReadyChange(ready) }, [directory, onReadyChange, ready])
+  useEffect(() => { onReadError?.(query.error?.message ?? '') }, [onReadError, query.error])
 
   const parts = directory ? directory.split('/') : []
   const parent = parts.slice(0, -1).join('/')
@@ -53,7 +55,7 @@ export function DirectoryPicker({ directory, entries, disabled, onChange, onRead
       {forbidden ? <p className="directory-picker-error" role="alert">不能移动到自身或子目录，请返回上级。</p> : <>
         {query.isFetching && <p className="directory-picker-status" role="status">{query.isFetchingNextPage ? '正在加载更多目录…' : '正在读取目标目录…'}</p>}
         {query.fetchStatus === 'paused' && <p className="directory-picker-status" role="status">网络已暂停，等待连接后读取目录。</p>}
-        {query.isError && <div className="directory-picker-error" role="alert">
+        {query.isError && !onReadError && <div className="directory-picker-error" role="alert">
           <p>读取目标目录失败：{query.error.message}</p>
           <button type="button" disabled={disabled || query.isFetching} onClick={() => { if (query.isFetchNextPageError) void query.fetchNextPage(); else void query.refetch() }}>重试</button>
         </div>}

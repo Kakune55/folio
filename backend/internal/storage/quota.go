@@ -73,6 +73,9 @@ func (s *Store) checkQuota(delta int64) error {
 func (s *Store) Purge(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.history.ready(); err != nil {
+		return err
+	}
 	if s.trash == nil {
 		return fail("trash_unavailable")
 	}
@@ -81,5 +84,8 @@ func (s *Store) Purge(id string) error {
 		return fail("trash_damaged")
 	}
 	// 未完成记录可能还有工作区中的隔离原件，只允许清理可恢复的完整记录。
+	if err = s.history.purge(trashHistoryPath(id)); err != nil {
+		return err
+	}
 	return s.trash.Remove(id)
 }

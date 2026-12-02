@@ -68,7 +68,7 @@ func TestPrivateNamespaceAndUsage(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 	var scanned []string
-	if err = s.Scan(context.Background(), func(e IndexEntry) error { scanned = append(scanned, e.Path); return nil }); err != nil || len(scanned) != 1 || scanned[0] != ".github/readme.md" {
+	if err = s.Scan(context.Background(), func(e IndexEntry) error { scanned = append(scanned, e.Path); return nil }); err != nil || len(scanned) != 2 || scanned[0] != ".github" || scanned[1] != ".github/readme.md" {
 		t.Fatal(scanned, err)
 	}
 	records, _, err := s.TrashList(0, 100)

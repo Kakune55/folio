@@ -36,6 +36,7 @@ export class RemoteNotices {
   prune() {
     for (const entry of this.entries.values()) if (!this.valid(entry)) { this.entries.delete(entry.path); this.emit() }
   }
+  discard(path: string) { if (this.entries.delete(path)) this.emit() }
   async check(session: Session, signal?: AbortSignal, source?: string) {
     const path = session.path, revision = session.revision, generation = session.generation, baseline = session.original
     const valid = () => this.sessions.has(path) && this.sessions.get(path) === session && session.path === path && session.revision === revision && session.generation === generation && !session.composing && !session.locked && !session.pendingUploads && session.state !== 'saving'
@@ -90,7 +91,7 @@ export class RemoteNotices {
       locked = this.sessions.lockTree(entry.path)
       if (entry.session.state === 'saving') throw new Error('保存尚未结束，请稍后重试。')
       entry.busy = true; entry.error = ''; this.emit()
-      const saved = await api.write(entry.path, entry.before, entry.remote.revision)
+      const saved = await api.write(entry.path, entry.before, entry.remote.revision, 'restore')
       if (this.valid(entry)) this.sessions.acceptRollback(entry.path, entry.before, saved.revision)
       this.entries.delete(entry.path)
     } catch (error) { entry.error = `回滚未确认成功，当前正文已保留。${error instanceof Error ? error.message : '请重新检查磁盘版本。'}` }

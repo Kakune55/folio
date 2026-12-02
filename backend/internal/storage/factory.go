@@ -33,6 +33,7 @@ type LocalBackend struct {
 	users     map[int64]*Store
 	directory string
 	root      *os.Root
+	db        *sql.DB
 }
 
 func NewLocal(directory, appData string, db *sql.DB) (*LocalBackend, error) {
@@ -73,8 +74,11 @@ func NewLocal(directory, appData string, db *sql.DB) (*LocalBackend, error) {
 	if err = BindBackend(db, "local"); err != nil {
 		return nil, err
 	}
+	if err = initHistory(db); err != nil {
+		return nil, err
+	}
 	ok = true
-	return &LocalBackend{directory: directory, root: root, users: map[int64]*Store{}}, nil
+	return &LocalBackend{directory: directory, root: root, users: map[int64]*Store{}, db: db}, nil
 }
 func BindBackend(db *sql.DB, identity string) error {
 	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS workspace_backend(id INTEGER PRIMARY KEY CHECK(id=1),identity TEXT NOT NULL)"); err != nil {
@@ -120,6 +124,7 @@ func (b *LocalBackend) OpenUser(id int64) (Workspace, error) {
 		return nil, err
 	}
 	s.trash = bin
+	s.attachHistory(b.db, id)
 	b.users[id] = s
 	return s, nil
 }
@@ -208,6 +213,10 @@ func (b *S3Backend) Activate(db *sql.DB) error {
 	} else if current != b.Binding() {
 		return errors.New("工作区存储配置与核心库绑定不一致，请检查配置或使用离线迁移")
 	}
+	if err = initHistory(db); err != nil {
+		return err
+	}
+	b.db = db
 	if _, err = b.OpenUser(1); err != nil {
 		return err
 	}

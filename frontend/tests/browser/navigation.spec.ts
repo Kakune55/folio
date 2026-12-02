@@ -1,12 +1,107 @@
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
+test('共用侧面板切换、关闭、限宽和记忆宽度，明暗桌面与手机布局无溢出', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/')
+  await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
+  await page.getByRole('button', { name: '进入工作区' }).click()
+  const account = page.getByRole('button', { name: '账号', exact: true })
+  await expect(account).toHaveAttribute('title', 'admin')
+  await account.click()
+  expect(await page.getByRole('menu').getByRole('menuitem').allTextContents()).toEqual(['个性化…', '快捷键…', '分享管理', '用户设置…', '系统设置', '退出登录'])
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.explorer-foot')).not.toContainText('用户设置')
+
+  const principal = await (await page.request.get('/api/v1/auth/me')).json()
+  const id = Date.now()
+  const note = `侧面板-${id}.md`, csv = `侧面板-${id}.csv`
+  for (const [path, content] of [[note, '# 侧面板\n'], [csv, 'a,b\n1,2\n']]) {
+    expect((await page.request.post('/api/v1/files', { headers: { 'X-CSRF-Token': principal.csrfToken }, data: { path, content } })).status()).toBe(201)
+  }
+  const open = async (name: string) => {
+    const tab = page.getByRole('tab', { name, exact: true })
+    if (await tab.isVisible()) await tab.click()
+    else {
+      await page.getByRole('button', { name: '搜索 Ctrl P', exact: true }).click()
+      await page.getByRole('combobox').fill(name)
+      await page.getByRole('option').filter({ hasText: name }).click()
+    }
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+  }
+  await open(note)
+  const panel = page.getByRole('complementary', { name: '文档侧面板' })
+  const outline = page.getByTitle('大纲', { exact: true }), links = page.getByTitle('链接', { exact: true }), history = page.getByTitle('历史', { exact: true })
+  await outline.click()
+  await expect(panel).toHaveCSS('width', '300px')
+  await expect(outline).toHaveAttribute('aria-pressed', 'true')
+  await links.click()
+  await expect(outline).toHaveAttribute('aria-pressed', 'false')
+  await expect(panel.getByRole('tab', { name: '链接', selected: true })).toBeVisible()
+  await expect(panel.getByRole('tabpanel', { name: '链接' }).getByRole('button', { name: '工作区链接检查' })).toHaveCSS('position', 'static')
+  await panel.getByRole('tab', { name: '链接', selected: true }).press('ArrowRight')
+  await expect(history).toHaveAttribute('aria-pressed', 'true')
+
+  const resize = panel.getByRole('separator', { name: '调整面板宽度' })
+  const handle = (await resize.boundingBox())!
+  const drag = async (start: number, end: number) => {
+    await page.mouse.move(start, handle.y + 80)
+    await page.mouse.down()
+    await page.mouse.move(end, handle.y + 80, { steps: 5 })
+    await page.mouse.up()
+  }
+  const x = handle.x + handle.width / 2
+  await drag(x, x - 400)
+  await expect(panel).toHaveCSS('width', '560px')
+  await drag(x - 260, x + 110)
+  await expect(panel).toHaveCSS('width', '240px')
+  await panel.getByRole('button', { name: '关闭面板' }).click()
+  await expect(panel).not.toBeVisible()
+  await expect(history).toBeFocused()
+
+  await page.reload()
+  await expect(account).toBeVisible()
+  await open(note)
+  await history.click()
+  await expect(panel).toHaveCSS('width', '240px')
+  await open(csv)
+  await expect(panel.getByRole('tab', { name: '历史', selected: true })).toBeVisible()
+  await expect(outline).toHaveCount(0)
+  await expect(links).toHaveCount(0)
+  await history.click()
+  await expect(panel).not.toBeVisible()
+  await open(note)
+  await links.click()
+
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    if (width === 390) await page.getByRole('button', { name: '关闭文件列表' }).click()
+    for (const [from, to, theme] of [['跟随系统', '浅色', 'light'], ['浅色', '深色', 'dark'], ['深色', '跟随系统', 'light']]) {
+      await page.getByRole('button', { name: `主题：${from}`, exact: true }).click()
+      await expect(page.getByRole('button', { name: `主题：${to}`, exact: true })).toHaveAttribute('title', `主题：${to}`)
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+      await expect(panel.getByRole('tab', { name: '链接', selected: true })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.document-editor-row')!.scrollWidth <= document.querySelector('.document-editor-row')!.clientWidth)).toBe(true)
+    }
+  }
+  const more = page.getByRole('button', { name: '更多操作', exact: true })
+  await more.click()
+  const mobileLinks = page.getByRole('menuitemcheckbox', { name: '链接', exact: true })
+  await expect(mobileLinks).toBeChecked()
+  await mobileLinks.click()
+  await expect(panel).not.toBeVisible()
+  await more.click()
+  await page.getByRole('menuitemcheckbox', { name: '历史', exact: true }).click()
+  await expect(panel.getByRole('tab', { name: '历史', selected: true })).toBeVisible()
+})
+
 test('大纲准确定位重复标题、实时更新并保持实例；文本缩略图跳转与响应式主题', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   const id = Date.now()
   const md = `大纲-${id}.md`, txt = `缩略-${id}.json`
@@ -23,7 +118,7 @@ test('大纲准确定位重复标题、实时更新并保持实例；文本缩�
   const rich = page.getByRole('textbox', { name: 'Markdown 编辑器', exact: true })
   await expect(rich).toBeVisible()
   await rich.evaluate((element) => element.setAttribute('data-instance', 'original'))
-  await page.getByRole('button', { name: '展开大纲与缩略图' }).click()
+  await page.getByTitle('大纲', { exact: true }).click()
   const navigation = page.getByRole('navigation', { name: '标题导航' })
   await expect(navigation.getByRole('button', { name: '同名', exact: true })).toHaveCount(2)
   await navigation.getByRole('button', { name: '同名', exact: true }).nth(1).click()
@@ -37,13 +132,13 @@ test('大纲准确定位重复标题、实时更新并保持实例；文本缩�
   await expect(navigation.getByRole('button', { name: '同名', exact: true })).toHaveCount(2)
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
   await page.screenshot({ path: '../artifacts/navigation/navigation-rich-desktop.png' })
-  await page.getByRole('button', { name: '收起大纲与缩略图' }).click()
+  await page.getByTitle('大纲', { exact: true }).click()
   await expect(rich).toHaveAttribute('data-instance', 'original')
   expect((await (await page.request.get(`/api/v1/files/content?path=${encodeURIComponent(md)}`)).json()).content).toBe(original)
   await page.getByRole('button', { name: '源码', exact: true }).click()
   const source = page.getByRole('textbox', { name: '源码编辑器' })
   await expect(source).toBeVisible()
-  await page.getByRole('button', { name: '展开大纲与缩略图' }).click()
+  await page.getByTitle('大纲', { exact: true }).click()
   await navigation.getByRole('button', { name: '同名', exact: true }).nth(1).click()
   await expect(source.locator('.cm-line').filter({ hasText: '## 同名' })).toBeInViewport()
   await source.press('Control+End')
@@ -56,8 +151,7 @@ test('大纲准确定位重复标题、实时更新并保持实例；文本缩�
   await expect(source.locator('.cm-line').filter({ hasText: '{"line": 699}' })).toBeInViewport()
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 844 })
-    const close = page.getByRole('button', { name: '关闭文件列表' })
-    if (await close.isVisible()) await close.click()
+    if (width === 390) await page.getByRole('button', { name: '关闭文件列表' }).click()
     await expect(slider).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
@@ -96,7 +190,7 @@ test('十万行抽象缩略图绘制有界，连续滚动只移动遮罩，编�
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   const name = `抽象-${Date.now()}.txt`
   const content = Array.from({ length: 100_000 }, (_, n) => `${' '.repeat(n % 12)}第 ${n} 行内容`).join('\n')
@@ -104,7 +198,7 @@ test('十万行抽象缩略图绘制有界，连续滚动只移动遮罩，编�
   await page.keyboard.press('Control+p')
   await page.getByRole('combobox').fill(name)
   await page.getByRole('option').filter({ hasText: name }).click()
-  await page.getByRole('button', { name: '展开大纲与缩略图' }).click()
+  await page.getByTitle('大纲', { exact: true }).click()
   const canvas = page.getByRole('slider', { name: '文本位置' })
   await expect(canvas).toHaveAttribute('data-rectangles', /\d+/)
   const count = Number(await canvas.getAttribute('data-rectangles'))
@@ -171,11 +265,11 @@ test('十万行抽象缩略图绘制有界，连续滚动只移动遮罩，编�
   await page.mouse.move(lastThumb.x + 20, lastThumb.y + lastThumb.height / 2)
   await page.mouse.down()
   // 捕获仍生效时程序关闭面板，验证卸载不会遗留手势或回调。
-  await page.getByRole('button', { name: '收起大纲与缩略图' }).evaluate((element) => (element as HTMLButtonElement).click())
+  await page.getByRole('button', { name: '关闭面板' }).evaluate((element) => (element as HTMLButtonElement).click())
   await expect(canvas).not.toBeVisible()
   await page.mouse.move(track.x + 20, track.y + 20)
   await page.mouse.up()
-  await page.getByRole('button', { name: '展开大纲与缩略图' }).click()
+  await page.getByTitle('大纲', { exact: true }).click()
   await expect(canvas).toHaveCSS('cursor', 'grab')
   expect(errors).toEqual([])
 })

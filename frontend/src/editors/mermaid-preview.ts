@@ -50,6 +50,25 @@ export function mermaidSourceError(source: string) {
   return undefined
 }
 
+/** 预览与导出共用安全限制；Mermaid 的全局配置与渲染必须串行。 */
+export function renderMermaidSVG(id: string, source: string, theme: string, current = () => true) {
+  const error = mermaidSourceError(source)
+  if (error) return Promise.reject(new Error(error))
+  const result = queue.then(async () => {
+    if (!current()) return
+    const { default: mermaid } = await loadMermaid()
+    if (!current()) return
+    try {
+      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false, theme: theme === 'dark' ? 'dark' : 'default', maxTextSize: 50000, maxEdges: 500, suppressErrorRendering: true, fontFamily: 'system-ui, sans-serif', secure: ['securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'htmlLabels'] })
+      return (await mermaid.render(id, source)).svg
+    } finally {
+      document.getElementById(`d${id}`)?.remove()
+    }
+  })
+  queue = result.catch(() => {})
+  return result
+}
+
 type Preview = { source: string; theme?: string; version: number; due: number; image?: HTMLImageElement; host: HTMLElement }
 const EDIT_DELAY = 600
 export function createMermaidPreview(root: HTMLElement, cache: MermaidCache = createMermaidCache()) {
@@ -94,15 +113,13 @@ export function createMermaidPreview(root: HTMLElement, cache: MermaidCache = cr
       const error = mermaidSourceError(entry.source)
       if (error) { status(host, entry, error, 'error'); continue }
       const current = () => !disposed && entries.get(id) === entry && entry.version === version && !!getHost(id)
-      queue = queue.catch(() => {}).then(async () => {
+      void (async () => {
         if (!current()) return
         try {
           const cached = cache.get(entry.source, selectedTheme)
           if (cached) { entry.image = cachedImage(cached, selectedTheme); status(getHost(id)!, entry, '', 'ready'); return }
-          const { default: mermaid } = await loadMermaid()
-          if (!current()) return
-          mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false, theme: selectedTheme === 'dark' ? 'dark' : 'default', maxTextSize: 50000, maxEdges: 500, suppressErrorRendering: true, fontFamily: 'system-ui, sans-serif', secure: ['securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'htmlLabels'] })
-          const { svg } = await mermaid.render(id, entry.source)
+          const svg = await renderMermaidSVG(id, entry.source, selectedTheme, current)
+          if (!svg) return
           const viewBox = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement.getAttribute('viewBox')?.split(/[ ,]+/).map(Number)
           const width = viewBox?.[2]
           const result = { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width: width && Number.isFinite(width) && width > 0 ? Math.ceil(width) : undefined }
@@ -117,10 +134,8 @@ export function createMermaidPreview(root: HTMLElement, cache: MermaidCache = cr
         } catch (error) {
           if (!current()) return
           status(getHost(id)!, entry, `Mermaid 渲染失败，代码已保留。请编辑代码后重试：${error instanceof Error ? error.message.slice(0, 500) : '未知错误'}`, 'error')
-        } finally {
-          document.getElementById(`d${id}`)?.remove()
         }
-      })
+      })()
     }
     schedule()
   }

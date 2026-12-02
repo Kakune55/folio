@@ -17,6 +17,7 @@ import (
 type IndexEntry struct {
 	Path, Stamp string
 	Size        int64
+	Directory   bool
 }
 
 // 小文本使用正文摘要，避免依赖平台 inode/ctime；大附件只比较元数据，防止索引核对读取完整大文件。
@@ -83,6 +84,8 @@ func (s *Store) ScanPath(ctx context.Context, target string, visit func(IndexEnt
 		name := directory
 		if name == "" {
 			name = "."
+		} else if err := visit(IndexEntry{Path: directory, Directory: true}); err != nil {
+			return err
 		}
 		dir, err := s.open(name, os.O_RDONLY, 0)
 		if err != nil {

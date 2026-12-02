@@ -6,7 +6,7 @@ import { changeDetails, changePeek } from './details'
 import type { ChangeDetail } from './details'
 
 export const clearSourceChangeMarks = StateEffect.define<void>()
-export function sourceChangeMarks(update?: ExternalUpdate) {
+export function sourceChangeMarks(update?: ExternalUpdate, currentSource?: string) {
   const clear = clearSourceChangeMarks
   const toggle = StateEffect.define<number | null>()
   const peek = StateField.define<{ index: number; detail: ChangeDetail } | null>({
@@ -18,17 +18,14 @@ export function sourceChangeMarks(update?: ExternalUpdate) {
         if (effect.value === null || value?.index === effect.value) return null
         const mark = update?.marks[effect.value]
         if (!mark || update?.previousSource === undefined || !transaction.startState.field(markerField).size) return value
-        const before = update.previousSource
-        const details = changeDetails(before.replace(/^\ufeff/, '').replace(/\r\n|\r/g, '\n'), transaction.state.doc.toString())
+        const details = changeDetails(update.previousSource, currentSource ?? transaction.state.doc.toString())
         const lastLine = transaction.state.doc.lines
         const lastContentLine = Math.max(1, lastLine - (transaction.state.doc.line(lastLine).length === 0 ? 1 : 0))
         const detail = details.find(detail => mark.kind === 'deleted'
           ? !!detail.before && mark.line === Math.min(detail.after ? detail.to + 1 : detail.from, lastContentLine)
           : !!detail.after && mark.line >= detail.from && mark.line <= detail.to)
         if (!detail) return value
-        // 比较使用 LF 坐标，展示从原文截取，保留旧内容的混合换行。
-        const lines = before.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g)?.filter(Boolean) ?? []
-        value = { index: effect.value, detail: { ...detail, before: detail.before ? lines.slice(detail.oldFrom - 1, detail.oldTo).join('') : '' } }
+        value = { index: effect.value, detail }
       }
       return value
     },
@@ -39,10 +36,16 @@ export function sourceChangeMarks(update?: ExternalUpdate) {
     const marker = index === undefined ? null : view.dom.querySelector<HTMLElement>(`[data-external-mark="${index}"]`)
     if (marker) marker.focus({ preventScroll: true }); else view.focus()
   }
+  const peekCleanup = new WeakMap<HTMLElement, () => void>()
   class PeekWidget extends WidgetType {
     readonly detail: ChangeDetail
     constructor(detail: ChangeDetail) { super(); this.detail = detail }
-    toDOM(view: EditorView) { return changePeek(this.detail.before, this.detail.after, () => close(view)) }
+    toDOM(view: EditorView) {
+      const { dom, unmount } = changePeek(this.detail, () => close(view))
+      peekCleanup.set(dom, unmount)
+      return dom
+    }
+    destroy(dom: HTMLElement) { peekCleanup.get(dom)?.(); peekCleanup.delete(dom) }
   }
   class Marker extends GutterMarker {
     readonly kind: string

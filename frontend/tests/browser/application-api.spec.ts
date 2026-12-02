@@ -8,7 +8,7 @@ test('应用 API 文档、筛选、错误重试与往返保留草稿', async ({ 
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('link', { name: '用户设置', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   const filename = `api-docs-${Date.now()}.json`
   const original = '{"已保存":true}'
@@ -22,7 +22,8 @@ test('应用 API 文档、筛选、错误重试与往返保留草稿', async ({ 
   const draft = '{"已保存":true,"未保存草稿":"必须保留"}'
   await editor.fill(draft)
   await expect(page.locator('.save-status')).toContainText('保存失败')
-  await page.getByRole('link', { name: '用户设置', exact: true }).click()
+  await page.getByRole('button', { name: '账号', exact: true }).click()
+  await page.getByRole('menuitem', { name: '用户设置…', exact: true }).click()
   await page.getByRole('button', { name: '应用', exact: true }).click()
   await page.route('**/api/v1/openapi.json', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'test_unavailable', message: '测试文档加载故障' } }) }))
   await page.getByRole('link', { name: 'API 文档', exact: true }).click()
@@ -32,7 +33,7 @@ test('应用 API 文档、筛选、错误重试与往返保留草稿', async ({ 
   await page.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('#getApplication')).toBeVisible()
   await expect(page.locator('.settings-header-links')).toHaveText('用户设置admin')
-  await expect(page.locator('.api-operation')).toHaveCount(28)
+  await expect(page.locator('.api-operation')).toHaveCount(37)
   const mutations: string[] = []
   page.on('request', request => { if (request.url().includes('/api/v1/') && !['GET', 'HEAD'].includes(request.method())) mutations.push(request.url()) })
   const filter = page.getByLabel('筛选接口', { exact: true })

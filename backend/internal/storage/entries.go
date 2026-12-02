@@ -140,6 +140,9 @@ func (s *Store) Move(from, to, revision string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.history.ready(); err != nil {
+		return err
+	}
 	if err := s.checkUploads(from); err != nil {
 		return err
 	}
@@ -169,7 +172,12 @@ func (s *Store) Move(from, to, revision string) error {
 	if err = s.verifyParent(to, destination); err != nil {
 		return err
 	}
+	action, err := s.history.relocate("move", from, to)
+	if err != nil {
+		return err
+	}
 	if err = fileio.Rename(parent, base, destination, target); err != nil {
+		s.history.cancel(action)
 		return mapError(err)
 	}
 	if err = fileio.SyncRoot(parent); err != nil {
@@ -178,7 +186,7 @@ func (s *Store) Move(from, to, revision string) error {
 	if err = fileio.SyncRoot(destination); err != nil {
 		return fail("durability_uncertain")
 	}
-	return nil
+	return s.history.complete(action)
 }
 
 // copyEntry 只复制已校验的普通文件/目录，边复制边计算与条件版本一致的内容摘要。
@@ -310,7 +318,7 @@ func (s *Store) syncEntry(name string) error {
 	return fileio.Sync(file)
 }
 
-func (s *Store) Trash(name, revision string) (*trash.Record, error) {
+func (s *Store) Trash(name, revision string) (_ *trash.Record, resultErr error) {
 	if err := ValidPath(name, false); err != nil {
 		return nil, err
 	}
@@ -319,6 +327,9 @@ func (s *Store) Trash(name, revision string) (*trash.Record, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.history.ready(); err != nil {
+		return nil, err
+	}
 	if s.trash == nil {
 		return nil, fail("trash_unavailable")
 	}
@@ -365,6 +376,16 @@ func (s *Store) Trash(name, revision string) (*trash.Record, error) {
 		}
 		return nil, &Error{Code: "revision_conflict", Revision: latest}
 	}
+	action, err := s.history.relocate("trash", name, trashHistoryPath(record.ID))
+	if err != nil {
+		_ = s.trash.Remove(record.ID)
+		return nil, err
+	}
+	defer func() {
+		if resultErr == nil {
+			resultErr = s.history.complete(action)
+		}
+	}()
 	err = fileio.Rename(parent, base, data, "payload")
 	if err == nil {
 		if err = fileio.SyncRoot(parent); err != nil {
@@ -442,12 +463,15 @@ func (s *Store) TrashList(offset, limit int) ([]trash.Record, int, error) {
 	}
 	return s.trash.List(offset, limit)
 }
-func (s *Store) Restore(id string) (string, error) {
+func (s *Store) Restore(id string) (_ string, resultErr error) {
 	if !trash.ValidID(id) {
 		return "", fail("path_invalid")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.history.ready(); err != nil {
+		return "", err
+	}
 	if s.trash == nil {
 		return "", fail("trash_unavailable")
 	}
@@ -487,6 +511,17 @@ func (s *Store) Restore(id string) (string, error) {
 		return "", fail("trash_damaged")
 	}
 	defer data.Close()
+	action, err := s.history.relocate("restore", trashHistoryPath(id), record.Path)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if resultErr == nil {
+			resultErr = s.history.complete(action)
+		} else if !isCode(resultErr, "durability_uncertain") {
+			s.history.cancel(action)
+		}
+	}()
 	if record.Stage != "" {
 		if file, stageErr := s.fileOpener(record.Stage); stageErr == nil {
 			file.Close()

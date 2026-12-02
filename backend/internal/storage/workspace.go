@@ -20,7 +20,11 @@ type Workspace interface {
 	SetQuota(func() (int64, error))
 	SetIndexUsage(func() (int64, error))
 	Read(string) (*Content, error)
-	Write(string, string, string, bool) (string, error)
+	Write(string, string, string, bool, ...HistorySource) (string, error)
+	HistoryList(string, int, int) ([]HistoryEntry, int, error)
+	ReadHistory(string, string) (*HistoryContent, error)
+	RestoreHistory(string, string, string) (string, error)
+	SaveLinkBackup(string, string, string) (string, error)
 	List(string, int, int) ([]Entry, int, error)
 	Mkdir(string) error
 	EntryRevision(string) (*EntryRevision, error)

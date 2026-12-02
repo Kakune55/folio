@@ -573,7 +573,7 @@
         },
         "summary": "条件更新已有正文",
         "x-folio-example-curl": "# PUT 是全文完整替换，不是 append；先读取 ETag，FOLIO_ETAG 的值须包含完整的一对双引号。\ncurl --fail-with-body -X PUT \"${FOLIO_URL}/api/v1/files/content?path=demo.md\" -H \"Authorization: Bearer ${FOLIO_ACCESS_TOKEN}\" -H \"If-Match: ${FOLIO_ETAG}\" -H 'Content-Type: application/json' --data '{\"content\":\"# 替换后的完整正文\\n\"}'",
-        "description": "必须先读取并携带版本；412 停止盲重试，保留候选正文后读取比较。超时或 durability_uncertain 可能已经提交，先核对结果。不得无意丢失 BOM、换行或未修改的 Markdown 内容。 content 必须显式为字符串，空字符串合法；缺失或 null 返回 400 invalid_request，且不改正文。",
+        "description": "必须先读取并携带版本；412 停止盲重试，保留候选正文后读取比较。超时或 durability_uncertain 可能已经提交，先核对结果。若返回 503 history_unavailable，旧正文未被覆盖，可以检查存储后重试。不得无意丢失 BOM、换行或未修改的 Markdown 内容。 content 必须显式为字符串，空字符串合法；缺失或 null 返回 400 invalid_request，且不改正文。",
         "tags": [
           "文件"
         ],
@@ -800,6 +800,39 @@
               }
             }
           }
+        }
+      }
+    },
+    "/files/history": {
+      "get": {
+        "operationId": "listFileHistory", "summary": "列出可编辑文件的历史版本", "tags": ["文件"], "x-folio-permissions": {"files":"read"},
+        "description": "仅列出当前路径所属文件的历史，按快照创建顺序倒序；回收中的文件不公开。来源和作者描述覆盖旧版本的那次操作，不是旧正文的作者。",
+        "parameters": [{"$ref":"#/components/parameters/HistoryPath"},{"$ref":"#/components/parameters/LinkOffset"},{"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":1000,"default":200}}],
+        "responses": {
+          "200": {"description":"分页结果","content":{"application/json":{"schema":{"type":"object","required":["entries","total","offset","limit"],"properties":{"entries":{"type":"array","items":{"$ref":"#/components/schemas/HistoryEntry"}},"total":{"type":"integer","minimum":0},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1}}}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "404":{"$ref":"#/components/responses/404"}, "409":{"$ref":"#/components/responses/409"}, "413":{"$ref":"#/components/responses/413"}, "415":{"$ref":"#/components/responses/415"}, "503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
+    "/files/history/content": {
+      "get": {
+        "operationId": "readFileHistory", "summary": "读取指定历史快照的完整正文", "tags": ["文件"], "x-folio-permissions": {"files":"read"},
+        "description": "快照必须属于 path 所指的文件。返回保留 BOM 和原换行的 UTF-8 文本，且记录中的 revision 不是当前文件的 If-Match。",
+        "parameters": [{"$ref":"#/components/parameters/HistoryPath"},{"$ref":"#/components/parameters/HistoryID"}],
+        "responses": {
+          "200": {"description":"快照元数据及原文","content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/HistoryEntry"},{"type":"object","required":["content"],"properties":{"content":{"type":"string"}}}]}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "404":{"$ref":"#/components/responses/404"}, "409":{"$ref":"#/components/responses/409"}, "413":{"$ref":"#/components/responses/413"}, "415":{"$ref":"#/components/responses/415"}, "422":{"$ref":"#/components/responses/422"}, "503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
+    "/files/history/restore": {
+      "post": {
+        "operationId": "restoreFileHistory", "summary": "按当前文件版本条件恢复历史正文", "tags": ["文件"], "x-folio-permissions": {"files":"write"},
+        "description": "必须使用当前文件的强 ETag，不能用快照 ETag 代替。按普通条件写入发布快照字节，被覆盖的当前正文成为新快照。快照存储失败返回 503 history_unavailable 并且不覆盖正文；若返回 500 durability_uncertain，先读取核对再决定是否重试。",
+        "parameters": [{"$ref":"#/components/parameters/HistoryPath"},{"$ref":"#/components/parameters/HistoryID"},{"name":"If-Match","in":"header","required":true,"schema":{"type":"string"}}],
+        "responses": {
+          "200": {"description":"恢复成功","headers":{"ETag":{"schema":{"type":"string"}}},"content":{"application/json":{"schema":{"$ref":"#/components/schemas/WriteResult"}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "404":{"$ref":"#/components/responses/404"}, "409":{"$ref":"#/components/responses/409"}, "412":{"$ref":"#/components/responses/412"}, "413":{"$ref":"#/components/responses/413"}, "415":{"$ref":"#/components/responses/415"}, "422":{"$ref":"#/components/responses/422"}, "428":{"$ref":"#/components/responses/428"}, "500":{"$ref":"#/components/responses/500"}, "503":{"$ref":"#/components/responses/503"}
         }
       }
     },
@@ -1125,7 +1158,8 @@
       "patch": {
         "operationId": "moveEntry",
         "summary": "条件移动或重命名",
-        "description": "携带原文件或子树的版本，不覆盖目标；不自动改写 Markdown 引用。跨设备移动不降级为复制。成功返回移动时的 revision；仅改变条目路径不改变此版本，它不是条目身份，也不保证返回后无人修改。",
+        "description": "携带原文件或子树的版本，不覆盖目标；省略 linkPlan 时仅移动。提交同一路径和版本生成的 linkPlan 时，先移动再按预览版本逐文件条件改写，没有跨文件事务；冲突跳过。改写前的副本可在回收站不覆盖恢复。跨设备移动不降级为复制；返回的 revision 是尚未改写链接的移动时版本，不是条目身份。",
+        "x-folio-mcp": {"description":"MCP moveEntry 保持原行为，只移动，不自动改写链接。"},
         "tags": [
           "文件"
         ],
@@ -1201,7 +1235,9 @@
                   },
                   "to": {
                     "type": "string"
-                  }
+                  },
+                  "linkPlan": {"type":"string","description":"link-preview 返回的非空 id；省略则仅移动。"},
+                  "skipLinksFor": {"$ref":"#/components/schemas/SkipLinkFiles"}
                 },
                 "required": [
                   "from",
@@ -1215,6 +1251,29 @@
               }
             }
           }
+        }
+      }
+    },
+    "/entries/move/link-preview": {
+      "post": {
+        "operationId":"previewMoveLinks", "summary":"预览移动涉及的链接改写", "tags":["文件"], "x-folio-permissions":{"files":"write"},
+        "description":"不写文件。使用已索引 Markdown 找候选，再读取正文和原版本；HTML 仅识别。最多 200 个候选文件、2000 处改动及 1 MiB 原／新链接文本；超限拒绝预览。非空计划在本账号工作区内存保留至多 30 分钟；重启或每工作区超过 32 个计划可提前失效。",
+        "parameters":[{"name":"If-Match","in":"header","required":true,"schema":{"type":"string"},"description":"源文件或子树的强 ETag。"}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["from","to"],"properties":{"from":{"type":"string"},"to":{"type":"string"}},"additionalProperties":false}}}},
+        "responses":{
+          "200":{"description":"空 id 表示没有受影响的索引链接。","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MoveLinkPlan"}}}},
+          "400":{"$ref":"#/components/responses/400"},"401":{"$ref":"#/components/responses/401"},"403":{"$ref":"#/components/responses/403"},"404":{"$ref":"#/components/responses/404"},"409":{"$ref":"#/components/responses/409"},"412":{"$ref":"#/components/responses/412"},"413":{"$ref":"#/components/responses/413"},"415":{"$ref":"#/components/responses/415"},"428":{"$ref":"#/components/responses/428"},"500":{"$ref":"#/components/responses/500"},"503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
+    "/entries/move/link-retry": {
+      "post": {
+        "operationId":"retryMoveLinks", "summary":"重试已完成移动的链接改写失败项", "tags":["文件"], "x-folio-permissions":{"files":"write"},
+        "description":"不重复移动，仅按原预览版本重试 failed 项，不重试 skipped 项。状态或计划丢失时先核对磁盘和回收站，不提供强制覆盖。",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["linkPlan"],"properties":{"linkPlan":{"type":"string"},"skipLinksFor":{"$ref":"#/components/schemas/SkipLinkFiles"}},"additionalProperties":false}}}},
+        "responses":{
+          "200":{"description":"全部计划文件的最新结果。","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/LinkMoveResult"}}}}},
+          "400":{"$ref":"#/components/responses/400"},"401":{"$ref":"#/components/responses/401"},"403":{"$ref":"#/components/responses/403"},"409":{"$ref":"#/components/responses/409"}
         }
       }
     },
@@ -1647,6 +1706,53 @@
             }
           }
         ]
+      }
+    },
+    "/links/backlinks": {
+      "get": {
+        "operationId": "listBacklinks",
+        "summary": "列出指向路径的反向引用",
+        "tags": ["搜索"],
+        "x-folio-permissions": {"search": "read"},
+        "parameters": [
+          {"name":"path","in":"query","required":true,"schema":{"type":"string"},"description":"工作区相对目标路径，允许尚不存在。"},
+          {"$ref":"#/components/parameters/LinkOffset"}, {"$ref":"#/components/parameters/LinkLimit"}
+        ],
+        "responses": {
+          "200": {"description":"已保存的索引结果，按源路径和原文字节位置排序。","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LinkPage"}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "409":{"$ref":"#/components/responses/409"}, "503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
+    "/links/broken": {
+      "get": {
+        "operationId": "listBrokenLinks",
+        "summary": "列出目标不存在的链接",
+        "description": "仅检查已保存、在正文索引限额内的 Markdown；不检查查询参数或锚点是否有效。宿主外写后可用 /search/rebuild 重建。",
+        "tags": ["搜索"],
+        "x-folio-permissions": {"search": "read"},
+        "parameters": [
+          {"name":"path","in":"query","schema":{"type":"string"},"description":"可选源文件相对路径；空或省略表示整个工作区。"},
+          {"$ref":"#/components/parameters/LinkOffset"}, {"$ref":"#/components/parameters/LinkLimit"}
+        ],
+        "responses": {
+          "200": {"description":"已保存的索引结果，按源路径和原文字节位置排序。","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LinkPage"}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "409":{"$ref":"#/components/responses/409"}, "503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
+    "/links/unreferenced": {
+      "get": {
+        "operationId": "listUnreferencedAttachments",
+        "summary": "列出未引用附件",
+        "description": "列出未被已索引 Markdown 引用的非 Markdown／表格文件；不是删除建议。",
+        "tags": ["搜索"],
+        "x-folio-permissions": {"search": "read"},
+        "parameters": [{"$ref":"#/components/parameters/LinkOffset"}, {"$ref":"#/components/parameters/LinkLimit"}],
+        "responses": {
+          "200": {"description":"按路径排序。","content":{"application/json":{"schema":{"type":"object","required":["entries","truncated","status"],"properties":{"entries":{"type":"array","items":{"type":"string"}},"truncated":{"type":"boolean"},"status":{"$ref":"#/components/schemas/SearchStatus"}}}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "409":{"$ref":"#/components/responses/409"}, "503":{"$ref":"#/components/responses/503"}
+        }
       }
     },
     "/search/rebuild": {
@@ -2286,6 +2392,12 @@
     }
   },
   "components": {
+    "parameters": {
+      "HistoryPath": {"name":"path","in":"query","required":true,"schema":{"type":"string","minLength":1}},
+      "HistoryID": {"name":"id","in":"query","required":true,"schema":{"type":"string","pattern":"^[a-f0-9]{32}$"}},
+      "LinkOffset": {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"default":0}},
+      "LinkLimit": {"name":"limit","in":"query","description":"最多返回 200 项。","schema":{"type":"integer","minimum":1,"maximum":1000,"default":200}}
+    },
     "securitySchemes": {
       "accessToken": {
         "type": "http",
@@ -2295,6 +2407,10 @@
       }
     },
     "schemas": {
+      "HistoryEntry": {
+        "type":"object", "required":["id","fileId","path","revision","size","savedAt","source","authorId","words"],
+        "properties": {"id":{"type":"string"},"fileId":{"type":"string","description":"稳定文件身份"},"path":{"type":"string","description":"文件当前路径"},"revision":{"type":"string"},"size":{"type":"integer","minimum":0},"savedAt":{"type":"string","format":"date-time"},"source":{"enum":["manual","auto","api","links","restore"]},"authorId":{"type":"integer"},"words":{"type":"integer","minimum":0}}
+      },
       "MCPToolError": {
         "description": "仅描述工具执行失败：CallToolResult.isError=true，structuredContent 与 TextContent 中的 JSON 均为此对象。error.status 是映射状态，不是 MCP 传输 HTTP 状态。SDK 参数／Schema 校验错误仍使用 SDK 原有形式，不强制包装为此对象。除各工具附加错误外仍执行现有认证、权限、路径、类型、配额及条件写校验；不向 REST 公共响应新增 MCP 专属错误码。",
         "type": "object",
@@ -2651,7 +2767,7 @@
         "properties": {
           "used": {
             "type": "integer",
-            "description": "已保存文件、回收载荷、分享快照的逻辑字节数",
+            "description": "计入配额的逻辑用量；不含历史快照",
             "minimum": 0
           },
           "quota": {
@@ -2673,7 +2789,8 @@
                     "other",
                     "trash",
                     "shares",
-                    "index"
+                    "index",
+                    "history"
                   ]
                 },
                 "bytes": {
@@ -2911,7 +3028,8 @@
           "revision": {
             "type": "string",
             "description": "移动成功时的条目版本，与本次条件版本一致；不是持续锁定或条目身份。"
-          }
+          },
+          "links":{"type":"array","items":{"$ref":"#/components/schemas/LinkMoveResult"}}
         },
         "required": [
           "from",
@@ -2919,6 +3037,41 @@
           "revision"
         ],
         "additionalProperties": false
+      },
+      "SkipLinkFiles": {
+        "type":"array","maxItems":200,"items":{"type":"string"},"description":"调用方放入有未保存内容的原源路径；重试仍使用预览中的 source，而不是移动后的 path。"
+      },
+      "MoveLinkPlan": {
+        "type":"object","required":["id","count","files"],"properties":{
+          "id":{"type":"string"},"count":{"type":"integer","minimum":0},
+          "files":{"type":"array","items":{"type":"object","required":["source","path","changes"],"properties":{
+            "source":{"type":"string","description":"移动前源文件路径。"},"path":{"type":"string","description":"移动后源文件路径。"},
+            "changes":{"type":"array","items":{"type":"object","required":["old","new","line"],"properties":{"old":{"type":"string"},"new":{"type":"string"},"line":{"type":"integer"},"reason":{"type":"string","description":"此链接不可安全改写时的原因。"}}}}
+          }}}
+        }
+      },
+      "LinkMoveResult": {
+        "type":"object","required":["path","status"],"properties":{
+          "path":{"type":"string"},"status":{"enum":["updated","skipped","failed"]},"reason":{"type":"string"},"backupId":{"type":"string","description":"回收站中的改写前副本 ID。"},"revision":{"type":"string","description":"成功改写后的文件版本。"}
+        }
+      },
+      "LinkPage": {
+        "type":"object", "required":["entries","truncated","status"],
+        "properties":{
+          "entries":{"type":"array","items":{"$ref":"#/components/schemas/LinkEntry"}},
+          "truncated":{"type":"boolean","description":"还有结果；以本页条数加 offset 读取下一页。"},
+          "status":{"$ref":"#/components/schemas/SearchStatus"}
+        }
+      },
+      "LinkEntry": {
+        "type":"object", "required":["source","target","query","fragment","start","end","kind","raw","line","column","excerpt"],
+        "properties":{
+          "source":{"type":"string"}, "target":{"type":"string","description":"根相对规范路径；空表示工作区根。"},
+          "query":{"type":"string","description":"含原 ? 分隔符。"}, "fragment":{"type":"string","description":"含原 # 分隔符。"},
+          "start":{"type":"integer","description":"原文 UTF-8 零基字节偏移（含 BOM）。"}, "end":{"type":"integer","description":"目标范围尾部（不含）。"},
+          "kind":{"enum":["link","image","definition","html-link","html-image"]}, "raw":{"type":"string"},
+          "line":{"type":"integer","minimum":1}, "column":{"type":"integer","minimum":1,"description":"该行的一基 UTF-16 位置，不含 BOM。"}, "excerpt":{"type":"string"}
+        }
       },
       "SearchStatus": {
         "type": "object",

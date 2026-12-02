@@ -18,35 +18,57 @@ function decorations(state: EditorState) {
   }
   return result
 }
+const widgets = (state: EditorState) => decorations(state).filter(item => item.value.spec.widget)
 
 afterEach(() => vi.unstubAllGlobals())
 describe('CM6 块预览', () => {
   const table = '前言\n\n| 名称 | 数量 |\n| --- | --- |\n| 苹果 | 2 |\n\n末尾'
   it('单元格内选区保持表格，跨格或全文选区恢复源码', () => {
     let current = state(table)
-    const [item] = decorations(current)
+    const [item] = widgets(current)
     expect(item.value.spec.block).toBe(true)
     expect(current.sliceDoc(item.from, item.to)).toContain('| 苹果 |')
     current = current.update({ selection: { anchor: table.indexOf('苹果') } }).state
-    expect(decorations(current)).toHaveLength(1)
+    expect(widgets(current)).toHaveLength(1)
     current = current.update({ selection: { anchor: 0, head: table.indexOf('末尾') } }).state
     expect(decorations(current)).toHaveLength(0)
     current = current.update({ selection: { anchor: 0 } }).state
-    expect(decorations(current)).toHaveLength(1)
+    expect(widgets(current)).toHaveLength(1)
     expect(current.doc.toString()).toBe(table)
   })
+  it('只折叠表格直接相邻的非活动空行，保留原文和活动行', () => {
+    const source = table.replace('前言\n\n', '前言\n\n \n')
+    let current = state(source)
+    const range = () => decorations(current).map(item => [item.from, item.to])
+    const before = current.doc.line(3).from, after = current.doc.line(7).to
+    const start = current.doc.line(4).from, end = current.doc.line(6).to
+    expect(range()).toEqual([[before, after]])
+    current = current.update({ selection: { anchor: before } }).state
+    expect(range()).toEqual([[start, after]])
+    current = current.update({ selection: { anchor: after } }).state
+    expect(range()).toEqual([[before, end]])
+    expect(current.selection.main.head).toBe(after)
+    expect(current.doc.toString()).toBe(source)
+  })
+  it('相邻表格共用的空行只纳入一处块替换', () => {
+    const grid = table.split('\n').slice(2, 5).join('\n')
+    const current = state(`${grid}\n\n${grid}`)
+    expect(decorations(current).map(item => [item.from, item.to])).toEqual([
+      [0, grid.length + 1], [grid.length + 2, current.doc.length],
+    ])
+  })
   it('相同尺寸、不同内容或位置的表格不能错误复用', () => {
-    const current = state(table), first = decorations(current)[0].value.spec.widget
-    const second = decorations(state(table.replace('苹果', '香蕉')))[0].value.spec.widget
+    const current = state(table), first = widgets(current)[0].value.spec.widget
+    const second = widgets(state(table.replace('苹果', '香蕉')))[0].value.spec.widget
     expect(first.eq(second)).toBe(false)
-    const moved = decorations(state(`增加\n\n${table}`))[0].value.spec.widget
+    const moved = widgets(state(`增加\n\n${table}`))[0].value.spec.widget
     expect(first.eq(moved)).toBe(false)
-    expect(first.eq(decorations(current.update({ selection: { anchor: 1 } }).state)[0].value.spec.widget)).toBe(true)
+    expect(first.eq(widgets(current.update({ selection: { anchor: 1 } }).state)[0].value.spec.widget)).toBe(true)
     const after = current.update({ changes: { from: current.doc.length, insert: '!' } }).state
-    expect(first.eq(decorations(after)[0].value.spec.widget)).toBe(false)
+    expect(first.eq(widgets(after)[0].value.spec.widget)).toBe(false)
   })
   it('行内 Markdown 与 HTML 显示为字面源码，列数不齐和嵌套表格保留源码', () => {
-    for (const text of [table.replace('苹果', '**苹果**'), table.replace('苹果', '<img src=x>')]) expect(decorations(state(text))).toHaveLength(1)
+    for (const text of [table.replace('苹果', '**苹果**'), table.replace('苹果', '<img src=x>')]) expect(widgets(state(text))).toHaveLength(1)
     for (const text of [table.replace('| 苹果 | 2 |', '| 苹果 |'), table.split('\n').map(line => `> ${line}`).join('\n')]) expect(decorations(state(text))).toHaveLength(0)
   })
   it('图片及 Mermaid 附加在原文之后，不替换可编辑源码', () => {
@@ -74,11 +96,11 @@ describe('CM6 块预览', () => {
     let reveal = false
     const refresh = StateEffect.define<void>()
     let current = EditorState.create({ doc: table, extensions: [markdown({ extensions: [GFM] }), markdownPreviewBlocks({ revealTables: () => reveal })] })
-    expect(decorations(current)).toHaveLength(1)
+    expect(widgets(current)).toHaveLength(1)
     reveal = true; current = current.update({ effects: refresh.of() }).state
     expect(decorations(current)).toHaveLength(0)
     reveal = false; current = current.update({ effects: refresh.of() }).state
-    expect(decorations(current)).toHaveLength(1)
+    expect(widgets(current)).toHaveLength(1)
     expect(current.doc.toString()).toBe(table)
   })
   it('解析预算外的资源保持源码', () => {
@@ -86,14 +108,14 @@ describe('CM6 块预览', () => {
   })
   it('空表头和空正文单元格仍有可定位的源码范围及列对齐', () => {
     const source = '前言\n\n|  | B |\n| :--- | ---: |\n|  | x |\n\n尾部'
-    const current = state(source), widget = decorations(current)[0].value.spec.widget
+    const current = state(source), widget = widgets(current)[0].value.spec.widget
     expect(widget.rows.map((row: { text: string }[]) => row.map(cell => cell.text))).toEqual([['', 'B'], ['', 'x']])
     expect(widget.alignments).toEqual(['left', 'right'])
     expect(current.doc.toString()).toBe(source)
   })
   it('只读表格仍保留预览且不改变正文', () => {
     const current = EditorState.create({ doc: table, extensions: [EditorState.readOnly.of(true), markdown({ extensions: [GFM] }), markdownPreviewBlocks({ canEdit: () => false })] })
-    expect(decorations(current)).toHaveLength(1)
+    expect(widgets(current)).toHaveLength(1)
     expect(current.doc.toString()).toBe(table)
   })
   it('图片只使用 bridge 授权 URL；外部地址不能绕过，错误保持可见', () => {

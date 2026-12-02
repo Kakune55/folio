@@ -4,7 +4,9 @@ import * as Dialog from '@radix-ui/react-dialog'
 
 export function ExplorerPanel({ mobile, open, onOpenChange, children }: { mobile: boolean; open: boolean; onOpenChange: (value: boolean) => void; children: ReactNode }) {
   if (!mobile) return <aside className="explorer" aria-label="文件资源管理器" inert={!open}>{children}</aside>
-  return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal><Dialog.Overlay className="dialog-overlay explorer-overlay" /><DialogContent className="explorer explorer-drawer" onCloseAutoFocus={(event) => {
+  return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal><Dialog.Overlay className="dialog-overlay explorer-overlay" /><DialogContent className="explorer explorer-drawer" onEscapeKeyDown={event => {
+    if (event.target instanceof Element && event.target.closest('.inline-rename')) event.preventDefault()
+  }} onCloseAutoFocus={(event) => {
     event.preventDefault()
     // 抽屉让位给新建/搜索等窗口时，新窗口已接管焦点，不能抢回开关。
     if (document.querySelector('[role="dialog"]:not(.explorer-drawer)')) return

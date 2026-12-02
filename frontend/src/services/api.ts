@@ -19,6 +19,9 @@ export type SearchResult = { path: string; name: string; excerpt: string }
 export type SearchResponse = { entries: SearchResult[]; truncated: boolean; limit: number; status: SearchStatus }
 export type Principal = { id: number; admin: boolean; username: string; csrfToken: string; workspaceId: string }
 export type FileContent = { path: string; content: string; revision: string; size: number; encoding: string; mtime: string; kind: string }
+export type SaveSource = 'manual' | 'auto' | 'restore'
+export type HistoryEntry = { id: string; fileId: string; path: string; revision: string; size: number; savedAt: string; source: SaveSource | 'api' | 'links'; authorId: number; words: number }
+export type HistoryPage = { entries: HistoryEntry[]; total: number; offset: number; limit: number }
 export type Entry = { name: string; path: string; kind: 'directory' | 'file'; size: number }
 export type TreePage = { entries: Entry[]; total: number; offset: number; limit: number }
 let csrf = ''
@@ -43,6 +46,11 @@ export type SystemDisk = Record<'workspace' | 'appData', { bytes: number; files:
 export type TokenPermissions = { files: 'none' | 'read' | 'write'; search: 'none' | 'read' | 'write'; trash: 'none' | 'read' | 'write' }
 export type AccessToken = { id: number; name: string; prefix: string; createdAt: number; expiresAt: number; lastUsedAt: number; permissions: TokenPermissions }
 export type StorageDetails = { used: number; quota: number; categories: { key: string; bytes: number }[] }
+export type LinkEntry = { source: string; target: string; raw: string; line: number; column: number; start: number; end: number; kind: string; query: string; fragment: string; excerpt: string }
+export type LinkPage<T> = { entries: T[]; truncated: boolean; status: SearchStatus }
+export type MoveLinkPlan = { id: string; count: number; files: { source: string; path: string; changes: { old: string; new: string; line: number; reason?: string }[] }[] }
+export type MoveLinkResult = { path: string; status: 'updated' | 'skipped' | 'failed'; reason?: string; backupId?: string; revision?: string }
+
 export const api = {
   tokens: () => request<{ entries: AccessToken[] }>('/user/tokens'),
   createToken: (name: string, expiresAt: number, permissions: TokenPermissions) => request<AccessToken & { token: string }>('/user/tokens', { method: 'POST', body: JSON.stringify({ name, expiresAt, permissions }) }),
@@ -62,20 +70,28 @@ export const api = {
   search: (query: string, mode: 'names' | 'full', signal?: AbortSignal) => request<SearchResponse>(`/search?q=${encodeURIComponent(query)}&mode=${mode === 'names' ? 'names' : ''}`, { signal }),
   fileIndexStatus: (path: string, revision: string, signal?: AbortSignal) => request<FileIndexStatus>(`/search/file-status?path=${encodeURIComponent(path)}&revision=${encodeURIComponent(revision)}`, { signal }),
   searchStatus: () => request<SearchStatus>('/search/status'),
+  backlinks: (path: string, signal?: AbortSignal) => request<LinkPage<LinkEntry>>(`/links/backlinks?path=${encodeURIComponent(path)}&limit=50`, { signal }),
+  brokenLinks: (path = '', signal?: AbortSignal) => request<LinkPage<LinkEntry>>(`/links/broken?path=${encodeURIComponent(path)}&limit=50`, { signal }),
+  unreferenced: (signal?: AbortSignal) => request<LinkPage<string>>('/links/unreferenced?limit=50', { signal }),
   rebuildIndex: () => request('/search/rebuild', { method: 'POST' }),
   me: () => request<Principal>('/auth/me'),
   login: async (username: string, password: string) => { const principal = await request<Principal>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }); setCSRF(principal.csrfToken); return principal },
   logout: () => request('/auth/logout', { method: 'POST' }),
-  tree: (path: string, offset = 0, workspaceId?: string) => request<TreePage>(`/workspace/tree?path=${encodeURIComponent(path)}&offset=${offset}`, workspaceId ? { headers: { 'X-Folio-Workspace': workspaceId } } : undefined),
+  tree: (path: string, offset = 0, workspaceId?: string, signal?: AbortSignal) => request<TreePage>(`/workspace/tree?path=${encodeURIComponent(path)}&offset=${offset}`, { signal, headers: workspaceId ? { 'X-Folio-Workspace': workspaceId } : undefined }),
   textRevision: (path: string, signal?: AbortSignal) => request<{ path: string; revision: string }>(`/files/revision?path=${encodeURIComponent(path)}`, { signal }),
   entryRevision: (path: string, signal?: AbortSignal) => request<EntryRevision>(`/entries/revision?path=${encodeURIComponent(path)}`, { signal }),
-  move: (from: string, to: string, revision: string) => request('/entries/move', { method: 'PATCH', headers: { 'If-Match': `"${revision}"` }, body: JSON.stringify({ from, to }) }),
+  previewMoveLinks: (from: string, to: string, revision: string) => request<MoveLinkPlan>('/entries/move/link-preview', { method: 'POST', headers: { 'If-Match': `"${revision}"` }, body: JSON.stringify({ from, to }) }),
+  move: (from: string, to: string, revision: string, linkPlan?: string, skipLinksFor?: string[]) => request<{ from: string; to: string; revision: string; links?: MoveLinkResult[] }>('/entries/move', { method: 'PATCH', headers: { 'If-Match': `"${revision}"` }, body: JSON.stringify({ from, to, linkPlan, skipLinksFor }) }),
+  retryMoveLinks: (linkPlan: string, skipLinksFor: string[]) => request<MoveLinkResult[]>('/entries/move/link-retry', { method: 'POST', body: JSON.stringify({ linkPlan, skipLinksFor }) }),
   trash: (path: string, revision: string) => request<TrashRecord>(`/entries?path=${encodeURIComponent(path)}`, { method: 'DELETE', headers: { 'If-Match': `"${revision}"` } }),
   trashList: (offset = 0) => request<TrashPage>(`/trash?offset=${offset}`),
   restore: (id: string) => request<{ path: string }>(`/trash/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   metadata: (path: string, signal?: AbortSignal) => request<FileMetadata>(`/files/metadata?path=${encodeURIComponent(path)}`, { signal }),
   read: (path: string, signal?: AbortSignal) => request<FileContent>(`/files/content?path=${encodeURIComponent(path)}`, { signal }),
-  write: (path: string, content: string, revision: string) => request<{ revision: string }>(`/files/content?path=${encodeURIComponent(path)}`, { method: 'PUT', headers: { 'If-Match': `"${revision}"` }, body: JSON.stringify({ content, encoding: 'utf-8' }) }),
+  write: (path: string, content: string, revision: string, source: SaveSource = 'manual') => request<{ revision: string }>(`/files/content?path=${encodeURIComponent(path)}`, { method: 'PUT', headers: { 'If-Match': `"${revision}"`, 'X-Folio-Save-Source': source }, body: JSON.stringify({ content, encoding: 'utf-8' }) }),
+  history: (path: string, offset: number, signal?: AbortSignal) => request<HistoryPage>(`/files/history?path=${encodeURIComponent(path)}&offset=${offset}&limit=15`, { signal }),
+  historyContent: (path: string, id: string, signal?: AbortSignal) => request<HistoryEntry & { content: string }>(`/files/history/content?path=${encodeURIComponent(path)}&id=${encodeURIComponent(id)}`, { signal }),
+  restoreHistory: (path: string, id: string, revision: string) => request<{ revision: string }>(`/files/history/restore?path=${encodeURIComponent(path)}&id=${encodeURIComponent(id)}`, { method: 'POST', headers: { 'If-Match': `"${revision}"` } }),
   create: (path: string, content = '') => request<{ path: string; revision: string }>('/files', { method: 'POST', headers: { 'If-None-Match': '*' }, body: JSON.stringify({ path, content, encoding: 'utf-8' }) }),
   createCopy: async (path: string, content: string) => {
     const copyPath = path.replace(/(\.[^/.]+)?$/, `.本地-${crypto.randomUUID().slice(0, 12)}$1`)
@@ -84,7 +100,11 @@ export const api = {
   mkdir: (path: string) => request('/directories', { method: 'POST', body: JSON.stringify({ path }) }),
 }
 export function downloadDraft(path: string, source: string) {
-  const url = URL.createObjectURL(new Blob([source], { type: 'text/plain;charset=utf-8' }))
+  downloadBlob(path, new Blob([source], { type: 'text/plain;charset=utf-8' }))
+}
+
+export function downloadBlob(path: string, blob: Blob) {
+  const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = path.split('/').at(-1) ?? path; anchor.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
@@ -129,5 +149,5 @@ export async function uploadFile(file: File, directory: string, onProgress?: (pe
       }
     }
     const form = new FormData(); form.append('file', file); xhr.send(form)
-  })
+})
 }

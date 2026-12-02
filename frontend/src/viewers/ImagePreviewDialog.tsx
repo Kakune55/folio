@@ -189,7 +189,7 @@ export function ImagePreviewDialog({ image, onClose }: { image?: ImagePreviewFil
           <Button aria-pressed={mode === 'fit'} disabled={phase !== 'ready'} onClick={() => reset()}>适应窗口</Button>
           <Button aria-pressed={mode === 'original'} disabled={phase !== 'ready'} onClick={() => reset(true)}>原始尺寸</Button>
           <a className="button" href={image.downloadURL} download><ArrowDownToLine size={15} />下载原图</a>
-          <Button className="image-export-button" disabled={!canMark || !markup.annotations.length || exporting} onClick={() => { void exportImage() }}><ArrowDownToLine size={15} />{exporting ? '正在导出' : '导出标注'}</Button>
+          <Button variant="primary" className="image-export-button" disabled={!canMark || !markup.annotations.length || exporting} onClick={() => { void exportImage() }}><ArrowDownToLine size={15} />{exporting ? '正在导出' : '导出标注'}</Button>
           <span className="image-preview-dimensions">{size ? `${size.width} × ${size.height} 像素` : ''}</span>
         </div>
         {(annotationError || markup.error || exportError) && <p className="image-markup-error" role="alert">{exportError || markup.error || annotationError}</p>}

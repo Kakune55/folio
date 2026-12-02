@@ -71,26 +71,9 @@ func (a *api) registerEntries(mux *http.ServeMux) {
 		w.Header().Set("ETag", `"`+revision.Revision+`"`)
 		writeJSON(w, 200, revision)
 	}))
-	mux.HandleFunc("PATCH /api/v1/entries/move", a.protect(func(w http.ResponseWriter, r *http.Request) {
-		revision, ok := precondition(w, r)
-		if !ok {
-			return
-		}
-		var body struct {
-			From string `json:"from"`
-			To   string `json:"to"`
-		}
-		if !decodeJSON(w, r, 16384, &body) {
-			return
-		}
-		err := a.Workspace.Move(body.From, body.To, revision)
-		a.indexChange(r, err, body.From, body.To)
-		if err != nil {
-			storageError(w, err)
-			return
-		}
-		writeJSON(w, 200, map[string]string{"from": body.From, "to": body.To, "revision": revision})
-	}))
+	mux.HandleFunc("PATCH /api/v1/entries/move", a.protect(a.executeMove))
+	mux.HandleFunc("POST /api/v1/entries/move/link-preview", a.protect(a.previewMoveLinks))
+	mux.HandleFunc("POST /api/v1/entries/move/link-retry", a.protect(a.retryMoveLinks))
 	mux.HandleFunc("DELETE /api/v1/entries", a.protect(func(w http.ResponseWriter, r *http.Request) {
 		revision, ok := precondition(w, r)
 		if !ok {

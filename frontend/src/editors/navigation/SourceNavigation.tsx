@@ -7,7 +7,7 @@ export function SourceNavigation({ view, markdown }: { view: EditorView; markdow
   const [position, setPosition] = useState({ line: 1, lines: view.state.doc.lines })
   const canvas = useRef<HTMLCanvasElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
-  const panel = useRef<HTMLElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
   const jump = (ratio: number) => {
     const scroll = view.scrollDOM
     scroll.scrollTo({ top: Math.max(0, Math.min(1, ratio)) * Math.max(0, scroll.scrollHeight - scroll.clientHeight), behavior: 'instant' })
@@ -149,12 +149,11 @@ export function SourceNavigation({ view, markdown }: { view: EditorView; markdow
       view.scrollDOM.removeEventListener('scroll', scheduleViewport)
     }
   }, [view, markdown])
-  return <aside ref={panel} className={`document-navigation ${markdown ? '' : 'minimap-navigation'}`} aria-label={markdown ? 'Markdown 大纲' : '文本缩略图'}><div className="navigation-title">{markdown ? '大纲' : '缩略图'}</div>{markdown ? <nav aria-label="标题导航">{headings.length ? headings.map((heading) => <button key={heading.from} style={{ paddingInlineStart: 12 + (heading.level - 1) * 12 }} title={heading.text} onClick={() => {
+  return <div ref={panel} className={markdown ? 'outline-navigation' : 'minimap-navigation'}>{markdown ? <nav aria-label="标题导航">{headings.length ? headings.map((heading) => <button key={heading.from} style={{ paddingInlineStart: 12 + (heading.level - 1) * 12 }} title={heading.text} onClick={() => {
     view.dispatch({ selection: { anchor: heading.from }, effects: EditorView.scrollIntoView(heading.from, { y: 'start' }) }); view.focus()
   }}>{heading.text}</button>) : <p>当前文档没有标题</p>}</nav> : <div className="minimap-surface"><div ref={viewport} className="minimap-viewport" aria-hidden="true" /><canvas ref={canvas} tabIndex={0} role="slider" aria-label="文本位置" aria-valuemin={1} aria-valuemax={position.lines} aria-valuenow={position.line} onKeyDown={(event) => {
     const current = position.line
     const target = event.key === 'Home' ? 1 : event.key === 'End' ? view.state.doc.lines : event.key === 'ArrowDown' ? current + 1 : event.key === 'ArrowUp' ? current - 1 : undefined
     if (target !== undefined) { event.preventDefault(); jump((target - 1) / Math.max(1, view.state.doc.lines - 1)); event.currentTarget.focus() }
-  }} /></div>}</aside>
+  }} /></div>}</div>
 }
-

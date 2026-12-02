@@ -6,7 +6,7 @@ test('刷新恢复标签顺序与当前文件，关闭同步、读取最新正�
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   const names = [`标签甲-${Date.now()}.txt`, `标签乙-${Date.now()}.md`, `标签丙-${Date.now()}.txt`]
   for (const path of names) expect((await page.request.post('/api/v1/files', { headers: { 'X-CSRF-Token': principal.csrfToken }, data: { path, content: '服务器原文\n' } })).status()).toBe(201)
@@ -75,14 +75,14 @@ test('刷新恢复标签顺序与当前文件，关闭同步、读取最新正�
   await open(names[0])
   await expect(page.getByText(/无法保存本机标签记录/)).toBeVisible()
   await page.reload()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
 })
 
 test('异步恢复不抢走用户选择，也不替换已编辑会话', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   const names = [`先恢复-${Date.now()}.txt`, `后恢复-${Date.now()}.txt`]
   for (const path of names) expect((await page.request.post('/api/v1/files', { headers: { 'X-CSRF-Token': principal.csrfToken }, data: { path, content: '原文' } })).status()).toBe(201)
@@ -109,7 +109,7 @@ test('失败路径手动打开后再关闭，不会重新进入待恢复记录',
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   const path = `稍后创建-${Date.now()}.txt`, key = `folio.tabs.v1:${principal.id}:${principal.workspaceId}`
   await page.evaluate(({ key, path }) => localStorage.setItem(key, JSON.stringify({ version: 1, paths: [path], activePath: path })), { key, path })

@@ -6,7 +6,7 @@ async function login(page: Page) {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill(password)
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
 }
 async function create(page: Page, kind: '笔记' | '文件夹', name: string) {
   await page.getByRole('button', { name: `新建${kind}`, exact: true }).first().click()
@@ -44,7 +44,7 @@ test('真实目录、Markdown 与 JSON 自动保存，刷新后重新读取', as
   await page.screenshot({ path: 'test-results/real-workspace-390.png' })
 })
 
-test('陈旧版本冲突可比较并另存本地副本，原磁盘版本不覆盖', async ({ page }) => {
+for (const changesAgain of [false, true]) test(`用我的修改${changesAgain ? '遇到再次变更后刷新差异且不覆盖磁盘' : '按比较版本保存并将被覆盖版写入历史'}`, async ({ page }) => {
   await login(page)
   const name = `冲突-${Date.now()}.md`
   await create(page, '笔记', name)
@@ -53,7 +53,8 @@ test('陈旧版本冲突可比较并另存本地副本，原磁盘版本不覆�
   const file = await (await page.request.get(`/api/v1/files/content?path=${encodeURIComponent(name)}`)).json()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   // 等本地条件写已发出再修改磁盘，避免干净会话先被 SSE 更新基准。
-  await page.route('**/api/v1/files/content?**', async (route) => {
+  const routePattern = '**/api/v1/files/content?**'
+  await page.route(routePattern, async (route) => {
     if (route.request().method() !== 'PUT') return route.continue()
     expect(route.request().headers()['if-match']).toBe(`"${file.revision}"`)
     const remoteSave = await page.request.put(`/api/v1/files/content?path=${encodeURIComponent(name)}`, { headers: { 'X-CSRF-Token': principal.csrfToken, 'If-Match': `"${file.revision}"` }, data: { content: '# 其他编辑器的新内容\n' } })
@@ -66,15 +67,40 @@ test('陈旧版本冲突可比较并另存本地副本，原磁盘版本不覆�
   expect((await rejected).status()).toBe(412)
   await expect(page.locator('.save-status')).toContainText('版本冲突')
   const dialog = page.getByRole('dialog', { name: '文件版本发生冲突' })
-  await expect(dialog.getByLabel('本地草稿', { exact: true })).toHaveValue('我的本地草稿')
-  await expect(dialog.getByLabel('磁盘版本')).toHaveValue('# 其他编辑器的新内容\n')
-  await expect(dialog.locator('.diff-delete')).toContainText(['磁盘版本', '# 其他编辑器的新内容'])
-  await expect(dialog.locator('.diff-insert')).toContainText(['本地草稿', '我的本地草稿'])
-  await dialog.getByRole('button', { name: '保留本地副本并加载磁盘版本' }).click()
-  await expect(dialog).not.toBeVisible()
-  await expect(source).toContainText('我的本地草稿')
-  const latest = await (await page.request.get(`/api/v1/files/content?path=${encodeURIComponent(name)}`)).json()
-  expect(latest.content).toBe('# 其他编辑器的新内容\n')
+  await expect(dialog.locator('.diff-delete')).toContainText('# 其他编辑器的新内容')
+  await expect(dialog.locator('.diff-insert')).toContainText('我的本地草稿')
+  const url = `/api/v1/files/content?path=${encodeURIComponent(name)}`
+  const compared = await (await page.request.get(url)).json()
+  const mine = dialog.getByRole('button', { name: '用我的修改', exact: true })
+  await expect(mine).toBeFocused()
+  await page.unroute(routePattern)
+  const newer = '# 确认期间磁盘又变了\n'
+  if (changesAgain) await page.route(routePattern, async route => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    expect((await page.request.put(url, { headers: { 'X-CSRF-Token': principal.csrfToken, 'If-Match': `"${compared.revision}"` }, data: { content: newer } })).status()).toBe(200)
+    await route.continue()
+  })
+  const response = page.waitForResponse(response => response.request().method() === 'PUT' && response.url().includes('/files/content?'))
+  await mine.click()
+  const saved = await response
+  expect(saved.request().headers()['if-match']).toBe(`"${compared.revision}"`)
+  expect(saved.request().headers()['x-folio-save-source']).toBe('manual')
+  expect(saved.status()).toBe(changesAgain ? 412 : 200)
+  if (changesAgain) {
+    await expect(dialog.getByRole('alert')).toHaveText('磁盘版本又有变化，请重新确认')
+    await expect(dialog.locator('.diff-delete')).toContainText(newer.trim())
+    await expect(dialog.locator('.diff-insert')).toContainText('我的本地草稿')
+    expect((await (await page.request.get(url)).json()).content).toBe(newer)
+  } else {
+    await expect(dialog).not.toBeVisible()
+    await expect(source).toContainText('我的本地草稿')
+    await expect(page.locator('.save-status')).toHaveText('已保存')
+    expect((await (await page.request.get(url)).json()).content).toBe('我的本地草稿')
+    const history = await (await page.request.get(`/api/v1/files/history?path=${encodeURIComponent(name)}`)).json()
+    const overwritten = history.entries.find((entry: { revision: string }) => entry.revision === compared.revision)
+    expect(overwritten).toBeDefined()
+    expect((await (await page.request.get(`/api/v1/files/history/content?path=${encodeURIComponent(name)}&id=${overwritten.id}`)).json()).content).toBe(compared.content)
+  }
 })
 
 for (const conflict of [false, true]) {

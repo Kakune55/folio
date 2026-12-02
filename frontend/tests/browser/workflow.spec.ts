@@ -5,7 +5,7 @@ async function setup(page: Page) {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   const headers = { 'X-CSRF-Token': principal.csrfToken }
   const create = async (path: string, directory = false, content = '# 原始正文\n') => {
@@ -61,11 +61,14 @@ test('真实鼠标拖拽移动文件及目录，脏正文保存后使用新路�
     await page.setViewportSize({ width, height: width === 390 ? 844 : width === 1024 ? 768 : 900 })
     if (width === 390) await page.getByRole('button', { name: '关闭文件列表' }).click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await page.screenshot({ path: `test-results/workflow-${width}-light.png` })
     await page.getByRole('button', { name: '主题：跟随系统', exact: true }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await page.screenshot({ path: `test-results/workflow-${width}-light.png` })
     await page.getByRole('button', { name: '主题：浅色', exact: true }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await page.screenshot({ path: `test-results/workflow-${width}-dark.png` })
     await page.getByRole('button', { name: '主题：深色', exact: true }).click()
+    await expect(page.getByRole('button', { name: '主题：跟随系统', exact: true })).toBeVisible()
   }
 })
 
@@ -136,8 +139,11 @@ test('键盘浏览、重命名、菜单移动及标签快捷键，保存冲突�
   await page.keyboard.press('Control+Alt+w')
   await expect(page.locator('.save-status')).toContainText('版本冲突')
   await expect(page.getByRole('tab', { name: other })).toBeVisible()
-  await page.getByRole('button', { name: '查看快捷键' }).click()
-  await expect(page.getByRole('heading', { name: '工作区快捷键' })).toBeVisible()
+  await page.getByRole('button', { name: '账号', exact: true }).click()
+  await page.getByRole('menuitem', { name: '快捷键…', exact: true }).click()
+  const shortcuts = page.getByRole('dialog', { name: '工作区快捷键' })
+  await expect(shortcuts.locator('dt')).toHaveCount(10)
+  await expect(shortcuts.locator('p')).toHaveCount(0)
   await page.screenshot({ path: 'test-results/workflow-shortcuts-light.png' })
   await page.keyboard.press('Control+p')
   await expect(page.getByRole('dialog')).toHaveCount(1)

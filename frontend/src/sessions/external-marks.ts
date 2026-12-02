@@ -20,7 +20,7 @@ export function externalMarks(before: string, after: string) {
     removed = 0; inserted = []
   }
   for (const row of diff.rows) {
-    if (!row || row.kind === 'equal') { flush(); if (row?.after) previous = row.after; continue }
+    if (row.kind === 'equal') { flush(); previous = row.after!; continue }
     if (!removed && !inserted.length) anchor = previous + 1
     if (row.kind === 'delete') removed++
     else { inserted.push(row.after!); previous = row.after! }

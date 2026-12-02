@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"folio/internal/auth"
+	"folio/internal/storage"
 )
 
 func TestMCPExtendedToolsPreserveLegacyParameters(t *testing.T) {
@@ -105,6 +106,10 @@ func TestMCPUpdateContentCompleteReadGuard(t *testing.T) {
 	actual, err := entry.store.Read("note.md")
 	if err != nil || actual.Content != candidate || actual.Revision != updated.Revision {
 		t.Fatalf("全文字节丢失：%+v %v", actual, err)
+	}
+	versions, total, err := entry.store.HistoryList("note.md", 0, 10)
+	if err != nil || total != 1 || len(versions) != 1 || versions[0].Source != storage.HistoryAPI || versions[0].Revision != created.Revision {
+		t.Fatal(versions, total, err)
 	}
 	// base64 replace 同样不能绕过可编辑文本读取保护。
 	upload := map[string]any{"path": "note.md", "mode": "replace", "expectedRevision": updated.Revision, "contentBase64": base64.StdEncoding.EncodeToString([]byte("fragment"))}

@@ -2,11 +2,14 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"folio/internal/fileio"
 	"os"
 	"path"
 	"strings"
 )
+
+var storageCategories = []string{"documents", "images", "media", "other", "trash", "shares", "index", "history"}
 
 type StorageCategory struct {
 	Key   string `json:"key"`
@@ -86,6 +89,11 @@ func (s *Store) StorageDetails(ctx context.Context) (StorageBreakdown, error) {
 			return StorageBreakdown{}, e
 		}
 		values["shares"] = n
+		n, e = fileio.TreeBytes(s.root, strings.TrimSuffix(historyPrefix, "/"), true)
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return StorageBreakdown{}, e
+		}
+		values["history"] = n
 	}
 	if s.extraUsage != nil {
 		n, err := s.extraUsage()
@@ -109,9 +117,11 @@ func (s *Store) StorageDetails(ctx context.Context) (StorageBreakdown, error) {
 		}
 		result.Quota = q
 	}
-	for _, key := range []string{"documents", "images", "media", "other", "trash", "shares", "index"} {
+	for _, key := range storageCategories {
 		result.Categories = append(result.Categories, StorageCategory{key, values[key]})
-		result.Used += values[key]
+		if key != "history" {
+			result.Used += values[key]
+		}
 	}
 	return result, nil
 }

@@ -253,9 +253,7 @@ func (a *api) mcpServer(r *http.Request, access *auth.AccessToken, cache *mcp.Sc
 	})
 	addMCPTool(s, access, "createDirectory", "POST", "/directories", "新建目录，父目录须存在，同名不覆盖。", false, func(_ context.Context, in mcpPathInput) (any, error) {
 		err := a.Workspace.Mkdir(in.Path)
-		if err == nil && a.Events != nil {
-			a.Events.publish(requestSource(r), in.Path)
-		}
+		a.indexChange(r, err, in.Path)
 		return map[string]string{"path": in.Path}, err
 	})
 	addMCPTool(s, access, "patchContent", "PATCH", "/files/content", "按原版本应用严格单文件unified diff，可dryRun预检；保留无关字节、BOM和混合换行。首个旧行可含读取所得BOM；无旧首行的纯插入不另附BOM。失配返回details.hunkIndex（零基）、line（原文件一基）、reason，不写入。", true, func(_ context.Context, in mcpPatchInput) (any, error) {

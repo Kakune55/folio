@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { Page, Playwright } from '@playwright/test'
 
 const editor = (page: Page) => page.locator('.source-host .cm-content')
+const savedInEditor = (page: Page) => expect(page.locator('.save-status')).toHaveText('已保存')
 
 async function prepare(page: Page, playwright: Playwright, source: string) {
   await page.goto('/')
@@ -45,12 +46,16 @@ test('空文件逐键输入空格原样保存，撤销、重做与刷新不编�
   try {
     await editor(page).focus(); await page.keyboard.press('Space'); await page.keyboard.press('Space')
     await expect.poll(async () => (await read()).content).toBe('  ')
+    await savedInEditor(page)
     await page.keyboard.press('ControlOrMeta+z')
     await expect.poll(async () => (await read()).content).toBe('')
+    await savedInEditor(page)
     await page.keyboard.press('ControlOrMeta+Shift+Z')
     await expect.poll(async () => (await read()).content).toBe('  ')
+    await savedInEditor(page)
     await page.keyboard.insertText('正文  ')
     await expect.poll(async () => (await read()).content).toBe('  正文  ')
+    await savedInEditor(page)
     await page.reload(); await page.getByRole('button', { name: path, exact: true }).click()
     expect((await read()).content).toBe('  正文  ')
   } finally { await agent.dispose() }
@@ -99,14 +104,17 @@ test('撤销恢复完整初始 source，重做继续使用最新 ETag 条件保�
     await append(page)
     const edited = formatted.replace('编辑目标。', '编辑目标。新增')
     await expect.poll(async () => (await read()).content).toBe(edited)
+    await savedInEditor(page)
     const saved = await read()
     await page.getByRole('button', { name: '源码', exact: true }).click(); await editor(page).focus()
     await page.keyboard.press('ControlOrMeta+z')
     await expect.poll(async () => (await read()).content).toBe(formatted)
+    await savedInEditor(page)
     const undone = await read()
     await page.getByRole('button', { name: '实时预览', exact: true }).click(); await editor(page).focus()
     await page.keyboard.press('ControlOrMeta+Shift+Z')
     await expect.poll(async () => (await read()).content).toBe(edited)
+    await savedInEditor(page)
     expect(writes).toEqual([{ content: edited, match: `"${revision}"` }, { content: formatted, match: `"${saved.revision}"` }, { content: edited, match: `"${undone.revision}"` }])
   } finally { await agent.dispose() }
 })
@@ -148,11 +156,14 @@ for (const [name, pasted] of [
       root.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
     }, pasted)
     await expect.poll(async () => (await read()).content).toBe(source + pasted)
+    await savedInEditor(page)
     expect(writes[0]).toEqual({ content: source + pasted, match: `"${revision}"` })
     await page.keyboard.press('ControlOrMeta+z')
     await expect.poll(async () => (await read()).content).toBe(source)
+    await savedInEditor(page)
     await page.keyboard.press('ControlOrMeta+Shift+Z')
     await expect.poll(async () => (await read()).content).toBe(source + pasted)
+    await savedInEditor(page)
     await page.reload(); await page.getByRole('button', { name: path, exact: true }).click()
     await expect(editor(page)).toBeVisible()
     expect((await read()).content).toBe(source + pasted)
@@ -185,15 +196,19 @@ for (const key of ['Enter', 'Shift+Enter']) for (const source of ['AB', '\uFEFFA
       for (let i = 1; i <= 3; i++) {
         await page.keyboard.press(key)
         await expect.poll(async () => (await read()).content).toBe(steps[i - 1])
+        await savedInEditor(page)
       }
       await page.keyboard.insertText('新增尾段。')
       const expected = steps[2] + '新增尾段。'
       await expect.poll(async () => (await read()).content).toBe(expected)
+      await savedInEditor(page)
       expect(expected).not.toContain('<br')
       await page.keyboard.press('ControlOrMeta+z')
       await expect.poll(async () => (await read()).content).toBe(steps[2])
+      await savedInEditor(page)
       await page.keyboard.press('ControlOrMeta+Shift+Z')
       await expect.poll(async () => (await read()).content).toBe(expected)
+      await savedInEditor(page)
       await page.reload(); await page.getByRole('button', { name: path, exact: true }).click()
       expect((await read()).content).toBe(expected)
     } finally { await agent.dispose() }

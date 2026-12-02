@@ -122,7 +122,7 @@ it('输入法候选保留本地但不保存，确认后才提交最终原文', a
     sessions.update('输入.md', '原文中文')
     sessions.setComposing('输入.md', false)
     await vi.advanceTimersByTimeAsync(801)
-    expect(save).toHaveBeenCalledWith('输入.md', '原文中文', 'v1')
+    expect(save).toHaveBeenCalledWith('输入.md', '原文中文', 'v1', 'auto')
     expect(save).toHaveBeenCalledTimes(1)
   } finally { vi.useRealTimers() }
 })
@@ -140,7 +140,7 @@ it('输入法确认中断不自动写候选，仍可明确手动保存或下载'
     expect(await sessions.save('输入.md')).toBe(false)
     sessions.confirmComposition('输入.md')
     expect(await sessions.save('输入.md')).toBe(true)
-    expect(save).toHaveBeenCalledWith('输入.md', '候选', 'v1')
+    expect(save).toHaveBeenCalledWith('输入.md', '候选', 'v1', 'manual')
   } finally { vi.useRealTimers() }
 })
 

@@ -46,6 +46,7 @@ async function prepare(page: Page, source = '\ufeff# 手机阅读\r\n\r\n保留�
 test('手机阅读优先两行顶栏，320/390/768/1280 明暗布局无溢出', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const { source, revision, read, writes, content } = await prepare(page)
+  const actions = page.locator('.topbar-actions')
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 844 })
     for (const theme of ['light', 'dark']) {
@@ -53,9 +54,8 @@ test('手机阅读优先两行顶栏，320/390/768/1280 明暗布局无溢出', 
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       await expect(page.locator('.statusbar')).toBeVisible()
       if (width < 768) {
-        await expect(page.locator('.topbar-actions').getByRole('button')).toHaveCount(2)
-        await expect(page.getByRole('button', { name: '搜索', exact: true })).toBeVisible()
-        await expect(page.getByRole('button', { name: '更多操作', exact: true })).toBeVisible()
+        await expect(actions.getByRole('button')).toHaveCount(4)
+        for (const name of ['搜索', '主题：跟随系统', '更多操作', '账号']) await expect(actions.getByRole('button', { name, exact: true })).toBeVisible()
         await expect(page.locator('.document-toolbar, .breadcrumb, .editor-formatbar')).toHaveCount(0)
         await expect(page.getByRole('button', { name: '格式工具', exact: true })).toHaveAttribute('aria-expanded', 'false')
         for (const button of await page.locator('.topbar-actions button, .mobile-editor-actions button, #explorer-toggle').all()) {
@@ -74,7 +74,9 @@ test('手机阅读优先两行顶栏，320/390/768/1280 明暗布局无溢出', 
       } else {
         await expect(page.locator('.document-toolbar')).toBeVisible()
         await expect(page.locator('.editor-formatbar')).toBeVisible()
-        for (const name of ['打开回收站', '上传附件', '个性化', '查看快捷键', '退出登录', '保存当前文件', '下载当前草稿']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
+        await expect(actions.getByRole('button')).toHaveCount(5)
+        expect(await actions.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))).toEqual(['搜索 Ctrl P', '上传附件', '打开回收站', '主题：跟随系统', '账号'])
+        for (const name of ['保存当前文件', '下载', '分享', '大纲', '链接', '历史']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
         await expect(page.getByRole('button', { name: '更多操作', exact: true })).toHaveCount(0)
       }
     }
@@ -84,8 +86,8 @@ test('手机阅读优先两行顶栏，320/390/768/1280 明暗布局无溢出', 
   expect(writes).toEqual([])
 })
 
-test('手机更多菜单完整路径可读可滚动，键盘及 Dialog 焦点不破坏正文', async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 430 })
+test('手机更多菜单完整路径可读可滚动，账号菜单及 Dialog 焦点不破坏正文', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 320 })
   const { path, source, revision, read, writes, editor } = await prepare(page)
   await editor.evaluate(element => element.setAttribute('data-instance', 'menu-original'))
   const more = page.getByRole('button', { name: '更多操作', exact: true })
@@ -95,18 +97,41 @@ test('手机更多菜单完整路径可读可滚动，键盘及 Dialog 焦点不
   const label = menu.locator('.workbench-menu-label')
   await expect(label).toHaveText(path)
   expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-  for (const name of ['打开回收站', '上传附件', '个性化', '快捷键', '分享管理', '创建分享', '保存当前文件', '下载当前草稿']) await expect(menu.getByRole('menuitem', { name, exact: true })).toBeAttached()
+  const documentItems = ['保存当前文件', '下载', '分享', '上传附件', '打开回收站']
+  const panels = ['大纲', '链接', '历史']
+  await expect(menu.getByRole('menuitem')).toHaveCount(documentItems.length)
+  await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(panels.length)
+  for (const name of documentItems) await expect(menu.getByRole('menuitem', { name, exact: true })).toBeAttached()
+  for (const name of panels) await expect(menu.getByRole('menuitemcheckbox', { name, exact: true })).toBeAttached()
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(0)
   expect(await menu.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
   for (const theme of ['light', 'dark']) {
     await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme)
     expect.soft((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
   }
   await page.keyboard.press('End')
-  await expect(menu.getByRole('menuitem', { name: '退出登录', exact: true })).toBeFocused()
-  await expect(menu.getByRole('menuitem', { name: '退出登录', exact: true })).toBeInViewport()
+  const trash = menu.getByRole('menuitem', { name: '打开回收站', exact: true })
+  await expect(trash).toBeFocused()
+  await expect(trash).toBeInViewport()
   await page.keyboard.press('Escape'); await expect(more).toBeFocused()
-  for (const [item, title] of [['个性化', '个性化'], ['快捷键', '工作区快捷键']] as const) {
-    await more.click(); await page.getByRole('menuitem', { name: item, exact: true }).click()
+
+  const account = page.getByRole('button', { name: '账号', exact: true })
+  await account.focus(); await page.keyboard.press('Enter')
+  await expect(menu.locator('.workbench-menu-label')).toHaveText('admin')
+  await expect(menu.getByRole('menuitem')).toHaveText(['个性化…', '快捷键…', '分享管理', '用户设置…', '系统设置', '退出登录'])
+  await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(0)
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(0)
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme)
+    expect.soft((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+  }
+  await page.keyboard.press('End')
+  const logout = menu.getByRole('menuitem', { name: '退出登录', exact: true })
+  await expect(logout).toBeFocused()
+  await expect(logout).toBeInViewport()
+  await page.keyboard.press('Escape'); await expect(account).toBeFocused()
+  for (const [item, title] of [['个性化…', '个性化'], ['快捷键…', '工作区快捷键']] as const) {
+    await account.click(); await menu.getByRole('menuitem', { name: item, exact: true }).click()
     const dialog = page.getByRole('dialog', { name: title, exact: true })
     await expect(dialog).toBeVisible()
     expect(await dialog.evaluate(element => element.contains(document.activeElement))).toBe(true)
@@ -114,7 +139,7 @@ test('手机更多菜单完整路径可读可滚动，键盘及 Dialog 焦点不
     expect(await dialog.evaluate(element => element.contains(document.activeElement))).toBe(true)
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
-    await expect(more).toBeFocused()
+    await expect(account).toBeFocused()
     await expect(editor).toHaveAttribute('data-instance', 'menu-original')
   }
   expect(await read()).toEqual({ content: source, revision }); expect(writes).toEqual([])
@@ -176,7 +201,8 @@ test('手机候选仿真阻止保存格式操作，退出 flush 失败保留 ses
   await page.getByRole('button', { name: '重试保存', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('测试保存失败，保留草稿')
   const attempts = writes.length
-  await more.click(); await page.getByRole('menuitem', { name: '退出登录', exact: true }).click()
+  await page.getByRole('button', { name: '账号', exact: true }).click()
+  await page.getByRole('menuitem', { name: '退出登录', exact: true }).click()
   await expect(page.locator('.notice').filter({ hasText: '有文件未能保存，已保留登录状态' })).toBeVisible()
   expect(writes.length).toBeGreaterThan(attempts)
   await expect(content).toContainText('未保存草稿')

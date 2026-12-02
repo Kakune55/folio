@@ -4,7 +4,7 @@ async function login(page: Page) {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
 }
 async function create(page: Page, kind: '笔记' | '文件夹', name: string) {
   await page.getByRole('button', { name: `新建${kind}`, exact: true }).first().click()
@@ -54,6 +54,40 @@ test('行内重命名与移动目录保留正文，后续保存使用新路径',
   expect(errors).toEqual([])
 })
 
+test('行内重命名按 Esc 或打开树外窗口时取消，手机抽屉保留', async ({ page }) => {
+  await login(page)
+  const name = `取消重命名-${Date.now()}.md`, next = `未提交-${name}`
+  await create(page, '笔记', name)
+  const tree = page.getByRole('navigation', { name: '工作区文件' })
+  const row = tree.getByRole('button', { name, exact: true })
+  const input = tree.getByRole('textbox', { name: `重命名 ${name}`, exact: true })
+  for (const action of ['Escape', '打开回收站', '手机 Escape']) {
+    if (action === '手机 Escape') {
+      await page.setViewportSize({ width: 390, height: 844 })
+      const toggle = page.locator('#explorer-toggle')
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+      await expect(page.getByRole('dialog', { name: '文件列表' })).toBeVisible()
+    }
+    if (action === '打开回收站') await menu(page, name, '重命名')
+    else await row.press('F2')
+    await expect(input).toBeFocused()
+    await input.fill(next)
+    if (action === '打开回收站') {
+      await page.getByRole('button', { name: '打开回收站' }).click()
+      const trash = page.getByRole('dialog', { name: '回收站' })
+      await expect(trash).toBeVisible()
+      await trash.getByRole('button', { name: '关闭回收站' }).click()
+    } else {
+      await page.keyboard.press('Escape')
+      await expect(row).toBeFocused()
+    }
+    await expect(input).toHaveCount(0)
+    await expect(row).toBeVisible()
+  }
+  expect((await page.request.get(`/api/v1/files/metadata?path=${encodeURIComponent(name)}`)).status()).toBe(200)
+  expect((await page.request.get(`/api/v1/files/metadata?path=${encodeURIComponent(next)}`)).status()).toBe(404)
+})
+
 test('文件夹移入回收站后恢复，碰撞保留两份内容', async ({ page }) => {
   await login(page)
   const folder = `回收-${Date.now()}`
@@ -76,7 +110,8 @@ test('文件夹移入回收站后恢复，碰撞保留两份内容', async ({ pa
   const placeholder = await (await page.request.get(`/api/v1/entries/revision?path=${encodeURIComponent(folder)}`)).json()
   expect((await page.request.delete(`/api/v1/entries?path=${encodeURIComponent(folder)}`, { headers: { 'X-CSRF-Token': principal.csrfToken, 'If-Match': `"${placeholder.revision}"` } })).status()).toBe(200)
   await trash.getByRole('button', { name: '刷新回收站', exact: true }).click()
-  await trash.getByLabel('回收记录排序').selectOption('oldest')
+  await trash.getByRole('button', { name: /^回收记录排序/ }).click()
+  await page.getByRole('menuitemradio', { name: '最早删除优先' }).click()
   await trash.getByRole('button', { name: '恢复', exact: true }).first().click()
   await expect(trash.getByText(`已恢复 ${folder}`, { exact: true })).toBeVisible()
   await page.screenshot({ path: 'test-results/trash-restored.png' })
@@ -102,12 +137,33 @@ test('回收站按已加载范围搜索、排序和全选，批量恢复', async
   await page.getByRole('button', { name: '打开回收站' }).click()
   const trash = page.getByRole('dialog', { name: '回收站', exact: true })
   await expect(trash.getByRole('contentinfo')).toContainText('共 63 项 · 已加载 50 项')
+  await expect(trash.locator('.trash-selection')).toHaveCount(0)
   await page.screenshot({ path: 'test-results/trash-list-desktop.png' })
   await trash.getByLabel('搜索已加载的回收记录').fill('笔记-6')
-  await expect(trash.getByText('已加载记录中没有匹配项')).toBeVisible()
+  await expect(trash.getByText('没有匹配项')).toBeVisible()
   await trash.getByRole('button', { name: '加载更多', exact: true }).click()
   await expect(trash.getByRole('row')).toHaveCount(4)
-  await trash.getByLabel('回收记录排序').selectOption('name')
+  const sort = trash.getByRole('button', { name: /^回收记录排序/ })
+  await sort.press('Enter')
+  await expect(page.getByRole('menuitemradio', { name: '最近删除优先' })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('menuitemradio', { name: '名称排序' }).press('Enter')
+  await expect(sort).toHaveText('名称排序')
+  await expect(sort).toBeFocused()
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(value => document.documentElement.dataset.theme = value, theme)
+      const input = trash.getByRole('textbox', { name: '搜索已加载的回收记录' })
+      const search = trash.locator('.trash-search')
+      const height = (await search.boundingBox())!.height
+      const font = await input.evaluate(element => getComputedStyle(element).fontSize)
+      expect(Math.abs((await sort.boundingBox())!.height - height)).toBeLessThan(1)
+      await expect(sort).toHaveCSS('font-size', font)
+      for (const property of ['border-top-color', 'border-top-width', 'border-top-left-radius']) {
+        await expect(sort).toHaveCSS(property, await search.evaluate((element, prop) => getComputedStyle(element).getPropertyValue(prop), property))
+      }
+    }
+  }
   await expect(trash.getByRole('row').nth(1)).toContainText('笔记-60.md')
   await trash.getByLabel('全选当前列表', { exact: true }).check()
   await expect(trash.getByText('已选择 3 项')).toBeVisible()
@@ -152,7 +208,12 @@ test('回收站批量删除需确认，失败停止且刷新核对后才能继�
   await expect(trash.getByLabel('选择 目录/c.md', { exact: true })).toBeDisabled()
   await trash.getByRole('button', { name: '刷新回收站', exact: true }).click()
   await expect(trash.getByLabel('选择 目录/c.md', { exact: true })).toBeEnabled()
-  await expect(trash.getByRole('button', { name: '删除所选', exact: true })).toBeDisabled()
+  await expect(trash.locator('.trash-selection')).toHaveCount(0)
+  records = []
+  await trash.getByRole('button', { name: '刷新回收站', exact: true }).click()
+  const empty = trash.locator('.trash-empty')
+  await expect(empty).toHaveText('回收站为空')
+  await expect(empty.locator('svg, small')).toHaveCount(0)
 })
 
 test('手机回收站长路径不撑宽窗口，明暗主题均可操作', async ({ page }) => {

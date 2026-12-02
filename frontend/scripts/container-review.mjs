@@ -141,7 +141,7 @@ try {
   await dialog.getByRole('button').filter({ hasText: '磁盘满.log' }).click()
   await expect(dialog.getByLabel('浏览器草稿正文')).toHaveValue(draft)
   await expect(dialog.getByLabel('当前磁盘正文')).toHaveValue(original)
-  await dialog.getByRole('button', { name: '打开为待确认草稿' }).click()
+  await dialog.getByRole('button', { name: '打开', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   await expect(page.getByText('浏览器恢复稿已加载，请核对正文后手动保存', { exact: true })).toBeVisible()
   expect((await api('GET', '/files/content?path=' + encodeURIComponent('磁盘满.log'))).body.content).toBe(original)

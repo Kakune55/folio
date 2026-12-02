@@ -70,7 +70,7 @@ export function SystemSettings({ principal }: { principal: Principal }) {
           {editing !== 'new' && editing?.used !== null && editing && Number(quota) * unit < editing.used && <p role="status">低于当前用量：保留已有文件，阻止增加用量。</p>}
         </>}
         {(reset || editing === 'new') && <><label htmlFor="user-password">{reset ? '新密码' : '初始密码'}</label><input id="user-password" type="password" autoComplete="new-password" required maxLength={1024} value={password} onChange={(e) => setPassword(e.target.value)} /><small>至少 8 字节，最多 1024 字节</small></>}
-        {error && <p className="form-error" role="alert">{error}</p>}<div className="user-form-actions"><Button variant="outline" type="button" disabled={busy} onClick={close}>取消</Button><Button variant="outline" type="submit" disabled={busy}>{busy ? '正在保存…' : reset ? '重置密码' : editing === 'new' ? '创建' : '保存'}</Button></div>
+        {error && <p className="form-error" role="alert">{error}</p>}<div className="user-form-actions"><Button variant="outline" type="button" disabled={busy} onClick={close}>取消</Button><Button variant="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : reset ? '重置密码' : editing === 'new' ? '创建' : '保存'}</Button></div>
       </form><Dialog.Close asChild><Button className="dialog-close" size="icon" aria-label="关闭用户表单" disabled={busy}><X size={17} /></Button></Dialog.Close>
     </DialogContent></Dialog.Portal></Dialog.Root>
   </main>

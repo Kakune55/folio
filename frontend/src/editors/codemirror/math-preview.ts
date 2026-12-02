@@ -10,7 +10,7 @@ const composition = StateEffect.define<boolean>()
 type MathOptions = { revealSource?: () => boolean; canReveal?: () => boolean; onBlocked?: (message: string) => void }
 
 /** 成功结果仅缓存在当前预览中；每个公式使用独立宏环境。 */
-export function createMathRenderer() {
+export function createMathRenderer(output: 'htmlAndMathml' | 'mathml' = 'htmlAndMathml') {
   const cache = new Map<string, string>()
   let bytes = 0
   return {
@@ -23,7 +23,7 @@ export function createMathRenderer() {
       return loadKatex().then(module => {
         const cached = cache.get(key)
         if (cached !== undefined) return cached
-        const html = module.renderToString(source, { displayMode: display, output: 'htmlAndMathml', throwOnError: true, strict: 'error', trust: false, maxExpand: 1000, maxSize: 10, globalGroup: false, macros: {} })
+        const html = module.renderToString(source, { displayMode: display, output, throwOnError: true, strict: 'error', trust: false, maxExpand: 1000, maxSize: 10, globalGroup: false, macros: {} })
         if (html.length > 256000) throw new Error('公式渲染结果过大，请简化后重试。')
         const size = (key.length + html.length) * 2
         if (size <= 1024 * 1024) {

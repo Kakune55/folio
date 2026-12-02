@@ -39,7 +39,7 @@ function transactionDone(transaction: IDBTransaction) {
 export class DraftManager {
   private db?: Promise<IDBDatabase>
   private pending = new Map<string, Draft | null>()
-  private seen = new Map<string, Draft | null>()
+  private seen = new Map<string, Draft>()
   private queue = Promise.resolve()
   private timer?: ReturnType<typeof setTimeout>
   private started = false
@@ -75,20 +75,39 @@ export class DraftManager {
       active.add(session.id)
       const old = this.seen.get(session.id)
       if (!session.dirty || !isEditableViewer(session.viewer)) {
-        if (old) { this.pending.set(session.id, null); this.seen.set(session.id, null) }
+        if (old) { this.pending.set(old.id, null); this.seen.delete(session.id) }
         continue
       }
       if (old && old.path === session.path && old.source === session.source && old.original === session.original && old.revision === session.revision && old.viewer === session.viewer) continue
-      const draft = this.record(session)
-      this.seen.set(session.id, draft); this.pending.set(session.id, draft)
+      const draft = this.record(session, old?.id ?? crypto.randomUUID())
+      this.seen.set(session.id, draft); this.pending.set(draft.id, draft)
     }
-    for (const [id, old] of this.seen) if (!active.has(id)) { if (old) this.pending.set(id, null); this.seen.delete(id) }
+    for (const [id, old] of this.seen) if (!active.has(id)) { this.pending.set(old.id, null); this.seen.delete(id) }
     if (!this.pending.size || this.state.phase === 'failed') return
     if (this.state.phase !== 'pending') this.set({ phase: 'pending' })
     clearTimeout(this.timer); this.timer = setTimeout(() => void this.flush().catch(() => {}), 150)
   }
-  private record(session: Session): Draft {
-    return { version: 1, id: session.id, scope: this.scope, token: crypto.randomUUID(), path: session.path, source: session.source, original: session.original, revision: session.revision, viewer: session.viewer as EditableViewer, updatedAt: Date.now() }
+  private record(session: Session, id: string): Draft {
+    return { version: 1, id, scope: this.scope, token: crypto.randomUUID(), path: session.path, source: session.source, original: session.original, revision: session.revision, viewer: session.viewer as EditableViewer, updatedAt: Date.now() }
+  }
+  async preserveOnReload(session: Session) {
+    if (!session.dirty) return
+    this.capture()
+    const draft = this.seen.get(session.id)
+    if (!draft) throw new Error('无法确认浏览器恢复稿已保存，当前正文仍保留')
+    await this.flush()
+    const stored = await this.read(draft.id)
+    if (!validDraft(stored, this.scope) || stored.token !== draft.token || stored.source !== draft.source) {
+      if (this.seen.get(session.id) !== draft) throw new Error('本地又有变化，已保留当前正文，请重试')
+      this.pending.set(draft.id, draft)
+      await this.flush()
+    }
+    return () => {
+      if (this.seen.get(session.id) !== draft) throw new Error('本地又有变化，已保留当前正文，请重试')
+      // 解除会话对记录的自动清理；下次编辑分配新的草稿键。
+      this.seen.delete(session.id)
+      void this.refresh().catch((error) => this.failed(error))
+    }
   }
   flush(): Promise<void> {
     clearTimeout(this.timer)
@@ -122,7 +141,8 @@ export class DraftManager {
   async refresh() {
     const db = await this.db
     if (!db) return
-    const entries: DraftSummary[] = [], own = new Set(this.sessions.list().map((session) => session.id))
+    const entries: DraftSummary[] = [], own = new Set(Array.from(this.seen.values(), draft => draft.id))
+    for (const [id, draft] of this.pending) if (!draft) own.add(id)
     const transaction = db.transaction('drafts', 'readonly'), done = transactionDone(transaction)
     const request = transaction.objectStore('drafts').index('scope').openCursor(IDBKeyRange.only(this.scope))
     request.onsuccess = () => {
@@ -135,13 +155,16 @@ export class DraftManager {
     await done
     this.set({ entries: entries.sort((a, b) => b.updatedAt - a.updatedAt) })
   }
-  async load(id: string): Promise<unknown> {
+  private async read(id: string): Promise<unknown> {
     const db = await this.db
     if (!db) throw new Error('恢复存储尚未启动')
     const transaction = db.transaction('drafts', 'readonly'), done = transactionDone(transaction)
     const request = transaction.objectStore('drafts').get(id)
     await done
-    const value = request.result as Partial<Draft> | undefined
+    return request.result
+  }
+  async load(id: string): Promise<unknown> {
+    const value = await this.read(id) as Partial<Draft> | undefined
     if (!value || value.scope !== this.scope) throw new Error('恢复记录不存在或不属于当前工作区')
     return value
   }
