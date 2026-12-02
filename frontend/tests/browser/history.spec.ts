@@ -50,13 +50,12 @@ test('保存两次后按原文比较和恢复，未保存修改时禁止恢复',
   await diff.getByRole('button', { name: '折叠 2 行' }).press('Enter')
   await expect(diff.locator('.diff-equal').filter({ hasText: '# 发布计划' })).toHaveCount(0)
   if (process.env.FOLIO_DIFF_SCREENSHOTS) {
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await page.screenshot({ path: '/tmp/diff-history-dark.png' })
-    const account = page.getByRole('button', { name: '账号', exact: true })
-    await account.click()
-    await page.getByRole('menuitemradio', { name: '浅色', exact: true }).click()
-    await account.click()
-    await expect(page.getByRole('menuitemradio', { name: '浅色', exact: true })).toBeChecked()
-    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '主题：深色', exact: true }).click()
+    await page.getByRole('button', { name: '主题：跟随系统', exact: true }).click()
+    await expect(page.getByRole('button', { name: '主题：浅色', exact: true })).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     await page.screenshot({ path: '/tmp/diff-history-light.png' })
   }
 

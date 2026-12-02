@@ -9,7 +9,7 @@ async function login(page: Page, username = 'admin', password = adminPassword) {
   await page.getByLabel('账号', { exact: true }).fill(username)
   await page.getByLabel('密码', { exact: true }).fill(password)
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: /^(账号|更多操作)$/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
 }
 
 test('用户管理创建、编辑、改密、禁用，明暗与移动页面', async ({ page, browser }) => {
@@ -50,7 +50,7 @@ test('用户管理创建、编辑、改密、禁用，明暗与移动页面', as
   const context = await browser.newContext()
   const user = await context.newPage()
   await login(user, username, userPassword)
-  await user.getByRole('button', { name: /^(账号|更多操作)$/ }).click()
+  await user.getByRole('button', { name: '账号', exact: true }).click()
   await expect(user.getByRole('menuitem', { name: '系统设置' })).toHaveCount(0)
   await user.keyboard.press('Escape')
   await expect(user.getByLabel('工作区用量')).toHaveText('0 B / 16 MB')
@@ -116,7 +116,7 @@ test('配额不足保留编辑正文，扩容后可重试；自助改密后重�
   await page.request.patch(`/api/v1/admin/users/${account.id}`, { headers, data: { username, enabled: true, quota: 1024, password: '' } })
   await user.getByRole('button', { name: '保存当前文件', exact: true }).click()
   await expect(user.locator('.save-status')).toHaveText('已保存')
-  await user.getByRole('button', { name: /^(账号|更多操作)$/ }).click()
+  await user.getByRole('button', { name: '账号', exact: true }).click()
   await user.getByRole('menuitem', { name: '用户设置…', exact: true }).click()
   const dialog = user.getByRole('region', { name: '账号', exact: true })
   await dialog.getByLabel('原密码', { exact: true }).fill(userPassword)

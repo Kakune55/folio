@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 
 test('共用侧面板切换、关闭、限宽和记忆宽度，明暗桌面与手机布局无溢出', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
+  await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
@@ -76,10 +77,9 @@ test('共用侧面板切换、关闭、限宽和记忆宽度，明暗桌面与�
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 800 })
     if (width === 390) await page.getByRole('button', { name: '关闭文件列表' }).click()
-    const menu = page.getByRole('button', { name: width === 390 ? '更多操作' : '账号', exact: true })
-    for (const [name, theme] of [['浅色', 'light'], ['深色', 'dark']]) {
-      await menu.click()
-      await page.getByRole('menuitemradio', { name, exact: true }).click()
+    for (const [from, to, theme] of [['跟随系统', '浅色', 'light'], ['浅色', '深色', 'dark'], ['深色', '跟随系统', 'light']]) {
+      await page.getByRole('button', { name: `主题：${from}`, exact: true }).click()
+      await expect(page.getByRole('button', { name: `主题：${to}`, exact: true })).toHaveAttribute('title', `主题：${to}`)
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
       await expect(panel.getByRole('tab', { name: '链接', selected: true })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.document-editor-row')!.scrollWidth <= document.querySelector('.document-editor-row')!.clientWidth)).toBe(true)

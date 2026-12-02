@@ -5,7 +5,7 @@ async function setup(page: Page) {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: /^(账号|更多操作)$/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   const headers = { 'X-CSRF-Token': principal.csrfToken }
   const create = async (path: string, directory = false, content = '# 原始正文\n') => {
@@ -61,13 +61,14 @@ test('真实鼠标拖拽移动文件及目录，脏正文保存后使用新路�
     await page.setViewportSize({ width, height: width === 390 ? 844 : width === 1024 ? 768 : 900 })
     if (width === 390) await page.getByRole('button', { name: '关闭文件列表' }).click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.getByRole('button', { name: '主题：跟随系统', exact: true }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     await page.screenshot({ path: `test-results/workflow-${width}-light.png` })
-    const account = page.getByRole('button', { name: /^(账号|更多操作)$/ })
-    await account.click()
-    await page.getByRole('menuitemradio', { name: '深色', exact: true }).click()
+    await page.getByRole('button', { name: '主题：浅色', exact: true }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await page.screenshot({ path: `test-results/workflow-${width}-dark.png` })
-    await account.click()
-    await page.getByRole('menuitemradio', { name: '跟随系统', exact: true }).click()
+    await page.getByRole('button', { name: '主题：深色', exact: true }).click()
+    await expect(page.getByRole('button', { name: '主题：跟随系统', exact: true })).toBeVisible()
   }
 })
 

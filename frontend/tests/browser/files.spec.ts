@@ -6,7 +6,7 @@ async function login(page: Page) {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill(password)
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: /^(账号|更多操作)$/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
 }
 async function create(page: Page, kind: '笔记' | '文件夹', name: string) {
   await page.getByRole('button', { name: `新建${kind}`, exact: true }).first().click()

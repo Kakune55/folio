@@ -470,25 +470,26 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
       <div className="topbar-actions">
         <Button className="quick-open-trigger" aria-label={mobile ? '搜索' : '搜索 Ctrl P'} aria-keyshortcuts="Control+p Meta+p Control+Shift+f Meta+Shift+f" title="搜索（Ctrl/Cmd+P）" onClick={() => setSearchOpen(true)}><Search size={16} /><span>搜索</span><kbd aria-hidden="true">Ctrl P</kbd></Button>
         {!mobile && <><Button size="icon" aria-label="上传附件" title={`上传到：${directory || '工作区根目录'}`} disabled={uploading} onClick={() => uploadInput.current?.click()}><Upload size={17} /></Button><Button size="icon" aria-label="打开回收站" title="回收站" onClick={() => setTrashOpen(true)}><Trash2 size={17} /></Button></>}
+        {(() => { const option = themeOptions.find(item => item.value === theme) ?? themeOptions[2]; const Icon = option.Icon; return <Button size="icon" aria-label={`主题：${option.label}`} title={`主题：${option.label}`} onClick={() => setTheme(theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system')}><Icon size={17} /></Button> })()}
+        {mobile && <Menu.Root modal={false}>
+          <Menu.Trigger asChild><Button size="icon" aria-label="更多操作" title="更多操作"><MoreHorizontal size={19} /></Button></Menu.Trigger>
+          <Menu.Portal><Menu.Content className="context-menu workbench-more-menu workbench-mobile-menu" align="end" sideOffset={5}>
+              {current && <><Menu.Label className="workbench-menu-label">{current.path}</Menu.Label>{isEditableViewer(current.viewer) && <Menu.Item disabled={current.composing || current.locked || current.state === 'saving' || (!current.dirty && !current.external)} onSelect={() => void handleSave(current.path)}><Save size={16} />保存当前文件</Menu.Item>}{current.viewer === 'markdown' ? <ExportMenu sub session={current} /> : isEditableViewer(current.viewer) ? <Menu.Item onSelect={() => downloadDraft(current.path, current.source)}><ArrowDownToLine size={16} />下载当前草稿</Menu.Item> : <Menu.Item asChild><a href={fileURL(current.path)} download><ArrowDownToLine size={16} />下载文件</a></Menu.Item>}<Menu.Item disabled={current.locked} onSelect={() => setSharingPath(current.path)}><Share2 size={16} />分享</Menu.Item></>}
+              {availablePanelTabs.map(({ id, label, Icon }) => <Menu.CheckboxItem key={id} checked={panelTab === id} onSelect={() => { setSidebar(false); togglePanel(id) }}><Icon size={16} />{label}<Menu.ItemIndicator className="workbench-menu-indicator"><Check size={14} /></Menu.ItemIndicator></Menu.CheckboxItem>)}
+              <Menu.Item disabled={uploading} onSelect={() => uploadInput.current?.click()}><Upload size={16} />上传附件</Menu.Item>
+              <Menu.Item aria-label="打开回收站" onSelect={() => setTrashOpen(true)}><Trash2 size={16} />回收站</Menu.Item>
+          </Menu.Content></Menu.Portal>
+        </Menu.Root>}
         <Menu.Root modal={false}>
-          <Menu.Trigger asChild><Button ref={accountTrigger} size="icon" aria-label={mobile ? '更多操作' : '账号'} title={mobile ? '更多操作' : principal.username}>{mobile ? <MoreHorizontal size={19} /> : <CircleUser size={17} />}</Button></Menu.Trigger>
+          <Menu.Trigger asChild><Button ref={accountTrigger} size="icon" aria-label="账号" title={principal.username}><CircleUser size={17} /></Button></Menu.Trigger>
           <Menu.Portal><Menu.Content className={`context-menu workbench-more-menu${mobile ? ' workbench-mobile-menu' : ''}`} align="end" sideOffset={5}>
             <Menu.Label className="workbench-menu-label">{principal.username}</Menu.Label>
             <Menu.Separator />
-            <Menu.RadioGroup aria-label="主题" value={theme} onValueChange={value => { const option = themeOptions.find(item => item.value === value); if (option) setTheme(option.value) }}>
-              {themeOptions.map(({ value, label, Icon }) => <Menu.RadioItem key={value} value={value}><Icon size={16} />{label}<Menu.ItemIndicator className="workbench-menu-indicator"><Check size={14} /></Menu.ItemIndicator></Menu.RadioItem>)}
-            </Menu.RadioGroup>
             <Menu.Item onSelect={() => setAppearanceOpen(true)}><SlidersHorizontal size={16} />个性化…</Menu.Item>
             <Menu.Item onSelect={() => setShortcutsOpen(true)}><Keyboard size={16} />快捷键…</Menu.Item>
             <Menu.Item onSelect={() => navigate('/shares', { state: { path: current?.path } })}><Share2 size={16} />分享管理</Menu.Item>
             <Menu.Item onSelect={() => goToSettings('/user-setting')}><Settings size={16} />用户设置…</Menu.Item>
             {principal.admin && <Menu.Item onSelect={() => goToSettings('/system-setting')}><Users size={16} />系统设置</Menu.Item>}
-            {mobile && <><Menu.Separator />
-              {current && <><Menu.Label className="workbench-menu-label">{current.path}</Menu.Label>{isEditableViewer(current.viewer) && <Menu.Item disabled={current.composing || current.locked || current.state === 'saving' || (!current.dirty && !current.external)} onSelect={() => void handleSave(current.path)}><Save size={16} />保存当前文件</Menu.Item>}{current.viewer === 'markdown' ? <ExportMenu sub session={current} /> : isEditableViewer(current.viewer) ? <Menu.Item onSelect={() => downloadDraft(current.path, current.source)}><ArrowDownToLine size={16} />下载当前草稿</Menu.Item> : <Menu.Item asChild><a href={fileURL(current.path)} download><ArrowDownToLine size={16} />下载文件</a></Menu.Item>}<Menu.Item disabled={current.locked} onSelect={() => setSharingPath(current.path)}><Share2 size={16} />分享</Menu.Item></>}
-              {availablePanelTabs.map(({ id, label, Icon }) => <Menu.CheckboxItem key={id} checked={panelTab === id} onSelect={() => { setSidebar(false); togglePanel(id) }}><Icon size={16} />{label}<Menu.ItemIndicator className="workbench-menu-indicator"><Check size={14} /></Menu.ItemIndicator></Menu.CheckboxItem>)}
-              <Menu.Item disabled={uploading} onSelect={() => uploadInput.current?.click()}><Upload size={16} />上传附件</Menu.Item>
-              <Menu.Item aria-label="打开回收站" onSelect={() => setTrashOpen(true)}><Trash2 size={16} />回收站</Menu.Item>
-            </>}
             <Menu.Separator />
             <Menu.Item disabled={uploading} onSelect={() => void handleLogout()}><LogOut size={16} />退出登录</Menu.Item>
           </Menu.Content></Menu.Portal>

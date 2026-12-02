@@ -20,14 +20,14 @@ test('个性化即时应用、持久保存、移动布局与编辑器实例保�
   const rich = page.getByRole('textbox', { name: 'Markdown 编辑器', exact: true, includeHidden: true })
   await expect(rich).toBeVisible()
   await rich.evaluate(el => el.setAttribute('data-instance', 'original'))
-  const settings = page.getByRole('button', { name: /^(账号|更多操作)$/ })
+  const account = page.getByRole('button', { name: '账号', exact: true })
   const openSettings = async () => {
     if (page.viewportSize()!.width < 768) {
-      await expect(page.getByRole('button', { name: '更多操作', exact: true, includeHidden: true })).toBeAttached()
+      await expect(page.getByRole('button', { name: '账号', exact: true, includeHidden: true })).toBeAttached()
       const close = page.getByRole('button', { name: '关闭文件列表', exact: true })
       if (await close.isVisible()) await close.click()
     }
-    await settings.click()
+    await account.click()
     await page.getByRole('menuitem', { name: '个性化…', exact: true }).click()
   }
   await openSettings()
@@ -46,7 +46,7 @@ test('个性化即时应用、持久保存、移动布局与编辑器实例保�
   }
   await page.screenshot({ path: '../artifacts/appearance-desktop.png' })
   await dialog.press('Escape')
-  await expect(settings).toBeFocused()
+  await expect(account).toBeFocused()
   expect((await (await page.request.get(`/api/v1/files/content?path=${encodeURIComponent(path)}`)).json()).content).toBe(content)
   await page.reload()
   await openSettings()

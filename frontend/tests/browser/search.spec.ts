@@ -13,6 +13,7 @@ async function prepare(page: Page) {
 }
 
 test('统一搜索名称、中文正文和标识符，两个快捷键打开同一入口', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
   const name = await prepare(page)
   await page.keyboard.press('Control+p')
   const dialog = page.getByRole('dialog', { name: '搜索', exact: true })
@@ -39,8 +40,9 @@ test('统一搜索名称、中文正文和标识符，两个快捷键打开同�
   await page.screenshot({ path: 'test-results/search-light.png' })
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
-  await page.getByRole('button', { name: '账号', exact: true }).click()
-  await page.getByRole('menuitemradio', { name: '深色', exact: true }).click()
+  await page.getByRole('button', { name: '主题：跟随系统', exact: true }).click()
+  await page.getByRole('button', { name: '主题：浅色', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await page.getByRole('button', { name: /^搜索(?: Ctrl P)?$/ }).click()
   await dialog.getByRole('combobox').fill('网络')
   await expect(dialog.getByRole('option').filter({ hasText: name })).toBeVisible()
