@@ -7,6 +7,12 @@
 .folio-preview-table:hover .folio-table-local-controls, .folio-preview-table:focus-within .folio-table-local-controls, .folio-table-local-controls:has([data-state='open']) { opacity: 1; }
 .folio-table-local-trigger { height: 26px; padding: 0 7px; gap: 5px; border: 1px solid var(--border); background: var(--background); color: var(--muted-foreground); font-size: 11px; }
 .folio-table-local-trigger:hover, .folio-table-local-trigger[data-state='open'] { color: var(--foreground); background: var(--surface-hover); }
+.folio-table-grid { display: inline-grid; grid-template-columns: auto 24px; grid-template-rows: auto 24px; min-width: calc(50% + 24px); vertical-align: top; }
+.folio-table-edge { display: grid; place-items: center; }
+.folio-table-edge button { display: grid; place-items: center; min-width: 24px; min-height: 24px; border-radius: 4px; color: var(--muted-foreground); opacity: 0; }
+.folio-table-edge:hover button, .folio-table-edge:focus-within button { opacity: 1; }
+.folio-table-edge button:hover, .folio-table-edge button:focus-visible { color: var(--foreground); background: var(--surface-hover); }
+@media (hover: none), (pointer: coarse) { .folio-table-edge button { opacity: 1; } }
 @media (hover: none), (max-width: 767px) { .folio-table-local-controls { opacity: 1; height: 40px; } .folio-table-local-trigger { min-height: 40px; } }
 .folio-table-size { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 18px 0; }
 .folio-table-size label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }

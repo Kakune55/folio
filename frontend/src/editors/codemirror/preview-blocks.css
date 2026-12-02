@@ -13,11 +13,12 @@
 .folio-preview-image .button[hidden] { display: none; }
 .folio-preview-status, .folio-preview-mermaid .mermaid-status { display: block; color: var(--muted-foreground); font-size: 13px; white-space: normal; }
 .folio-preview-table { font-size: 14px; line-height: 1.65; }
-.folio-preview-table table { border-collapse: collapse; width: max-content; min-width: 50%; background: var(--background); }
+.folio-preview-table table { border-collapse: collapse; width: max-content; min-width: 100%; background: var(--background); }
 .folio-preview-table table.folio-table-fixed { table-layout: fixed; min-width: 0; }
 .folio-preview-table :is(th, td) { border: 1px solid var(--border); padding: 7px 8px; height: 38px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 64px; max-width: 28em; }
 .folio-preview-table th { background: var(--sidebar); font-weight: 600; }
-.folio-preview-table :is(th, td):focus-visible, .folio-preview-table .folio-table-active { outline: 1px solid var(--focus); outline-offset: -1px; }
+.folio-preview-table :is(th, td):focus-visible, .folio-preview-table .folio-table-active, .folio-preview-table [data-table-anchor] { outline: 1px solid var(--focus); outline-offset: -1px; }
+.folio-preview-table [data-table-range] { background: var(--selected); }
 .folio-preview-table .folio-table-active { padding: 0; background: var(--selected); }
 .source-host .folio-table-active .cm-editor { height: auto; background: transparent; font: inherit; }
 /* 单元格编辑器嵌在正文里，需压过正文的舒适滚动留白与居中宽度规则。 */

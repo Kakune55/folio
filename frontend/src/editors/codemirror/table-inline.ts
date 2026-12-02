@@ -1,6 +1,7 @@
 import type { EditorState } from '@codemirror/state'
 import type { SyntaxNode } from '@lezer/common'
 import { markdownLinkTarget } from './links'
+import { emptyTableEdge } from './tables'
 
 const tags = new Map([['StrongEmphasis', 'strong'], ['Emphasis', 'em'], ['Strikethrough', 'del']])
 
@@ -21,6 +22,7 @@ export function renderTableInline(host: HTMLElement, state: EditorState, cell: S
     const text = () => source(node.from, node.to)
     if (depth > 64) { parent.append(text()); return }
     if (node.name === 'Escape') { parent.append(source(node.from + 1, node.to)); return }
+    if (node.name === 'Entity' && text() === emptyTableEdge) { parent.append(' '); return }
     if (node.name === 'InlineCode') {
       const first = node.firstChild, last = node.lastChild
       if (first?.name === 'CodeMark' && last?.name === 'CodeMark' && first.to <= last.from) {
