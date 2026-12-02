@@ -111,7 +111,7 @@ def main():
     calls = []
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     with isolated_server() as base_url:
-        def call(method, path, *, token=None, session=None, data=None, raw=None, headers=None, expected=200, documented=True):
+        def call(method, path, *, token=None, session=None, data=None, raw=None, headers=None, expected=200, documented=True, prefix='/api/v1'):
             request_headers = dict(headers or {})
             request_headers['Origin'] = base_url
             if token:
@@ -121,19 +121,21 @@ def main():
             if data is not None:
                 raw = json.dumps(data, ensure_ascii=False).encode()
                 request_headers['Content-Type'] = 'application/json'
-            request = urllib.request.Request(base_url + '/api/v1' + path, data=raw, headers=request_headers, method=method)
+            route = path.split('?')[0]
+            if route.startswith('/public/mcp-download/'):
+                route = '/public/mcp-download/{ticket}'
+            request = urllib.request.Request(base_url + prefix + path, data=raw, headers=request_headers, method=method)
             try:
                 response = client.open(request, timeout=10)
             except urllib.error.HTTPError as error:
                 response = error
             with response:
                 status, result_headers, payload = response.status, response.headers, response.read()
-            assert status == expected, f'{method} {path}: 预期 {expected}，实际 {status}'
-            assert result_headers.get('Cache-Control') == 'no-store', (method, path)
+            assert status == expected, f'{method} {route}: 预期 {expected}，实际 {status}'
+            assert result_headers.get('Cache-Control') == 'no-store', (method, route)
             content_type = result_headers.get_content_type()
             body = json.loads(payload) if payload and content_type == 'application/json' else payload
             if documented:
-                route = path.split('?')[0]
                 if route.startswith('/trash/') and route.endswith('/restore'):
                     route = '/trash/{id}/restore'
                 if route.startswith('/operations/'):
@@ -144,7 +146,7 @@ def main():
                 if '$ref' in schema_response:
                     schema_response = SPEC['components']['responses'][schema_response['$ref'].split('/')[-1]]
                 if method != 'HEAD' and schema_response.get('content'):
-                    assert content_type in schema_response['content'], (method, path, status, content_type)
+                    assert content_type in schema_response['content'], (method, route, status, content_type)
                 if method != 'HEAD' and content_type == 'application/json':
                     schema = schema_response['content']['application/json']['schema']
                     Draft202012Validator({'allOf': [schema], 'components': SPEC['components']}, registry=REGISTRY).validate(body)
@@ -413,6 +415,17 @@ def main():
             call('POST', '/uploads?directory=' + urllib.parse.quote('资料'), token=token, raw=raw, headers=headers, expected=409)
         downloaded, _ = call('GET', '/files/download?path=' + urllib.parse.quote('资料/raw.bin'), token=token)
         assert downloaded == binary
+        rpc, _ = call('POST', '/mcp', token=reader['token'], headers={'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25'}, data={
+            'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'downloadFile', 'arguments': {'path': '资料/raw.bin', 'delivery': 'url'}},
+        }, documented=False, prefix='')
+        assert rpc['id'] == 1 and 'error' not in rpc and not rpc['result'].get('isError')
+        ticket = rpc['result']['structuredContent']
+        assert ticket['path'] == '资料/raw.bin' and ticket['size'] == len(binary)
+        assert ticket['url'].startswith(base_url + '/api/v1/public/mcp-download/') and reader['token'] not in ticket['url']
+        ticket_path = ticket['url'].removeprefix(base_url + '/api/v1')
+        redeemed, headers = call('GET', ticket_path)
+        assert redeemed == binary and headers['Referrer-Policy'] == 'no-referrer' and headers['Content-Disposition'].startswith('attachment;')
+        call('GET', ticket_path, expected=404)
         partial, headers = call('GET', '/files/download?path=' + urllib.parse.quote('资料/raw.bin'), token=token, headers={'Range': 'bytes=0-3'}, expected=206)
         assert partial == binary[:4] and headers['Content-Range'] == f'bytes 0-3/{len(binary)}'
         empty, headers = call('HEAD', '/files/download?path=' + urllib.parse.quote('资料/raw.bin'), token=reader['token'])
@@ -433,7 +446,42 @@ def main():
         assert invalid_path['error']['code'] == 'path_invalid'
         assert 'currentRevision' not in (invalid_path['error']['details'] or {})
 
-        call('PATCH', '/entries/move', token=token, data={'from': '资料/笔记.md', 'to': '资料/已移动.md'}, headers={'If-Match': '"' + changed['revision'] + '"'})
+        reference = '资料/链接检查.md'
+        reference_path = urllib.parse.quote(reference)
+        reference_body = '# 链接检查\n[笔记](./笔记.md?view=1#正文)\n[失效](./未创建.md)\n![图片](preview.png)\n'
+        _, reference_headers = call('POST', '/files', token=token, data={'path': reference, 'content': reference_body}, expected=201)
+        for _ in range(100):
+            status, _ = call('GET', '/search/status', token=searcher['token'])
+            if not status['indexing']:
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError('链接检查前索引未就绪')
+        broken, _ = call('GET', '/links/broken?path=' + reference_path, token=searcher['token'])
+        assert not broken['truncated'] and len(broken['entries']) == 1
+        entry = broken['entries'][0]
+        assert (entry['source'], entry['target'], entry['raw'], entry['line']) == (reference, '资料/未创建.md', './未创建.md', 3)
+        attachments, _ = call('GET', '/links/unreferenced', token=searcher['token'])
+        assert not attachments['truncated'] and '资料/raw.bin' in attachments['entries'] and '资料/preview.png' not in attachments['entries']
+
+        move = {'from': '资料/笔记.md', 'to': '资料/已移动.md'}
+        match = {'If-Match': '"' + changed['revision'] + '"'}
+        plan, _ = call('POST', '/entries/move/link-preview', token=token, data=move, headers=match)
+        assert plan['id'] and plan['count'] == 1
+        assert plan['files'] == [{'source': reference, 'path': reference, 'changes': [{'line': 2, 'old': './笔记.md?view=1#正文', 'new': './已移动.md?view=1#正文'}]}]
+        retry_body = {'linkPlan': plan['id']}
+        early_retry, _ = call('POST', '/entries/move/link-retry', token=token, data=retry_body, expected=409)
+        assert early_retry['error']['code'] == 'link_plan_mismatch'
+        reference_trash, _ = call('DELETE', '/entries?path=' + reference_path, token=token, headers={'If-Match': reference_headers['ETag']})
+        moved_with_links, _ = call('PATCH', '/entries/move', token=token, data={**move, **retry_body}, headers=match)
+        assert len(moved_with_links['links']) == 1 and moved_with_links['links'][0]['path'] == reference and moved_with_links['links'][0]['status'] == 'failed'
+        call('POST', '/trash/' + reference_trash['id'] + '/restore', token=token)
+        retried, _ = call('POST', '/entries/move/link-retry', token=token, data=retry_body)
+        assert len(retried) == 1 and retried[0]['path'] == reference and retried[0]['status'] == 'updated' and retried[0]['backupId']
+        updated_reference, _ = call('GET', '/files/content?path=' + reference_path, token=token)
+        assert updated_reference['content'] == reference_body.replace('./笔记.md', './已移动.md') and updated_reference['revision'] == retried[0]['revision']
+        repeated, _ = call('POST', '/entries/move/link-retry', token=token, data=retry_body)
+        assert repeated == retried
         moved_path = urllib.parse.quote('资料/已移动.md')
         call('GET', path, token=token, expected=404)
         moved, headers = call('GET', '/files/content?path=' + moved_path, token=token)
@@ -482,9 +530,9 @@ def main():
     assert expected == observed, f'未覆盖操作：{expected - observed}'
     output = ROOT / 'artifacts/application-api'
     output.mkdir(parents=True, exist_ok=True)
-    report = {'source': '临时目录、隔离 Go 服务、纯 Bearer 应用请求；不访问日常服务', 'operations': len(observed), 'requests': calls, 'validators': {name: importlib.metadata.version(name) for name in ['openapi-spec-validator', 'jsonschema']}}
+    report = {'source': '临时目录、隔离 Go 服务、Bearer 应用请求与 MCP 单次票据；不访问日常服务', 'operations': len(observed), 'requests': calls, 'validators': {name: importlib.metadata.version(name) for name in ['openapi-spec-validator', 'jsonschema']}}
     (output / 'contract-report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
-    print(f'应用 API 契约与真实请求验证通过：{len(observed)} 个操作，{len(calls)} 个请求；含条件写入、原始字节、Range、HEAD、回收恢复、搜索及授权隔离。')
+    print(f'应用 API 契约与真实请求验证通过：{len(observed)} 个操作，{len(calls)} 个请求；含条件写入、原始字节、Range、HEAD、回收恢复、搜索、链接维护、MCP 单次票据及授权隔离。')
 
 
 if __name__ == '__main__':
