@@ -4,10 +4,11 @@ import { join } from 'node:path'
 
 test('保存两次后按原文比较和恢复，未保存修改时禁止恢复', async ({ page }) => {
   const name = '版本历史演示.md'
-  const first = '# 发布计划\n\n- 保留上线前核对\n- 待定的通知安排\n\n负责人：编辑组\n'
+  const first = '# 发布计划\n\n发布范围：本次例行更新\n\n- 保留上线前核对\n- 待定的通知安排\n\n负责人：编辑组\n\n归档：发布记录\n'
   const second = first.replace('- 待定的通知安排', '- 发布后发送更新摘要')
   const third = second.replace('- 发布后发送更新摘要', '- 发布后发送更新摘要\n- 补充已验证的回滚步骤')
   await page.setViewportSize({ width: 1280, height: 800 })
+  await page.emulateMedia({ colorScheme: 'light' })
   await page.addInitScript(() => localStorage.setItem('folio.theme', 'dark'))
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
@@ -39,12 +40,18 @@ test('保存两次后按原文比较和恢复，未保存修改时禁止恢复',
   await expect(diff.locator('.diff-delete')).toContainText('待定的通知安排')
   await expect(diff.locator('.diff-insert').filter({ hasText: '发布后发送更新摘要' })).toBeVisible()
   await expect(diff.locator('.diff-insert').filter({ hasText: '补充已验证的回滚步骤' })).toBeVisible()
-  if (process.env.FOLIO_HISTORY_SCREENSHOTS) {
-    await page.screenshot({ path: '/tmp/history-dark.png' })
+  const fold = diff.getByRole('button', { name: '展开 2 行' }).first()
+  await expect(fold).toBeVisible()
+  await fold.press('Enter')
+  await expect(diff.locator('.diff-equal').filter({ hasText: '# 发布计划' })).toBeVisible()
+  await diff.getByRole('button', { name: '折叠 2 行' }).press('Enter')
+  await expect(diff.locator('.diff-equal').filter({ hasText: '# 发布计划' })).toHaveCount(0)
+  if (process.env.FOLIO_DIFF_SCREENSHOTS) {
+    await page.screenshot({ path: '/tmp/diff-history-dark.png' })
     await page.getByRole('button', { name: '主题：深色' }).click()
     await page.getByRole('button', { name: '主题：跟随系统' }).click()
     await expect(page.getByRole('button', { name: '主题：浅色' })).toBeVisible()
-    await page.screenshot({ path: '/tmp/history-light.png' })
+    await page.screenshot({ path: '/tmp/diff-history-light.png' })
   }
 
   const draft = '暂不保存的草稿'
@@ -54,6 +61,7 @@ test('保存两次后按原文比较和恢复，未保存修改时禁止恢复',
   })
   await editor.fill(draft)
   const restore = panel.getByRole('button', { name: '恢复此版本' })
+  await expect(restore).toHaveAttribute('title', /清空编辑器撤销历史/)
   await expect(restore).toBeDisabled()
   await expect(panel.getByText('有未保存修改，请先保存或放弃修改。')).toBeVisible()
   await editor.press('Control+z')

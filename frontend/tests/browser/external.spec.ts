@@ -39,6 +39,8 @@ test('真实磁盘同大小同 mtime 改写由兜底核对后自动加载', asyn
 })
 
 test('外部改写后的脏缓冲区停止保存，另存副本保留两份正文', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => localStorage.setItem('folio.theme', 'dark'))
   const { root, path, source } = await prepare(page)
   await writeFile(join(root, path), '# 外部编辑器的新版本\n')
   await source.fill('尚未保存的本地草稿')
@@ -47,8 +49,11 @@ test('外部改写后的脏缓冲区停止保存，另存副本保留两份正�
   await expect(source).toContainText('尚未保存的本地草稿')
   await page.getByRole('button', { name: '比较版本', exact: true }).click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByLabel('磁盘版本')).toHaveValue('# 外部编辑器的新版本\n')
-  await page.screenshot({ path: 'test-results/external-conflict.png' })
+  const diff = dialog.getByRole('region', { name: '磁盘版本与本地草稿的差异' })
+  await expect(diff.locator('.diff-delete')).toContainText('# 外部编辑器的新版本')
+  await expect(diff.locator('.diff-insert')).toContainText('尚未保存的本地草稿')
+  await expect(diff.locator('.diff-insert .diff-ending')).toHaveText('无换行')
+  if (process.env.FOLIO_DIFF_SCREENSHOTS) await page.screenshot({ path: '/tmp/diff-conflict-dark.png' })
   const copy = await dialog.getByLabel('副本路径').inputValue()
   await dialog.getByRole('button', { name: '保留本地副本并加载磁盘版本' }).click()
   await expect(dialog).not.toBeVisible()
@@ -69,7 +74,9 @@ test('目录被外部移走时保留脏草稿，可改到存在的目录另存',
   await expect(saveCopy).toBeEnabled()
   await saveCopy.click()
   await expect(dialog.getByRole('alert')).toBeVisible()
-  await expect(dialog.getByLabel('本地草稿', { exact: true })).toHaveValue('目录消失仍能找回的草稿')
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: '下载本地草稿' }).click()
+  expect(await readFile((await (await download).path())!, 'utf8')).toBe('目录消失仍能找回的草稿')
   const copy = `恢复-${name}.md`
   await dialog.getByLabel('副本路径').fill(copy)
   await saveCopy.click()

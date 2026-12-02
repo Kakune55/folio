@@ -3,10 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import { prepareDiff, type DiffSource, type DisplayLine } from './diff-display'
 
 export type DiffFile = DiffSource & { path?: string; collapsed?: boolean }
-type DiffProps = { label: string; context?: number } & (
-  { files: DiffFile[] } | { before: string; after: string } |
-  { original: string; modified: string; beforeLabel: string; afterLabel: string; fullTextHint?: string }
-)
+type DiffProps = { label: string; context?: number } & ({ files: DiffFile[] } | { before: string; after: string })
 
 const endings = { CRLF: ['␍␊', 'CRLF 换行'], CR: ['␍', 'CR 换行'], LF: ['␊', 'LF 换行'], EOF: ['无换行', '末行无换行'] }
 const rowLabels = { delete: '删除', insert: '新增', equal: '未改动' }
@@ -19,7 +16,7 @@ function DiffRow({ row }: { row: DisplayLine }) {
     <span className="diff-sign" aria-hidden="true">{kind === 'delete' ? '−' : kind === 'insert' ? '+' : ' '}</span>
     <code><span className="visually-hidden">{rowLabels[kind]}{before === undefined ? '' : `，旧版第 ${before} 行`}{after === undefined ? '' : `，新版第 ${after} 行`}：</span>
       {highlight && highlight[0] !== highlight[1] ? <>{text.slice(0, highlight[0])}<mark>{text.slice(...highlight)}</mark>{text.slice(highlight[1])}</> : text}
-      {ending && <span className="diff-ending" title={endings[ending][1]} aria-label={endings[ending][1]}>{endings[ending][0]}</span>}
+      {ending && <><span className="diff-ending" title={endings[ending][1]} aria-hidden="true">{endings[ending][0]}</span><span className="visually-hidden">，{endings[ending][1]}</span></>}
     </code>
   </div>
 }
@@ -57,7 +54,7 @@ function DiffBlock({ file, label, context, header }: { file: DiffFile; label: st
 
 export function DiffView(props: DiffProps) {
   const { label, context = 3 } = props
-  const files = 'files' in props ? props.files : [{ before: 'original' in props ? props.original : props.before, after: 'modified' in props ? props.modified : props.after }]
+  const files = 'files' in props ? props.files : [{ before: props.before, after: props.after }]
   return <div className="diff-view">{files.length ? files.map((file: DiffFile, index) =>
     <DiffBlock key={file.path ?? index} file={file} label={label} context={context} header={!!file.path || files.length > 1} />
   ) : <div className="diff-message">无差异</div>}</div>

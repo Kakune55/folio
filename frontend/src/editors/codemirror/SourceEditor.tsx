@@ -181,7 +181,7 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
     const view = new EditorView({ parent: host.current!, state: EditorState.create({
       doc: lineEndings.doc,
       selection: saved ? { anchor: saved.anchor, head: saved.head } : undefined,
-      extensions: [sourceChangeMarks(session.externalUpdate), lineNumbers(), highlightSpecialChars(), drawSelection(), dropCursor(), history(), bracketMatching(),
+      extensions: [sourceChangeMarks(session.externalUpdate, session.externalUpdate ? session.source : undefined), lineNumbers(), highlightSpecialChars(), drawSelection(), dropCursor(), history(), bracketMatching(),
         lineEndings.extension, codeTheme, isMarkdown ? [tableNavigationKeys({ canEdit: canEditWidget, onBlocked, onBoundary: () => host.current?.parentElement?.querySelector<HTMLButtonElement>('[data-table-trigger]')?.focus() }), keymap.of(markdownFormatKeymap)] : [], keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]), language.of([]), EditorView.lineWrapping,
         preview.current.of(rendering()),
         comfort.current.of(comfortScrolling(useAppearance.getState().comfortScroll)),

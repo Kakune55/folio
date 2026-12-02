@@ -402,9 +402,9 @@ for (const mode of ['source', 'rich'] as const) {
       await expect(deleted).toHaveCount(1)
       await deleted.click()
       const peek = page.getByRole('region', { name: '外部修改详情', exact: true })
-      await expect(peek.getByLabel('修改前', { exact: true })).toContainText('替换之前')
-      await expect(peek.getByLabel('修改前', { exact: true })).toContainText('被删除的末尾')
-      await expect(peek.getByLabel('修改后', { exact: true })).toContainText('替换之后')
+      await expect(peek.locator('.diff-delete').filter({ hasText: '替换之前' })).toBeVisible()
+      await expect(peek.locator('.diff-delete').filter({ hasText: '被删除的末尾' })).toBeVisible()
+      await expect(peek.locator('.diff-insert')).toContainText('替换之后')
       expect(writes).toEqual([])
       expect((await (await agent.get(url)).json()).content).toBe(after)
     } finally { await agent.dispose() }
@@ -414,10 +414,10 @@ for (const mode of ['source', 'rich'] as const) {
       await page.setViewportSize({ width, height: 900 })
       await page.clock.setFixedTime(new Date())
       const before = mode === 'source'
-        ? '共同首行\n修改前的独立内容\n共同中行\n删除前的独立内容\n共同末行\n'
+        ? '共同首行\r\n修改前的独立内容\r\n共同中行\r\n删除前的独立内容\r\n共同末行\r\n'
         : '# 内联详情\n\n修改前的独立内容\n\n共同中段\n\n删除前的独立内容\n\n共同末段\n'
       const after = mode === 'source'
-        ? '共同首行\n修改后的最新内容\n共同中行\n共同末行\n'
+        ? '共同首行\r\n修改后的最新内容\r\n共同中行\r\n共同末行\r\n'
         : '# 内联详情\n\n修改后的最新内容\n\n共同中段\n\n共同末段\n'
       const { agent, url, revision } = await prepare(page, playwright, before, mode === 'source' ? 'txt' : 'md')
       try {
@@ -448,11 +448,12 @@ for (const mode of ['source', 'rich'] as const) {
         await expect(modified).toHaveAttribute('aria-expanded', 'true')
         await expect(peek).toHaveCount(1)
         await expect(editor.locator('.external-change-peek')).toHaveCount(1)
-        await expect(peek.locator('pre[aria-label="修改前"]')).toContainText('修改前的独立内容')
-        await expect(peek.locator('pre[aria-label="修改后"]')).toContainText('修改后的最新内容')
+        await expect(peek.locator('.diff-delete')).toContainText('修改前的独立内容')
+        await expect(peek.locator('.diff-insert')).toContainText('修改后的最新内容')
+        await expect(peek.locator('.diff-ending')).toHaveCount(0)
         await expect(peek.locator('.external-change-peek-heading, .external-change-peek-label, strong')).toHaveCount(0)
-        const previousBox = await peek.getByLabel('修改前', { exact: true }).boundingBox()
-        const currentBox = await peek.getByLabel('修改后', { exact: true }).boundingBox()
+        const previousBox = await peek.locator('.diff-delete').boundingBox()
+        const currentBox = await peek.locator('.diff-insert').boundingBox()
         expect(previousBox).not.toBeNull(); expect(currentBox).not.toBeNull()
         expect(Math.abs(previousBox!.y + previousBox!.height - currentBox!.y)).toBeLessThan(1)
         await expect(peek).not.toContainText('删除前的独立内容')
@@ -468,15 +469,15 @@ for (const mode of ['source', 'rich'] as const) {
         await modified.focus()
         await page.keyboard.press('Enter')
         await expect(peek).toBeVisible()
-        await peek.locator('pre[aria-label="修改前"]').focus()
+        await peek.getByRole('group', { name: '逐行差异' }).focus()
         await page.keyboard.press('Escape')
         await expect(peek).toHaveCount(0)
         await expect(modified).toHaveAttribute('aria-expanded', 'false')
         await deleted.focus()
         await page.keyboard.press('Space')
         await expect(deleted).toHaveAttribute('aria-expanded', 'true')
-        await expect(peek.locator('pre[aria-label="修改前"]')).toContainText('删除前的独立内容')
-        await expect(peek.locator('pre[aria-label="修改后"]')).toHaveCount(0)
+        await expect(peek.locator('.diff-delete').filter({ hasText: '删除前的独立内容' })).toBeVisible()
+        await expect(peek.locator('.diff-insert')).toHaveCount(0)
         await expect(peek).not.toContainText('修改前的独立内容')
         await expect(page.getByRole('dialog')).toHaveCount(0)
         expect(await bodyText()).toBe(latestBody)

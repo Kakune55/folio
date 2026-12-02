@@ -1,6 +1,7 @@
 import { DialogContent } from '../../components/ui/dialog-content'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
+import { DiffView } from '../../components/diff/DiffView'
 import { Button } from '../../components/ui/button'
 import { api, downloadDraft } from '../../services/api'
 import type { FileContent } from '../../services/api'
@@ -75,7 +76,8 @@ export function DraftRecovery({ manager, open, onOpenChange, onOpen, onNotice }:
     {state.warning && <p className="form-error" role="alert">{state.warning}</p>}{error && <p className="form-error" role="alert">{error}</p>}
     <div className="recovery-layout"><div className="recovery-list" aria-label="可恢复的草稿">{state.entries.map((entry) => <button key={entry.id} disabled={busy} aria-pressed={!!raw && (raw as { id?: string }).id === entry.id} onClick={() => void select(entry.id)}><strong>{entry.path}</strong><span>{entry.updatedAt ? new Date(entry.updatedAt).toLocaleString('zh-CN') : '时间未知'}{entry.invalid ? ' · 仅可导出原始记录' : ''}</span></button>)}{!state.entries.length && <p>{state.phase === 'opening' ? '正在读取本机恢复记录…' : '暂无可恢复的草稿。'}</p>}</div>
       <div className="recovery-preview">{raw ? <>
-        <div className="compare-columns"><div><label htmlFor="recovery-source">浏览器草稿正文</label><textarea id="recovery-source" readOnly value={draft ? draft.source : dump.text} /></div>{draft && <div><label htmlFor="recovery-remote">当前磁盘正文</label><textarea id="recovery-remote" readOnly value={remote?.content ?? (reading ? '正在读取磁盘版本…' : '当前磁盘正文不可读')} /></div>}</div>
+        {draft && remote ? <DiffView before={remote.content} after={draft.source} label="磁盘版本与浏览器草稿的差异" /> : <div className="recovery-source"><label htmlFor="recovery-source">浏览器草稿正文</label><textarea id="recovery-source" readOnly value={draft?.source ?? dump.text} /></div>}
+        {reading && <p role="status">正在读取磁盘版本…</p>}
         {diskMessage && <p role="status">{diskMessage}</p>}
         <div className="recovery-actions"><Button disabled={!draft && !dump.exportable} onClick={() => downloadDraft(draft?.path ?? '浏览器恢复记录.json', draft?.source ?? dump.text)}>下载恢复稿</Button>{draft && <Button variant="outline" disabled={busy || reading} onClick={() => void apply()}>打开为待确认草稿</Button>}<Button disabled={busy || reading} onClick={() => setConfirmDelete(!confirmDelete)}>删除这条浏览器记录…</Button></div>
         {draft && <><label htmlFor="recovery-copy">恢复副本路径</label><input id="recovery-copy" value={copyPath} onChange={(event) => setCopyPath(event.target.value)} disabled={busy} /><p>原文件缺失、发生冲突或标签页已打开时，可另存到存在的目录；同名文件不会覆盖。</p><Button variant="outline" disabled={busy || reading || !copyPath.trim()} onClick={() => void saveCopy()}>另存恢复副本</Button></>}

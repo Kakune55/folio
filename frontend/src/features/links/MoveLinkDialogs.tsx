@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
+import { DiffView, type DiffFile } from '../../components/diff/DiffView'
+import type { DiffLine } from '../../components/diff/line-diff'
 import { Button } from '../../components/ui/button'
 import { DialogContent } from '../../components/ui/dialog-content'
 import type { MoveLinkPlan, MoveLinkResult } from '../../services/api'
@@ -9,18 +11,35 @@ export type MovePrompt = { from: string; to: string; plan?: MoveLinkPlan; error?
 export type MoveOutcome = { plan: MoveLinkPlan; results: MoveLinkResult[] }
 
 export function MoveLinkPreview({ prompt, choose }: { prompt: MovePrompt; choose: (choice: MoveChoice) => void }) {
-  const [update, setUpdate] = useState(!!prompt.plan)
-  return <Dialog.Root open onOpenChange={open => { if (!open) choose('cancel') }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay"/><DialogContent className="dialog-content move-links-dialog">
+  const { plan, dirty } = prompt
+  const primary = useRef<HTMLButtonElement>(null)
+  const files: DiffFile[] = []
+  const warnings: string[] = []
+  let fileCount = 0, changeCount = 0
+  for (const file of plan?.files ?? []) {
+    const rows: DiffLine[] = []
+    const skip = dirty.has(file.source)
+    if (skip) warnings.push(`${file.source}：有未保存修改，将跳过链接更新。`)
+    for (const change of file.changes) {
+      if (change.reason) {
+        warnings.push(`${file.source} 第 ${change.line} 行：${change.reason}`)
+      } else {
+        rows.push({ kind: 'delete', text: change.old, before: change.line }, { kind: 'insert', text: change.new, after: change.line })
+      }
+    }
+    if (!skip && rows.length) { fileCount++; changeCount += rows.length / 2 }
+    files.push({ path: file.source === file.path ? file.path : `${file.source} → ${file.path}`, rows })
+  }
+  return <Dialog.Root open onOpenChange={open => { if (!open) choose('cancel') }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay"/><DialogContent className="dialog-content move-links-dialog" onOpenAutoFocus={event => {
+    if (primary.current) { event.preventDefault(); primary.current.focus({ preventScroll: true }) }
+  }}>
     <Dialog.Title>移动与链接更新</Dialog.Title>
-    <Dialog.Description>{prompt.plan ? `${prompt.plan.files.length} 个文件中共有 ${prompt.plan.count} 处链接受影响，是否一并更新？` : '无法准备链接预览。可以取消，或仅移动。'}</Dialog.Description>
     <p className="move-links-path">{prompt.from} → {prompt.to}</p>
+    <Dialog.Description>{plan ? `${fileCount} 个文件中的 ${changeCount} 处链接会更新` : '无法准备链接预览。可以取消，或仅移动。'}</Dialog.Description>
     {prompt.error && <p className="form-error" role="alert">{prompt.error}</p>}
-    {prompt.plan && <><ul className="move-links-changes" aria-label="链接改写预览">{prompt.plan.files.map(file => <li key={file.source}>
-      <strong>{file.source}</strong>{file.source !== file.path && <small> → {file.path}</small>}
-      {prompt.dirty.has(file.source) && <p>有未保存修改，将跳过链接更新。</p>}
-      <ul>{file.changes.map((change, n) => <li key={n}><small>第 {change.line} 行</small> <code>{change.old}</code>{change.reason ? <small> · {change.reason}</small> : <> → <code>{change.new}</code></>}</li>)}</ul>
-    </li>)}</ul><fieldset className="move-links-options"><legend className="visually-hidden">移动方式</legend><label><input type="radio" name="move-link-mode" checked={update} onChange={() => setUpdate(true)} />更新链接</label><label><input type="radio" name="move-link-mode" checked={!update} onChange={() => setUpdate(false)} />仅移动</label></fieldset></>}
-    <div className="dialog-actions"><Button onClick={() => choose('cancel')}>取消</Button><Button variant="outline" onClick={() => choose(update ? 'update' : 'only')}>{update ? '移动并更新链接' : '仅移动'}</Button></div>
+    {warnings.length > 0 && <ul className="move-links-warnings">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
+    {plan && <div className="move-links-preview"><DiffView files={files} context={0} label="链接改写预览" /></div>}
+    <div className="dialog-actions"><Button onClick={() => choose('cancel')}>取消</Button><Button variant="outline" onClick={() => choose('only')}>仅移动</Button>{plan && <Button ref={primary} className="move-links-primary" onClick={() => choose('update')}>移动并更新链接</Button>}</div>
   </DialogContent></Dialog.Portal></Dialog.Root>
 }
 

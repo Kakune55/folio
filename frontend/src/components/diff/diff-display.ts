@@ -46,15 +46,33 @@ function ending(text: string): Ending {
   return text.endsWith('\r\n') ? 'CRLF' : text.endsWith('\r') ? 'CR' : text.endsWith('\n') ? 'LF' : 'EOF'
 }
 
+function overTextBudget(before: string, after: string) {
+  if (before.length + after.length > 2_000_000) return true
+  let lines = 0
+  for (const text of [before, after]) for (const _ of text.matchAll(/\r\n|\r|\n/g)) if (++lines > 50_000) return true
+  return false
+}
+
+function newlineStyle(text: string) {
+  let style: string | undefined
+  for (const [separator] of text.matchAll(/\r\n|\r|\n/g)) {
+    if (style !== undefined && style !== separator) return
+    style = separator
+  }
+  return style
+}
+
 export function prepareDiff(source: DiffSource, context: number) {
   const text = 'before' in source ? source : undefined
   const original = 'rows' in source ? source.rows : undefined
-  const omitted = !!text && text.before !== text.after && text.before.length + text.after.length > 2_000_000
+  const omitted = !!text && text.before !== text.after && overTextBudget(text.before, text.after)
   const diff = text && !omitted && text.before !== text.after ? lineDiff(text.before, text.after) : undefined
   const input = original ?? diff?.rows ?? []
   const inserted = diff?.inserted ?? input.filter(row => row.kind === 'insert').length
   const deleted = diff?.deleted ?? input.filter(row => row.kind === 'delete').length
   const parts = diffParts(input, context)
+  const oldStyle = diff && newlineStyle(text!.before), newStyle = diff && newlineStyle(text!.after)
+  const styleChanged = !!oldStyle && !!newStyle && oldStyle !== newStyle
   // 上下文按需进入 DOM；整个视图仍限制可展开的行数与字符数。
   let remaining = 2000, characters = 200_000, limited = omitted || !!diff?.limited
   const rows: DisplayLine[] = [], visible: DiffPart[] = []
@@ -65,6 +83,7 @@ export function prepareDiff(source: DiffSource, context: number) {
       const row = input[i], code = row.text.replace(/(?:\r\n|\r|\n)$/, '')
       // 先用完整行的换行符，截断的字符不会被误判为无换行。
       const item: DisplayLine = { ...row, text: code.slice(0, characters) }
+      if (styleChanged && row.kind !== 'equal' && code.length !== row.text.length) item.ending = ending(row.text)
       if (text) {
         if (item.before !== undefined) item.before += (text.beforeStart ?? 1) - 1
         if (item.after !== undefined) item.after += (text.afterStart ?? 1) - 1
