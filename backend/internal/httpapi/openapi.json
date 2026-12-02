@@ -2762,6 +2762,7 @@
           },
           "viewer": {
             "type": "string",
+            "description": "table 为 UTF-8 分隔文本，支持 .csv、.tsv、.tab、.psv、.ssv、.dsv；.txt 不进入表格模式。",
             "enum": [
               "markdown",
               "text",

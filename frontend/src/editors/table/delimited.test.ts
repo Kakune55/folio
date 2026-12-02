@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { EditorState } from '@codemirror/state'
 import { history, undo } from '@codemirror/commands'
 import { countLineEndings, preserveLineEndings } from '../codemirror/line-endings'
-import { deleteRow, editCell, editColumn, insertRow, insertRowAbove, parseDelimited, TABLE_LIMITS } from './delimited'
+import { deleteRow, delimiters, editCell, editColumn, insertRow, insertRowAbove, parseDelimited, TABLE_LIMITS } from './delimited'
 import type { Delimiter, Edit } from './delimited'
 
 function apply(raw: string, edits: Edit | Edit[]) {
@@ -72,6 +72,15 @@ describe('分隔文本原文映射', () => {
   it.each([['x', '普通', '普通'], ['"x"', '普通', '"普通"'], ['x', 'a,b', '"a,b"'], ['x', 'a"b', '"a""b"'], ['x', 'a\nb', '"a\nb"']])('按需引用 %j → %j', (before, value, expected) => {
     const raw = `甲\r\n${before},"未变"`, cell = parseDelimited(raw, ',').rows[1].cells[0]
     expect(apply(raw, editCell(cell, ',', value, before))).toBe(`甲\r\n${expected},"未变"`)
+  })
+  it.each(delimiters)('使用 %j 解析并仅按生效分隔符引用目标字段', delimiter => {
+    const raw = `\ufeffa${delimiter}b\r\nx${delimiter}"保留"`, cell = parseDelimited(raw, delimiter).rows[1].cells[0]
+    const other = delimiter === ',' ? ';' : ','
+    for (const [value, literal] of [[`a${delimiter}b`, `"a${delimiter}b"`], [`a${other}b`, `a${other}b`], ['a"b', '"a""b"'], ['a\r\nb', '"a\r\nb"']]) {
+      const edited = apply(raw, editCell(cell, delimiter, value, 'x'))
+      expect(edited).toBe(`\ufeffa${delimiter}b\r\n${literal}${delimiter}"保留"`)
+      expect(parseDelimited(edited, delimiter).rows[1].cells[0].value).toBe(value)
+    }
   })
   it.each(['\n', '\r\n', ''])('局部插删行列保持参差和文件结尾 %j', ending => {
     const raw = `\ufeffh,i\r\na\nb,"x,y"${ending}`, t = parseDelimited(raw, ',')

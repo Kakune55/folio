@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 
 async function openTable(page: Page, name: string, content: string) {
@@ -24,12 +24,13 @@ test('底栏格式摘要展示原文混合换行、BOM、引号和参差记录�
   const name = `格式-${Date.now()}.csv`, original = '\ufeff"名称",备注\r\n"甲","格内\n换行"\r末行'
   await openTable(page, name, original)
   const button = page.getByRole('button', { name: '格式信息' })
-  await expect(button).toHaveText(/CSV · UTF-8 · 混合 · 2 行 × 2 列/)
+  await expect(button).toHaveText(/CSV · 逗号 · UTF-8 · 混合 · 2 行 × 2 列/)
   await expect(button).toHaveCSS('font-family', /ui-monospace/)
   await button.press('Enter')
   const details = page.getByRole('menu', { name: '格式信息' })
   await expect(details).toBeVisible()
-  for (const text of ['逗号（CSV）', 'UTF-8（带 BOM）', '3 个（2 个仅为风格）', '2 行 × 2 列（不含表头）', '混合换行：LF 1 · CRLF 1 · CR 1（含格内）', '列数与首条记录不一致：第 3 行']) {
+  await expect(details.getByRole('menuitem', { name: '分隔符：逗号' })).toBeVisible()
+  for (const text of ['UTF-8（带 BOM）', '3 个（2 个仅为风格）', '2 行 × 2 列（不含表头）', '混合换行：LF 1 · CRLF 1 · CR 1（含格内）', '列数与首条记录不一致：第 3 行']) {
     await expect(details.getByText(text, { exact: true })).toBeVisible()
   }
   await expect(details.locator('dt').filter({ hasText: '末尾换行' }).locator('+ dd')).toHaveText('无')
@@ -45,7 +46,7 @@ test('底栏格式摘要展示原文混合换行、BOM、引号和参差记录�
   await grid.focus(); await grid.press('Control+a')
   await expect(page.getByRole('status').filter({ hasText: '计数 6' })).toBeVisible()
   await expect(page.getByText('格式信息', { exact: true })).toBeVisible()
-  await expect(page.getByText(/CSV · UTF-8 · 混合/)).toBeHidden()
+  await expect(page.getByText(/CSV · 逗号 · UTF-8 · 混合/)).toBeHidden()
   await button.click()
   await expect(details).toBeVisible()
   const box = (await details.boundingBox())!
@@ -53,6 +54,73 @@ test('底栏格式摘要展示原文混合换行、BOM、引号和参差记录�
   expect(box.x + box.width).toBeLessThanOrEqual(320)
   const root = (await readFile(resolve('../artifacts/browser-workspace-path'), 'utf8')).trim()
   expect(await readFile(join(root, name))).toEqual(Buffer.from(original, 'utf8'))
+})
+
+test('PSV 使用竖线解析，编辑仅改写原单元格并按需加引号', async ({ page }) => {
+  const name = `竖线-${Date.now()}.psv`, original = '\ufeff"名称"|备注\r\n甲|"原样"\n乙|末行'
+  await openTable(page, name, original)
+  await expect(page.getByRole('table', { name: '分隔文本' })).toHaveAttribute('aria-colcount', '2')
+  await expect(page.getByRole('button', { name: '格式信息' })).toContainText('DSV · 竖线 · UTF-8')
+  await page.getByRole('button', { name: '第 2 行 A 列：甲' }).click()
+  await page.getByRole('textbox', { name: '编辑第 2 行 A 列' }).fill('甲|新')
+  await page.keyboard.press('Control+s')
+  const root = (await readFile(resolve('../artifacts/browser-workspace-path'), 'utf8')).trim()
+  await expect.poll(() => readFile(join(root, name))).toEqual(Buffer.from(original.replace('甲|', '"甲|新"|')))
+})
+
+test('欧洲 CSV 自动使用分号，摘要显示自动状态且 SQL 沿用分号', async ({ page }) => {
+  await openTable(page, `自动-${Date.now()}.csv`, '名称;金额\n甲;"1,5"\n乙;"2,5"')
+  const summary = page.getByRole('button', { name: '格式信息' })
+  await expect(summary).toContainText('CSV · 分号 · 自动 · UTF-8 · LF · 2 行 × 2 列')
+  await expect(summary).toHaveAttribute('title', /默认逗号.*80%/)
+  await expect(page.getByRole('button', { name: '第 2 行 B 列：1,5' })).toBeVisible()
+  await page.getByRole('button', { name: 'SQL', exact: true }).click()
+  const sql = page.getByRole('textbox', { name: 'SQL 查询' })
+  await typeSql(page, sql, "SELECT 金额 WHERE 名称 = '甲'")
+  await sql.press('Enter')
+  await expect(page.getByRole('rowheader')).toHaveText(['2'])
+  await expect(page.getByRole('columnheader')).toHaveCount(1)
+})
+
+test('格式弹层切换分隔符会关闭编辑、重新解析并记住偏好，不写磁盘', async ({ page }) => {
+  const name = `覆盖-${Date.now()}.dsv`, original = '名称;备注\r\n甲;原样\n乙;末行'
+  await openTable(page, name, original)
+  const root = (await readFile(resolve('../artifacts/browser-workspace-path'), 'utf8')).trim(), file = join(root, name)
+  const before = await stat(file)
+  const writes: string[] = []
+  page.on('request', request => { if (request.method() === 'PUT' && request.url().includes('/api/v1/files')) writes.push(request.url()) })
+  const summary = page.getByRole('button', { name: '格式信息' }), table = page.getByRole('table', { name: '分隔文本' })
+  const choose = async (current: string, next: string) => {
+    await summary.click()
+    await page.getByRole('menuitem', { name: `分隔符：${current}` }).press('ArrowRight')
+    await page.getByRole('menuitemradio', { name: next, exact: true }).click()
+  }
+  await page.getByRole('button', { name: '第 2 行 A 列：甲' }).click()
+  await expect(page.getByRole('textbox', { name: '编辑第 2 行 A 列' })).toBeFocused()
+  await choose('分号', '逗号')
+  await expect(page.getByRole('textbox', { name: '编辑第 2 行 A 列' })).toBeHidden()
+  await expect(summary).toContainText('DSV · 逗号 · UTF-8')
+  await expect(table).toHaveAttribute('aria-colcount', '1')
+  await expect(table.getByRole('button', { name: '第 2 行 A 列：甲;原样' })).toBeVisible()
+  await page.getByRole('button', { name: '源码', exact: true }).click()
+  await page.getByRole('button', { name: '表格', exact: true }).click()
+  await expect(table).toHaveAttribute('aria-colcount', '1')
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.getByRole('button', { name: '关闭文件列表' }).click()
+  await summary.click()
+  await page.getByRole('menuitem', { name: '分隔符：逗号' }).click()
+  const menu = page.getByRole('menu', { name: '分隔符：逗号', exact: true })
+  await expect(menu).toBeVisible()
+  const box = (await menu.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(320)
+  await menu.getByRole('menuitemradio', { name: '自动', exact: true }).click()
+  await expect(table).toHaveAttribute('aria-colcount', '2')
+  await expect(summary).toContainText('DSV · 分号 · 自动')
+  await page.keyboard.press('Control+s')
+  expect(await readFile(file)).toEqual(Buffer.from(original))
+  expect((await stat(file)).mtimeMs).toBe(before.mtimeMs)
+  expect(writes).toEqual([])
 })
 
 test('CSV 表格排序后编辑，跨模式撤销并校验磁盘原字节', async ({ page }) => {

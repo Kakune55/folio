@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { preserveLineEndings } from '../codemirror/line-endings'
 import { parseDelimited, type Delimiter } from './delimited'
-import { inspectTableFormat, suggestCsvDelimiter } from './format'
+import { inspectTableFormat } from './format'
 
 function inspect(raw: string, delimiter: Delimiter = ',', hasHeader = true) {
   return inspectTableFormat(raw, parseDelimited(preserveLineEndings(raw).doc, delimiter, false), hasHeader)
@@ -14,7 +14,7 @@ describe('分隔文本格式检测', () => {
       delimiter: ',', encoding: 'UTF-8', bom: true,
       newline: '混合', endings: { LF: 1, CRLF: 2, CR: 1 }, trailingNewline: false,
       quotedFields: 6, styleQuotedFields: 3, dataRows: 3, columns: 3,
-      irregularRows: 1, irregularRowNumbers: [2], suggestedDelimiter: undefined,
+      irregularRows: 1, irregularRowNumbers: [2],
     })
     expect(inspect(raw, ',', false).dataRows).toBe(4)
   })
@@ -31,12 +31,7 @@ describe('分隔文本格式检测', () => {
     expect(inspect('首格\n,,' + '\n,'.repeat(6))).toMatchObject({ columns: 3, irregularRows: 7, irregularRowNumbers: [2, 3, 4, 5, 6] })
   })
 
-  it('仅提示可能的分号或制表符，不切换正式解析分隔符', () => {
-    expect(inspect('a;b\r\nx;y')).toMatchObject({ delimiter: ',', columns: 1, suggestedDelimiter: ';' })
-    expect(inspect('a\tb\n\nx\ty')).toMatchObject({ delimiter: ',', columns: 1, suggestedDelimiter: '\t' })
-    expect(suggestCsvDelimiter('\ufeff"列; 名";尾\r\n"含\n换行";值')).toBe(';')
-    expect(suggestCsvDelimiter('a;b\tx\nc;d\ty')).toBeUndefined()
-    expect(inspect('a,b\nx;y,u;v')).toMatchObject({ suggestedDelimiter: undefined })
-    expect(inspect('"a;b"\n"x;y"')).toMatchObject({ suggestedDelimiter: undefined })
+  it('按生效分隔符统计仅为风格的引号', () => {
+    expect(inspect('a;b\n"甲;乙";"1,5"', ';')).toMatchObject({ delimiter: ';', columns: 2, quotedFields: 2, styleQuotedFields: 1 })
   })
 })

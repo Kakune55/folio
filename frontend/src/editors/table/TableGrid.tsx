@@ -10,8 +10,10 @@ import { Button } from '../../components/ui/button'
 import { checkTableSize, columnName, deleteRow, editCell, editColumn, insertRow, insertRowAbove, parseDelimited } from './delimited'
 import type { Delimiter, Edit, ParsedTable } from './delimited'
 import { inferColumnTypes, typeNames } from './column-types'
-import { delimiterNames, inspectTableFormat, suggestCsvDelimiter } from './format'
-import { TableFormatInfo } from './TableFormatInfo'
+import { inspectTableFormat } from './format'
+import { detectDelimiter } from './detect'
+import { loadDelimiter, storeDelimiter } from './delimiter-preference'
+import { TableFormatInfo, type DelimiterControls } from './TableFormatInfo'
 import { visibleRows, type Sort } from './row-order'
 import { includesCell, originalCell, planClear, planPaste, rangeRows, rectangle, selectionSummary, serializeTsv, type Position } from './selection'
 import { executeQuery } from './query/worker-client'
@@ -22,7 +24,7 @@ import { SqlEditor } from './SqlEditor'
 import './table.css'
 
 type Props = {
-  view: EditorView; raw: (state?: EditorState) => string; delimiter: Delimiter; disabled: boolean; imeActive: boolean; queryKey?: string
+  view: EditorView; raw: (state?: EditorState) => string; path: string; workspaceId: string; disabled: boolean; imeActive: boolean; queryKey?: string
   onComposition: (active: boolean, interrupted?: boolean) => void
   onSource: () => void; onBlocked?: (message: string) => void
 }
@@ -46,27 +48,35 @@ function loadSql(key?: string) {
 }
 
 export function TableGrid(props: Props) {
-  const { view, delimiter, raw } = props
+  const { view, raw, path, workspaceId } = props
+  const [preference, setPreference] = useState(() => loadDelimiter(workspaceId, path))
+  // 自动结果在本次表格编辑期间保持稳定，不因局部写回而改变字段边界。
+  const [automatic, setAutomatic] = useState(() => detectDelimiter(raw(), path))
+  const delimiter = preference.override ?? automatic.delimiter
+  const controls: DelimiterControls = {
+    path, delimiter, automatic, preference,
+    onChange(next) {
+      if (next === undefined) setAutomatic(detectDelimiter(raw(), path))
+      setPreference(storeDelimiter(workspaceId, path, next))
+    },
+  }
   const subscribe = useCallback((notify: () => void) => {
     view.dom.addEventListener('folio-table-document', notify)
     return () => view.dom.removeEventListener('folio-table-document', notify)
   }, [view])
   const doc = useSyncExternalStore(subscribe, () => view.state.doc)
   const parsed = useMemo(() => {
-    const source = raw()
-    let withinSize = false
-    try { checkTableSize(source); withinSize = true; return { table: parseDelimited(doc.toString(), delimiter, false) } }
+    try { checkTableSize(raw()); return { table: parseDelimited(doc.toString(), delimiter, false) } }
     catch (error) {
-      return { error: error instanceof Error ? error.message : '无法解析分隔文本。', suggested: withinSize && delimiter === ',' ? suggestCsvDelimiter(source) : undefined }
+      return { error: error instanceof Error ? error.message : '无法解析分隔文本。' }
     }
   }, [doc, delimiter, raw])
   if (!parsed.table) return <div className="editor-error" role="alert"><p>无法显示表格：{parsed.error} 原文已保留。</p>
-    {parsed.suggested && <p className="dt-format-warning">看起来像{delimiterNames[parsed.suggested]}分隔，未切换分隔符。</p>}
-    <Button variant="outline" onClick={props.onSource}>切换到源码</Button></div>
-  return <Grid key={props.queryKey} {...props} table={parsed.table} doc={doc} />
+    <Button variant="outline" onClick={props.onSource}>切换到源码</Button> <TableFormatInfo controls={controls} /></div>
+  return <Grid key={props.queryKey} {...props} table={parsed.table} doc={doc} controls={controls} />
 }
 
-function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposition, onBlocked }: Props & { table: ParsedTable; doc: Text }) {
+function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposition, onBlocked, controls }: Props & { table: ParsedTable; doc: Text; controls: DelimiterControls }) {
   const [query, setQuery] = useState(''), [hide, setHide] = useState(false)
   const [filters, setFilters] = useState<Record<number, string>>({}), [filterCol, setFilterCol] = useState(0)
   const [sort, setSort] = useState<Sort>(), [hasHeader, setHasHeader] = useState(true), [queryBar, setQueryBar] = useState<QueryBar>()
@@ -74,7 +84,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   const draftSql = useRef(initialSql.sql), sqlEditor = useRef<EditorView>(null)
   const [queryStorageUnavailable, setQueryStorageUnavailable] = useState(initialSql.unavailable)
   const [run, setRun] = useState<{ sql: string }>()
-  const [execution, setExecution] = useState<{ run: { sql: string }; doc: Text; header: boolean; outcome: QueryOutcome }>()
+  const [execution, setExecution] = useState<{ run: { sql: string }; doc: Text; header: boolean; delimiter: Delimiter; outcome: QueryOutcome }>()
   const [selected, select] = useState<ActiveCell>({ row: 0, col: 0 }), [target, setTarget] = useState<Position>()
   const [freeze, setFreeze] = useState(loadFreeze)
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>()
@@ -84,12 +94,13 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   // 输入期间保持显示顺序，避免修改筛选／排序列时焦点跟着行移动。
   const [editing, setEditing] = useState<Position & { slot: number; order: number[] }>()
   const isEditing = !!editing
-  const currentExecution = execution && execution.run === run && execution.header === hasHeader ? execution : undefined
+  const delimiter = table.delimiter
+  const currentExecution = execution && execution.run === run && execution.header === hasHeader && execution.delimiter === delimiter ? execution : undefined
   const currentOutcome = currentExecution?.doc === doc ? currentExecution.outcome : undefined
   useEffect(() => {
     if (!run || isEditing || currentOutcome) return
-    return executeQuery({ source: doc.toString(), delimiter: table.delimiter, header: hasHeader, columnTypes, sql: run.sql }, outcome => setExecution({ run, doc, header: hasHeader, outcome }))
-  }, [run, isEditing, currentOutcome, doc, table.delimiter, hasHeader, columnTypes])
+    return executeQuery({ source: doc.toString(), delimiter, header: hasHeader, columnTypes, sql: run.sql }, outcome => setExecution({ run, doc, header: hasHeader, delimiter, outcome }))
+  }, [run, isEditing, currentOutcome, doc, delimiter, hasHeader, columnTypes])
   const outcome = isEditing ? currentExecution?.outcome : currentOutcome
   const result = outcome && 'result' in outcome ? outcome.result : undefined
   const projected = result?.kind === 'rows' ? result : undefined
@@ -456,7 +467,11 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
     </div></ContextMenu.Trigger>
     {!noActions && <ContextMenu.Portal><ContextMenu.Content className="context-menu" onCloseAutoFocus={e => e.preventDefault()}>{target && actions(target, ContextMenu)}</ContextMenu.Content></ContextMenu.Portal>}</ContextMenu.Root>
     <div className="dt-query-footer">
-      <TableFormatInfo format={format} hasHeader={hasHeader} />
+      <TableFormatInfo format={format} hasHeader={hasHeader} controls={{ ...controls, onChange(next) {
+        finish(); setRange(undefined); setTarget(undefined); select({ row: 0, col: 0 })
+        setSort(undefined); setFilters({}); setFilterCol(0); setFeedback(undefined); resetTop()
+        controls.onChange(next)
+      } }} />
       {(sqlMode && !queryBar || feedback || summary || freeze.unavailable) && <div className="dt-footer-status">
         {sqlMode && !queryBar && statusLine}
         {summary && <span role="status" className="dt-sql-status">{summary}</span>}

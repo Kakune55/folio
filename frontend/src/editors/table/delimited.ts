@@ -1,5 +1,6 @@
 export const TABLE_LIMITS = { bytes: 4 * 1024 * 1024, rows: 100_000, columns: 256, cells: 750_000 } as const
-export type Delimiter = ',' | '\t'
+export const delimiters = [',', '\t', ';', '|', ':', '^'] as const
+export type Delimiter = typeof delimiters[number]
 export type Cell = { from: number; to: number; quoted: boolean; value: string }
 export type Row = { cells: Cell[]; from: number; to: number; end: number }
 export type ParsedTable = { rows: Row[]; columns: number; delimiter: Delimiter; newline: string }
@@ -11,7 +12,12 @@ export function checkTableSize(raw: string) {
   }
 }
 
-export function readField(text: string, delimiter: Delimiter | ';', start: number, row: number, col: number): Cell {
+export class FieldError extends Error {
+  readonly offset: number
+  constructor(message: string, offset: number) { super(message); this.offset = offset }
+}
+
+export function readField(text: string, delimiter: Delimiter, start: number, row: number, col: number): Cell {
   let pos = start
   const quoted = text[pos] === '"'
   let value: string
@@ -19,16 +25,16 @@ export function readField(text: string, delimiter: Delimiter | ';', start: numbe
     pos++
     for (;;) {
       const quote = text.indexOf('"', pos)
-      if (quote < 0) throw new Error(`第 ${row + 1} 行第 ${col + 1} 列的引号未闭合。`)
+      if (quote < 0) throw new FieldError(`第 ${row + 1} 行第 ${col + 1} 列的引号未闭合。`, text.length)
       pos = quote + 1
       if (text[pos] !== '"') break
       pos++
     }
     value = text.slice(start + 1, pos - 1).replace(/""/g, '"')
-    if (pos < text.length && text[pos] !== delimiter && text[pos] !== '\r' && text[pos] !== '\n') throw new Error(`第 ${row + 1} 行的闭引号后有多余字符。`)
+    if (pos < text.length && text[pos] !== delimiter && text[pos] !== '\r' && text[pos] !== '\n') throw new FieldError(`第 ${row + 1} 行的闭引号后有多余字符。`, pos)
   } else {
     while (pos < text.length && text[pos] !== delimiter && text[pos] !== '\n' && text[pos] !== '\r') {
-      if (text[pos] === '"') throw new Error(`第 ${row + 1} 行含有未转义的引号。`)
+      if (text[pos] === '"') throw new FieldError(`第 ${row + 1} 行含有未转义的引号。`, pos)
       pos++
     }
     value = text.slice(start, pos)

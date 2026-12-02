@@ -44,15 +44,27 @@ func (s *Store) SetLimits(limits Limits) error {
 }
 func (s *Store) Limits() Limits { s.mu.Lock(); defer s.mu.Unlock(); return s.limits }
 func canSniffPreview(ext string) bool {
-	return ext != ".svg" && ext != ".html" && ext != ".htm" && ext != ".csv" && ext != ".tsv"
+	return ext != ".svg" && ext != ".html" && ext != ".htm" && tableMediaType(ext) == ""
+}
+
+func tableMediaType(ext string) string {
+	switch ext {
+	case ".csv":
+		return "text/csv"
+	case ".tsv", ".tab":
+		return "text/tab-separated-values"
+	case ".psv", ".ssv", ".dsv":
+		return "text/plain"
+	}
+	return ""
 }
 
 func setTextMetadata(m *Metadata, ext string) {
+	if media := tableMediaType(ext); media != "" {
+		m.Viewer, m.MediaType = "table", media
+		return
+	}
 	switch ext {
-	case ".csv":
-		m.Viewer, m.MediaType = "table", "text/csv"
-	case ".tsv":
-		m.Viewer, m.MediaType = "table", "text/tab-separated-values"
 	case ".md", ".markdown":
 		m.Viewer, m.MediaType = "markdown", "text/markdown"
 	default:
