@@ -385,3 +385,13 @@ test('滚动重建后局部入口仍可用，外部版本变化会关闭旧菜�
   expect((await read()).content).toBe(next); expect(writes).toEqual([])
   expect(lifecycleErrors).toEqual([])
 })
+
+test('实时预览编辑单元格时高度不被正文舒适滚动留白撑大', async ({ page }) => {
+  await prepare(page, '| 名称 | 含义 |\n| --- | --- |\n| `InstructionSet` | 指令集协议 |\n| Task | 事件任务 |\n')
+  const cell = page.locator('.folio-preview-table td').first()
+  const before = (await cell.boundingBox())!.height
+  await cell.click()
+  await expect(cell).toHaveClass(/folio-table-active/)
+  const after = (await cell.boundingBox())!.height
+  expect(after).toBeLessThanOrEqual(before + 4)
+})
