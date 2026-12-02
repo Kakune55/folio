@@ -467,7 +467,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
     </div></ContextMenu.Trigger>
     {!noActions && <ContextMenu.Portal><ContextMenu.Content className="context-menu" onCloseAutoFocus={e => e.preventDefault()}>{target && actions(target, ContextMenu)}</ContextMenu.Content></ContextMenu.Portal>}</ContextMenu.Root>
     <div className="dt-query-footer">
-      <TableFormatInfo format={format} hasHeader={hasHeader} controls={{ ...controls, onChange(next) {
+      <TableFormatInfo format={format} controls={{ ...controls, onChange(next) {
         finish(); setRange(undefined); setTarget(undefined); select({ row: 0, col: 0 })
         setSort(undefined); setFilters({}); setFilterCol(0); setFeedback(undefined); resetTop()
         controls.onChange(next)

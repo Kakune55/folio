@@ -2,6 +2,7 @@ import { delimiters, FieldError, readField, TABLE_LIMITS, type Delimiter } from 
 
 const sampleBytes = 64 * 1024, sampleRows = 200
 export const delimiterConfidence = 0.8
+const switchConfidence = 0.9
 
 function sampleWidths(raw: string, truncated: boolean, delimiter: Delimiter) {
   let pos = Number(raw.startsWith('\ufeff')), records = 0, valid = 0
@@ -63,9 +64,13 @@ export function detectDelimiter(raw: string, path: string): AutoDelimiter {
   if (candidates.every(candidate => !candidate.matching)) return { delimiter: fallback, reason: 'undetected' }
   let best: typeof preferred | undefined
   for (const candidate of candidates) {
-    if (!candidate.matching || !infer && (!preferred.mostlySingle || candidate.matching < 2 || candidate.matching < candidate.records * delimiterConfidence)) continue
+    // 有默认分隔符时，仅在候选明显成表且一致性明显高于默认时切换；
+    // 典型是小数用逗号的分号 CSV：逗号下列数参差，分号下各行一致。
+    const consistency = (c: typeof preferred) => c.records ? c.matching / c.records : 0
+    const clearlyBetter = candidate !== preferred && consistency(candidate) >= switchConfidence && consistency(candidate) - consistency(preferred) >= 0.2
+    if (!candidate.matching || !infer && candidate !== preferred && (candidate.matching < 2 || candidate.matching < candidate.records * delimiterConfidence || !preferred.mostlySingle && !clearlyBetter)) continue
     const delta = best ? candidate.matching * best.records - best.matching * candidate.records : 1
     if (!best || delta > 0 || delta === 0 && candidate.fields > best.fields) best = candidate
   }
-  return best ? { delimiter: best.delimiter, reason: 'detected' } : { delimiter: fallback, reason: 'default' }
+  return best && (infer || best !== preferred) ? { delimiter: best.delimiter, reason: 'detected' } : { delimiter: fallback, reason: 'default' }
 }

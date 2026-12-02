@@ -30,10 +30,9 @@ test('底栏格式摘要展示原文混合换行、BOM、引号和参差记录�
   const details = page.getByRole('menu', { name: '格式信息' })
   await expect(details).toBeVisible()
   await expect(details.getByRole('menuitem', { name: '分隔符：逗号' })).toBeVisible()
-  for (const text of ['UTF-8（带 BOM）', '3 个（2 个仅为风格）', '2 行 × 2 列（不含表头）', '混合换行：LF 1 · CRLF 1 · CR 1（含格内）', '列数与首条记录不一致：第 3 行']) {
+  for (const text of ['UTF-8 · BOM', '3 个字段', '混合（LF 1 · CRLF 1 · CR 1） · 末尾无换行', '第 3 行列数与首行不同']) {
     await expect(details.getByText(text, { exact: true })).toBeVisible()
   }
-  await expect(details.locator('dt').filter({ hasText: '末尾换行' }).locator('+ dd')).toHaveText('无')
   await page.keyboard.press('Escape')
   await expect(details).toBeHidden()
   await expect(button).toBeFocused()
@@ -72,7 +71,7 @@ test('欧洲 CSV 自动使用分号，摘要显示自动状态且 SQL 沿用分�
   await openTable(page, `自动-${Date.now()}.csv`, '名称;金额\n甲;"1,5"\n乙;"2,5"')
   const summary = page.getByRole('button', { name: '格式信息' })
   await expect(summary).toContainText('CSV · 分号 · 自动 · UTF-8 · LF · 2 行 × 2 列')
-  await expect(summary).toHaveAttribute('title', /默认逗号.*80%/)
+  await expect(summary).toHaveAttribute('title', /默认逗号下列数不一致/)
   await expect(page.getByRole('button', { name: '第 2 行 B 列：1,5' })).toBeVisible()
   await page.getByRole('button', { name: 'SQL', exact: true }).click()
   const sql = page.getByRole('textbox', { name: 'SQL 查询' })

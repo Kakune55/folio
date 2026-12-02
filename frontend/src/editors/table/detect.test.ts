@@ -18,13 +18,17 @@ describe('分隔符识别', () => {
     expect(detectDelimiter('名称;数量\n甲;"1,5"\r\n乙;"2,5"\r丙;3', '表.csv')).toEqual({ delimiter: ';', reason: 'detected' })
     expect(detectDelimiter('名称;数量\n甲;1\n乙;2\n丙;3\n丁;1,5', '表.csv')).toEqual({ delimiter: ';', reason: 'detected' })
     expect(detectDelimiter('"名称";"数量"\n"甲";"1,5"', '表.csv')).toEqual({ delimiter: ';', reason: 'detected' })
+    expect(detectDelimiter('产品;单价;数量\n苹果;1,5;3\n香蕉;2,25;7\n', '表.csv')).toEqual({ delimiter: ';', reason: 'detected' })
+    // 默认逗号本身一致时保持逗号，且不标记为自动。
+    expect(detectDelimiter('名称,备注\n甲,a;b\n乙,c;d\n丙,e', '表.csv')).toEqual({ delimiter: ',', reason: 'default' })
   })
 
   it('已知扩展名仅在有效记录至少 80% 单列、候选至少两条且 80% 一致时切换', () => {
     expect(detectDelimiter('a;b\nc;d\nx;y\nu;v\n参差', '表.csv').delimiter).toBe(';')
     expect(detectDelimiter('a;b\nc;d\nx;y\n参差\n异常;多;列', '表.csv').delimiter).toBe(',')
     expect(detectDelimiter('a;b', '表.csv').delimiter).toBe(',')
-    expect(detectDelimiter('a;b\nb;c,d\ne;f,g\nh;i\nj;k', '表.csv').delimiter).toBe(',')
+    // 分号下各行一致、逗号下参差时，即使部分行含逗号也切换。
+    expect(detectDelimiter('a;b\nb;c,d\ne;f,g\nh;i\nj;k', '表.csv').delimiter).toBe(';')
     expect(detectDelimiter('a;b,c\nd;e,f\nx;y,z', '表.csv').delimiter).toBe(',')
     expect(detectDelimiter('a\tb\nx\ty\n参差', '表.tab').delimiter).toBe('\t')
   })
