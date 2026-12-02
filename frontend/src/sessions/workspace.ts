@@ -82,21 +82,31 @@ export class WorkspaceSessions {
     this.timers.set(session.path, setTimeout(() => { this.timers.delete(session.path); void this.save(session.path, false, 'auto') }, delay))
   }
   save(path: string, duringOperation = false, trigger: 'manual' | 'auto' = 'manual'): Promise<boolean> {
+    return this.saveBuffer(path, duringOperation, trigger)
+  }
+  saveCompared(path: string, revision: string): Promise<boolean> {
+    if (!revision) return Promise.resolve(false)
+    return this.saveBuffer(path, false, 'manual', revision)
+  }
+  private saveBuffer(path: string, duringOperation: boolean, trigger: 'manual' | 'auto', comparedRevision?: string): Promise<boolean> {
     const session = this.get(path)
     if (this.suspended || session.composing || session.compositionInterrupted || (session.locked && !duringOperation)) return Promise.resolve(false)
-    const pending = this.pending.get(path); if (pending) return pending
+    const pending = this.pending.get(path); if (pending) return comparedRevision ? Promise.resolve(false) : pending
     const timer = this.timers.get(path); if (timer) clearTimeout(timer); this.timers.delete(path)
-    if (!this.transport || !session.dirty) return Promise.resolve(!session.dirty)
-    if (session.state === 'conflict' || session.external) return Promise.resolve(false)
+    if (!this.transport || (!comparedRevision && !session.dirty)) return Promise.resolve(!comparedRevision && !session.dirty)
+    if (!comparedRevision && (session.state === 'conflict' || session.external)) return Promise.resolve(false)
     const source = session.source
     session.state = 'saving'; session.error = ''; this.emit()
-    const operation = this.transport(path, source, session.revision, trigger).then((response) => {
+    const operation = this.transport(path, source, comparedRevision ?? session.revision, trigger).then((response) => {
       session.revision = response.revision; session.original = source; session.dirty = session.source !== source
+      if (comparedRevision) session.external = undefined
       session.state = session.compositionInterrupted ? 'error' : session.dirty ? 'dirty' : 'saved'; this.emit(); return true
     }).catch((error: unknown) => {
       const code = error instanceof Error && 'code' in error ? error.code : ''
-      session.state = code === 'revision_conflict' || code === 'not_found' ? 'conflict' : 'error'
-      session.error = error instanceof Error ? error.message : '保存失败，草稿仍保留'; this.emit(); return false
+      session.state = comparedRevision || code === 'revision_conflict' || code === 'not_found' ? 'conflict' : 'error'
+      session.error = error instanceof Error ? error.message : '保存失败，草稿仍保留'; this.emit()
+      if (comparedRevision) throw error
+      return false
     }).finally(() => { this.pending.delete(path); this.schedule(session, 0) })
     this.pending.set(path, operation)
     return operation

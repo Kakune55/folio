@@ -1,6 +1,6 @@
 import { test, expect, chromium } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { mkdtemp, readFile, rename, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -36,6 +36,7 @@ async function blockSaves(page: Page) {
 }
 
 test('连续脏输入持久化，刷新后显式恢复并手动保存，成功后清理自己的记录', async ({ page }) => {
+  if (process.env.FOLIO_DIFF_SCREENSHOTS) await page.addInitScript(() => localStorage.setItem('folio.theme', 'dark'))
   const { path, scope } = await prepare(page)
   await blockSaves(page)
   const source = page.getByRole('textbox', { name: '源码编辑器' })
@@ -68,6 +69,11 @@ test('连续脏输入持久化，刷新后显式恢复并手动保存，成功�
   const diff = dialog.getByRole('region', { name: '磁盘版本与浏览器草稿的差异' })
   await expect(diff.locator('.diff-insert')).toContainText('最后一轮未保存：中文和 request_id')
   await expect(diff.locator('.diff-delete')).toContainText('{"disk":true}')
+  if (process.env.FOLIO_DIFF_SCREENSHOTS) {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await page.screenshot({ path: '/tmp/recovery-dark.png' })
+  }
   await page.screenshot({ path: 'test-results/draft-recovery-light.png' })
   await dialog.getByRole('button', { name: '打开为待确认草稿' }).click()
   await expect(dialog.getByText('该文件已有标签页，请先保存并关闭，或把恢复稿另存为新文件', { exact: true })).toBeVisible()
@@ -86,7 +92,7 @@ test('连续脏输入持久化，刷新后显式恢复并手动保存，成功�
   await expect.poll(async () => (await records(page)).filter((draft) => draft.scope === scope)).toHaveLength(0)
 })
 
-test('目录移走后另存恢复副本，首次失败保留缓存，成功不覆盖被移走原件', async ({ page }) => {
+test('目录移走后另存为，遇到同名保留缓存，成功不覆盖原件', async ({ page }) => {
   const { path, name } = await prepare(page, true)
   await blockSaves(page)
   const source = page.getByRole('textbox', { name: '源码编辑器' })
@@ -96,23 +102,65 @@ test('目录移走后另存恢复副本，首次失败保留缓存，成功不�
   await rename(join(root, name), join(root, `${name}-移走`))
   await page.reload()
   await page.getByRole('button', { name: '查看浏览器恢复稿' }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: '浏览器恢复稿', exact: true })
   await dialog.getByRole('button').filter({ hasText: path }).click()
   await expect(dialog.getByText(/磁盘版本尚未核对/)).toBeVisible()
   await expect(dialog.getByLabel('浏览器草稿正文')).toHaveValue('可恢复的完整正文')
-  await dialog.getByRole('button', { name: '另存恢复副本', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toHaveText('父目录不存在，请先逐级创建目录；本次未自动创建')
+  await dialog.getByRole('button', { name: '另存为…', exact: true }).click()
+  const saveAs = page.getByRole('dialog', { name: '另存为', exact: true })
+  const filename = saveAs.getByRole('textbox', { name: '文件名' })
+  const save = saveAs.getByRole('button', { name: '保存', exact: true })
+  await expect(saveAs.getByRole('button', { name: '工作区根目录' })).toHaveAttribute('aria-current', 'location')
+  const defaultName = '笔记 (恢复副本).json'
+  await expect(filename).toHaveValue(defaultName)
+  await expect(save).toBeEnabled()
+  await writeFile(join(root, defaultName), '同名并发创建')
+  await save.click()
+  await expect(saveAs.getByRole('alert')).toHaveText('已存在同名文件')
+  expect(await readFile(join(root, defaultName), 'utf8')).toBe('同名并发创建')
   expect((await records(page)).find((draft) => draft.path === path)?.source).toBe('可恢复的完整正文')
   const copy = `${name}-新副本.json`
-  await dialog.getByRole('button', { name: '更改', exact: true }).click()
-  await dialog.getByRole('button', { name: '工作区根目录' }).click()
-  await dialog.getByLabel('副本文件名').fill(copy)
-  await expect(dialog.getByRole('button', { name: '另存恢复副本', exact: true })).toBeEnabled()
-  await dialog.getByRole('button', { name: '另存恢复副本', exact: true }).click()
+  await filename.fill(copy)
+  await save.click()
+  await expect(saveAs).not.toBeVisible()
   await expect(dialog).not.toBeVisible()
   expect(await readFile(join(root, copy), 'utf8')).toBe('可恢复的完整正文')
   expect(await readFile(join(root, `${name}-移走/笔记.json`), 'utf8')).toBe('{"disk":true}')
   await expect.poll(async () => (await records(page)).filter((draft) => draft.path === path)).toHaveLength(0)
+})
+
+for (const storageBlocked of [false, true]) test(`用磁盘版本${storageBlocked ? '在恢复存储故障时保留本地编辑器' : '后仍能从浏览器恢复本地修改'}`, async ({ page }) => {
+  if (storageBlocked) await page.addInitScript(() => { Object.defineProperty(indexedDB, 'open', { value: () => { throw new DOMException('测试禁止本地存储', 'SecurityError') } }) })
+  const { path } = await prepare(page)
+  const url = `/api/v1/files/content?path=${encodeURIComponent(path)}`
+  const original = await (await page.request.get(url)).json()
+  const principal = await (await page.request.get('/api/v1/auth/me')).json()
+  await page.route('**/api/v1/files/content?**', async route => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    expect((await page.request.put(url, { headers: { 'X-CSRF-Token': principal.csrfToken, 'If-Match': `"${original.revision}"` }, data: { content: '磁盘的新版本' } })).status()).toBe(200)
+    await route.continue()
+  }, { times: 1 })
+  const editor = page.getByRole('textbox', { name: '源码编辑器' })
+  await editor.fill('应当保留在浏览器的修改')
+  await page.getByRole('button', { name: '保存当前文件' }).click()
+  const conflict = page.getByRole('dialog', { name: '文件版本发生冲突' })
+  await expect(conflict.locator('.diff-delete')).toContainText('磁盘的新版本')
+  await conflict.getByRole('button', { name: '用磁盘版本', exact: true }).click()
+  if (storageBlocked) {
+    await expect(conflict.getByRole('alert')).toContainText('浏览器恢复存储无法打开')
+    await conflict.getByRole('button', { name: '稍后处理' }).click()
+    await expect(editor).toContainText('应当保留在浏览器的修改')
+  } else {
+    await expect(conflict).not.toBeVisible()
+    await expect(editor).toContainText('磁盘的新版本')
+    await expect(page.locator('.save-status')).toHaveText('已保存')
+    await expect.poll(async () => (await records(page)).filter(draft => draft.path === path).map(draft => draft.source)).toEqual(['应当保留在浏览器的修改'])
+    await page.getByRole('button', { name: '查看浏览器恢复稿' }).click()
+    const recovery = page.getByRole('dialog', { name: '浏览器恢复稿', exact: true })
+    await recovery.getByRole('button').filter({ hasText: path }).click()
+    await expect(recovery.locator('.diff-insert')).toContainText('应当保留在浏览器的修改')
+  }
+  expect((await (await page.request.get(url)).json()).content).toBe('磁盘的新版本')
 })
 
 test('两个页面同路径草稿使用独立记录，刷新后两份均可恢复', async ({ page, context }) => {

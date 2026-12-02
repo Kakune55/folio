@@ -39,13 +39,29 @@ export async function reconcileSession(sessions: WorkspaceSessions, session: Ses
 }
 
 export async function reloadCleanSession(sessions: WorkspaceSessions, session: Session, parentSignal?: AbortSignal) {
+  return reloadSession(sessions, session, { parentSignal })
+}
+
+export async function reloadConflictSession(sessions: WorkspaceSessions, session: Session, beforeAccept: () => Promise<(() => void) | undefined>) {
+  return reloadSession(sessions, session, { beforeAccept })
+}
+
+async function reloadSession(sessions: WorkspaceSessions, session: Session, { parentSignal, beforeAccept }: {
+  parentSignal?: AbortSignal; beforeAccept?: () => Promise<(() => void) | undefined>
+}) {
   const check = checkpoint(session)
-  const safe = () => !parentSignal?.aborted && current(sessions, check) && !session.dirty && !['error', 'conflict'].includes(session.state)
+  const source = session.source
+  const safe = () => !parentSignal?.aborted && current(sessions, check) && (beforeAccept ? !session.compositionInterrupted && session.source === source : !session.dirty && !['error', 'conflict'].includes(session.state))
   if (!safe()) throw new Error('本地有修改或操作尚未结束，请先保留草稿并比较版本')
   const signal = parentSignal ? AbortSignal.any([parentSignal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000)
   const metadata = await api.metadata(check.path, signal)
   const file = isEditableViewer(metadata.viewer) ? await api.read(check.path, signal) : undefined
   if (!safe()) throw new Error('读取期间本地又有变化，已保留当前正文，请重试')
-  sessions.acceptRemote(check.path, file?.content ?? '', file?.revision ?? '', true)
+  if (beforeAccept) {
+    const detach = await beforeAccept()
+    if (!safe()) throw new Error('读取期间本地又有变化，已保留当前正文，请重试')
+    detach?.()
+  }
+  sessions.acceptRemote(check.path, file?.content ?? '', file?.revision ?? '', !beforeAccept)
   sessions.setMetadata(check.path, metadata)
 }

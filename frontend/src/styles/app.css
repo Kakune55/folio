@@ -940,10 +940,13 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .directory-picker-more { flex-shrink: 0; width: 100%; }
 .operation-targets { max-height: 96px; margin: 10px 0; padding-left: 20px; overflow: auto; overflow-wrap: anywhere; }
 @media (max-width: 767px) { .entry-move-dialog { padding: 16px; } .entry-move-dialog .operation-selection { margin-bottom: 12px; } }
-.copy-target { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 12px 0 0; font-size: 13px; }
-.copy-target-label { flex: none; color: var(--muted-foreground); }
-.copy-target-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-code); font-size: 12.5px; }
-.copy-target button { flex: none; height: auto; min-height: 0; padding: 0 4px; font-size: 13px; line-height: inherit; color: var(--accent); }
-.copy-target-editor { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
-.conflict-dialog .diff-view { margin-top: 12px; }
-.conflict-path { font-family: var(--font-code); font-size: 12px; color: var(--muted-foreground); }
+.save-as-overlay { z-index: 32; }
+.save-as-dialog { z-index: 33; }
+.save-as-dialog .form-error, .conflict-dialog .form-error { color: var(--destructive); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.save-as-name { display: flex; align-items: center; gap: 12px; }
+.save-as-dialog .save-as-name label { flex: none; margin: 0; }
+.save-as-name input { min-width: 0; }
+.conflict-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.conflict-heading .button { flex-shrink: 0; }
+.conflict-dialog .diff-view { margin-top: 4px; }
+.conflict-path { margin: 0; overflow-wrap: anywhere; font-family: var(--font-code); font-size: 12px; color: var(--muted-foreground); }

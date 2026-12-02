@@ -112,9 +112,13 @@ test('本地草稿不被替换，手动保存和快捷键打开差异确认', as
     await expect(page.locator('.remote-notice')).toHaveCount(1)
     await page.keyboard.press('ControlOrMeta+s')
     await expect(dialog).toBeVisible()
-    const copy = (await dialog.locator('.copy-target-path').textContent())!
-    await dialog.getByRole('button', { name: '保留本地副本并加载磁盘版本' }).click()
+    await dialog.getByRole('button', { name: '保留两份' }).click()
+    const saveAs = page.getByRole('dialog', { name: '另存为', exact: true })
+    const copy = await saveAs.getByRole('textbox', { name: '文件名' }).inputValue()
+    await saveAs.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(saveAs).not.toBeVisible()
     await expect(dialog).not.toBeVisible()
+    await expect(editor).toContainText('Agent 的远端正文')
     expect((await (await agent.get(url)).json()).content).toBe('Agent 的远端正文\n')
     expect((await (await agent.get('/api/v1/files/content?path=' + encodeURIComponent(copy))).json()).content).toBe('保留本地草稿')
   } finally { await agent.dispose() }

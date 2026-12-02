@@ -17,18 +17,19 @@ import * as Dialog from '@radix-ui/react-dialog'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ArrowDownToLine, BookOpen, Braces, Camera, Check, ChevronRight, FilePlus2, FileText, FolderPlus, History, Info, Keyboard, Link2, LogOut, Monitor, Moon, MoreHorizontal, PanelLeft, PanelRight, RefreshCw, Save, Search, Share2, SlidersHorizontal, Sun, Table2, Trash2, Type, Upload, X } from 'lucide-react'
 import { Button } from '../components/ui/button'
-import { api, downloadDraft, uploadFile, fileURL } from '../services/api'
+import { api, ApiError, downloadDraft, uploadFile, fileURL } from '../services/api'
 import { ExportMenu } from '../features/export/ExportMenu'
 import { AccountControls } from '../features/auth/AccountControls'
 import type { Principal, FileContent } from '../services/api'
 import { workspace } from '../sessions/current'
-import { reloadCleanSession } from '../sessions/reconcile'
+import { reloadCleanSession, reloadConflictSession } from '../sessions/reconcile'
 import { useExternalChanges } from '../features/explorer/useExternalChanges'
 import { RemoteChangeNotices } from '../features/explorer/RemoteChangeNotices'
 import { useUI } from '../stores/ui'
 import { getDraftManager } from '../sessions/drafts'
 import { DraftRecovery } from '../features/recovery/DraftRecovery'
-import { CopyTarget } from '../features/recovery/CopyTarget'
+import { SaveAsDialog } from '../components/save-as/SaveAsDialog'
+import { copyName } from '../components/save-as/save-as'
 import { FileStatus } from '../features/search/FileStatus'
 import { readingPositionKey } from '../sessions/reading-position'
 import type { WordCount } from '../editors/codemirror/word-count'
@@ -114,11 +115,12 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
   const [createError, setCreateError] = useState('')
   const [busy, setBusy] = useState(false)
   const [editorAttempt, setEditorAttempt] = useState(0)
-  const [comparison, setComparison] = useState<{ session: Session; path: string }>()
+  const [comparison, setComparison] = useState<{ session: Session; path: string; generation: number }>()
   const [comparisonError, setComparisonError] = useState('')
   const [comparisonLoading, setComparisonLoading] = useState(false)
-  const [copyPath, setCopyPath] = useState('')
-  const [copyReady, setCopyReady] = useState(true)
+  const [saveAsOpen, setSaveAsOpen] = useState(false)
+  const comparisonAction = useRef(false)
+  const useMineButton = useRef<HTMLButtonElement>(null)
   const comparisonSequence = useRef(0)
   const external = useExternalChanges(workspaceId)
   const [remote, setRemote] = useState<FileContent>()
@@ -298,16 +300,20 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
     }
   }, [closeFile])
 
+  const readComparison = useCallback(async (path: string, changed = false) => {
+    const sequence = ++comparisonSequence.current
+    const message = '磁盘版本又有变化，请重新确认'
+    setRemote(undefined); setComparisonError(changed ? message : ''); setComparisonLoading(true)
+    try { const file = await api.read(path, AbortSignal.timeout(10_000)); if (sequence === comparisonSequence.current) setRemote(file) }
+    catch (error) { if (sequence === comparisonSequence.current) setComparisonError(changed ? message : error instanceof Error ? error.message : '磁盘版本读取失败') }
+    finally { if (sequence === comparisonSequence.current) setComparisonLoading(false) }
+  }, [])
   const loadComparison = useCallback(async (target?: Session) => {
     const session = target ?? current
     if (!session) return
-    const path = session.path, sequence = ++comparisonSequence.current
-    setComparison({ session, path }); setRemote(undefined); setComparisonError(''); setComparisonLoading(true)
-    setCopyPath(path.replace(/(\.[^/.]+)?$/, `.本地-${crypto.randomUUID().slice(0, 12)}$1`))
-    try { const file = await api.read(path); if (sequence === comparisonSequence.current) setRemote(file) }
-    catch (error) { if (sequence === comparisonSequence.current) setComparisonError(error instanceof Error ? error.message : '磁盘版本读取失败，可另存本地草稿') }
-    finally { if (sequence === comparisonSequence.current) setComparisonLoading(false) }
-  }, [current])
+    setComparison({ session, path: session.path, generation: session.generation })
+    await readComparison(session.path)
+  }, [current, readComparison])
   const handleSave = useCallback(async (path: string) => {
     if (!workspace.has(path)) return
     const session = workspace.get(path)
@@ -350,26 +356,61 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
 
 
   const startCreate = (kind: 'file' | 'directory', parent = directory) => { setCreateParent(parent); setCreateError(''); setName(kind === 'file' ? '未命名.md' : '新建文件夹'); setCreateKind(kind) }
-  const closeComparison = () => { if (!busy) { comparisonSequence.current++; setComparison(undefined) } }
-  const handleKeepSeparate = async () => {
+  const finishComparison = () => { comparisonSequence.current++; setSaveAsOpen(false); setComparison(undefined) }
+  const closeComparison = () => { if (!comparisonAction.current && !saveAsOpen) finishComparison() }
+  const checkComparison = (target: NonNullable<typeof comparison>) => {
+    const { session, path, generation } = target
+    if (!workspace.has(path) || workspace.get(path) !== session || session.generation !== generation) throw new Error('原会话已变化，请关闭后重新比较')
+    if (isSessionBusy(session) || session.compositionInterrupted) throw new Error('保存、上传、输入法确认或文件操作尚未结束，请稍后重试')
+  }
+  const chooseVersion = async (useMine: boolean) => {
+    if (!comparison || !remote || comparisonAction.current || saveAsOpen) return
+    const { session, path } = comparison
+    comparisonAction.current = true; setBusy(true); setComparisonError('')
+    try {
+      checkComparison(comparison)
+      if (useMine) {
+        if (!await workspace.saveCompared(path, remote.revision)) throw new Error('保存失败，草稿仍保留')
+      } else await reloadConflictSession(workspace, session, () => manager.preserveOnReload(session))
+      external.notices.discard(path); finishComparison()
+    } catch (error) {
+      if (useMine && error instanceof ApiError && error.status === 412) await readComparison(path, true)
+      else setComparisonError(error instanceof Error ? error.message : '处理失败，草稿仍保留')
+    } finally { comparisonAction.current = false; setBusy(false) }
+  }
+  const handleKeepSeparate = async (copyPath: string) => {
     if (!comparison) return
-    const { session, path: originalPath } = comparison
-    if (!workspace.has(originalPath) || workspace.get(originalPath) !== session || session.path !== originalPath) { setComparisonError('原会话路径已变化，请关闭后重新比较'); return }
-    if (isSessionBusy(session)) { setComparisonError('保存、上传或文件操作尚未结束，请稍后重试'); return }
-    if (copyPath === originalPath || workspace.has(copyPath) || workspace.isLocked(copyPath)) { setComparisonError('请选择不同于原文件且未打开的新副本路径'); return }
-    setBusy(true); setComparisonError('')
-    const source = session.source, generation = session.generation
+    const { session, path } = comparison
+    checkComparison(comparison)
+    if (workspace.isLocked(copyPath)) throw new Error('目标路径正在进行文件操作，请稍后重试')
+    const source = session.source
+    comparisonAction.current = true
     try {
       const saved = await api.create(copyPath, source)
-      if (workspace.has(saved.path) || workspace.isLocked(saved.path)) throw new Error('副本已写入，但目标路径的会话又有变化；原草稿仍保留，请刷新目录确认')
-      workspace.add({ path: saved.path, source, revision: saved.revision, mode: session.mode })
       void client.invalidateQueries({ queryKey: ['tree'] })
-      if (session.source !== source || session.path !== originalPath || session.generation !== generation || isSessionBusy(session)) { setComparisonError('副本已保存，但原会话又有新变化，仍保留原草稿。'); return }
-      if (remote) workspace.acceptRemote(originalPath, remote.content, remote.revision)
-      else { workspace.acceptRemote(originalPath, source, session.revision); workspace.remove(originalPath) }
-      comparisonSequence.current++; setComparison(undefined); open(saved.path); notify.success('本地副本已保存，未覆盖磁盘原文件。')
-    } catch (error) { setComparisonError(error instanceof Error ? error.message : '保留副本失败，草稿仍在') }
-    finally { setBusy(false) }
+      const unchanged = () => {
+        checkComparison(comparison)
+        if (session.source !== source) throw new Error('本地又有变化，已保留当前正文，请重试')
+      }
+      try {
+        unchanged()
+        await reloadConflictSession(workspace, session, async () => { unchanged() })
+        external.notices.discard(path)
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'not_found') {
+          try {
+            unchanged()
+            // 原路径已无版本可加载；只在成功另存且草稿未变时切换到副本。
+            workspace.add({ path: saved.path, source, revision: saved.revision, mode: session.mode })
+            workspace.acceptRemote(path, source, session.revision)
+            workspace.remove(path)
+            external.notices.discard(path)
+            await openFile(saved.path)
+          } catch (error) { notify.error(error instanceof Error ? error.message : '重新加载失败，当前正文仍保留') }
+        } else notify.error(error instanceof Error ? error.message : '重新加载失败，当前正文仍保留')
+      }
+      finishComparison(); notify.success(`已另存为 ${saved.path}`)
+    } finally { comparisonAction.current = false }
   }
   const reloadCurrent = async () => {
     if (!current) return
@@ -489,12 +530,12 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
       }}><label htmlFor="entry-name">名称</label><input id="entry-name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={255} autoFocus onFocus={(event) => event.target.select()} />{createError && <p className="form-error" role="alert">{createError}</p>}<div className="dialog-actions"><Button type="button" disabled={busy} onClick={() => setCreateKind(null)}>取消</Button><Button type="submit" variant="outline" disabled={busy}>{busy ? '正在创建…' : '创建'}</Button></div></form>
     </DialogContent></Dialog.Portal></Dialog.Root>
 
-    <Dialog.Root open={!!comparison} onOpenChange={(value) => { if (!value) closeComparison() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content conflict-dialog"><Dialog.Title>文件版本发生冲突</Dialog.Title><Dialog.Description className="conflict-path" title="本地草稿与磁盘版本均已保留，关闭窗口不会覆盖任何版本">{comparison?.path}</Dialog.Description>
-      {comparisonLoading && <p role="status">正在读取磁盘版本…</p>}
-      {comparison && remote && <DiffView before={remote.content} after={comparison.session.source} label="磁盘版本与本地草稿的差异" />}
-      {comparisonError && <p className="form-error" role="alert">{comparisonError}</p>}
-      <CopyTarget key={comparison?.path} value={copyPath} onChange={setCopyPath} disabled={busy} workspaceId={workspaceId} onReadyChange={setCopyReady} />
-      <div className="dialog-actions"><Button onClick={() => comparison && downloadDraft(comparison.path, comparison.session.source)}>下载本地草稿</Button><Button variant="outline" disabled={comparisonLoading || busy || !copyReady || !copyPath.trim()} onClick={() => void handleKeepSeparate()}>{busy ? '正在保存副本…' : remote ? '保留本地副本并加载磁盘版本' : '另存本地副本'}</Button><Button onClick={closeComparison} disabled={busy}>稍后处理</Button></div>
+    <Dialog.Root open={!!comparison} onOpenChange={(value) => { if (!value) closeComparison() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content conflict-dialog" onOpenAutoFocus={event => { event.preventDefault(); useMineButton.current?.focus() }}><Dialog.Title>文件版本发生冲突</Dialog.Title>
+      <div className="conflict-heading"><Dialog.Description className="conflict-path">{comparison?.path}</Dialog.Description><Button variant="ghost" size="icon" aria-label="下载我的修改" title="下载我的修改" onClick={() => comparison && downloadDraft(comparison.path, comparison.session.source)}><ArrowDownToLine size={16} aria-hidden="true" /></Button></div>
+      {comparison && remote && <DiffView key={remote.revision} before={remote.content} after={comparison.session.source} label="磁盘版本与本地草稿的差异" />}
+      {comparisonError && <p className="form-error" role="alert" title={comparisonError}>{comparisonError}</p>}
+      <div className="dialog-actions"><Button variant="ghost" onClick={closeComparison} disabled={busy}>稍后处理</Button><Button disabled={comparisonLoading || busy} onClick={() => setSaveAsOpen(true)}>保留两份</Button><Button disabled={!remote || busy} title="放弃本地修改；修改保留在浏览器恢复稿中" onClick={() => void chooseVersion(false)}>用磁盘版本</Button><Button ref={useMineButton} variant="outline" aria-disabled={!remote || busy || undefined} title="覆盖磁盘版本；被覆盖的版本可在历史中恢复" onClick={() => void chooseVersion(true)}>用我的修改</Button></div>
+      {comparison && <SaveAsDialog open={saveAsOpen} initialPath={comparison.path} defaultName={copyName(comparison.path, '本地副本')} onCancel={() => setSaveAsOpen(false)} onSave={handleKeepSeparate} />}
     </DialogContent></Dialog.Portal></Dialog.Root>
   </div>
 }

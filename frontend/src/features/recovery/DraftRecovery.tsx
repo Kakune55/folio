@@ -1,5 +1,6 @@
 import { DialogContent } from '../../components/ui/dialog-content'
-import { CopyTarget } from './CopyTarget'
+import { SaveAsDialog } from '../../components/save-as/SaveAsDialog'
+import { copyName } from '../../components/save-as/save-as'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { DiffView } from '../../components/diff/DiffView'
@@ -18,8 +19,7 @@ export function DraftRecovery({ manager, open, onOpenChange, onOpen, onNotice }:
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [reading, setReading] = useState(false)
-  const [copyPath, setCopyPath] = useState('')
-  const [copyReady, setCopyReady] = useState(true)
+  const [saveAsOpen, setSaveAsOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const sequence = useRef(0)
   const dump = useMemo(() => { try { return { text: JSON.stringify(raw, null, 2) ?? '', exportable: true } } catch { return { text: '这条记录包含无法导出的数据结构，请保留浏览器数据并联系维护者。', exportable: false } } }, [raw])
@@ -29,7 +29,7 @@ export function DraftRecovery({ manager, open, onOpenChange, onOpen, onNotice }:
     if (open) void manager.refresh().catch((error) => setError(error instanceof Error ? error.message : '恢复记录读取失败'))
     return cancelRequests
   }, [open, manager, cancelRequests])
-  const close = (value: boolean) => { if (busy) return; if (!value) { sequence.current++; setRaw(undefined); setError(''); setConfirmDelete(false) }; onOpenChange(value) }
+  const close = (value: boolean) => { if (busy || saveAsOpen) return; if (!value) { sequence.current++; setRaw(undefined); setError(''); setConfirmDelete(false) }; onOpenChange(value) }
   const select = async (id: string) => {
     const request = ++sequence.current
     setReading(true); setError(''); setRaw(undefined); setRemote(undefined); setDiskMessage(''); setConfirmDelete(false)
@@ -38,7 +38,6 @@ export function DraftRecovery({ manager, open, onOpenChange, onOpen, onNotice }:
       if (request !== sequence.current) return
       setRaw(value)
       if (validDraft(value, manager.scope)) {
-        setCopyPath(value.path.replace(/(\.[^/.]+)?$/, `.恢复-${crypto.randomUUID().slice(0, 12)}$1`))
         try {
           const file = await api.read(value.path, AbortSignal.timeout(10_000))
           if (request !== sequence.current) return
@@ -62,17 +61,12 @@ export function DraftRecovery({ manager, open, onOpenChange, onOpen, onNotice }:
     } catch (error) { setError(error instanceof Error ? error.message : '恢复失败，浏览器记录仍保留') }
     finally { setBusy(false) }
   }
-  const saveCopy = async () => {
+  const saveCopy = async (path: string) => {
     if (!draft) return
-    if (!copyPath.trim() || copyPath === draft.path || workspace.has(copyPath) || workspace.isLocked(copyPath)) { setError('请选择不同于原路径且未打开的新副本路径'); return }
-    setBusy(true); setError('')
-    try {
-      const file = await api.create(copyPath, draft.source)
-      if (workspace.has(file.path) || workspace.isLocked(file.path)) throw new Error('副本已写入，但该路径的会话发生变化；恢复记录仍保留，请刷新目录确认')
-      workspace.add({ path: file.path, source: draft.source, revision: file.revision, mode: 'source' })
-      await removeAfterPreserved(); onOpen(file.path); onOpenChange(false); setRaw(undefined)
-    } catch (error) { setError(error instanceof Error ? error.message : '副本保存失败，恢复记录仍保留') }
-    finally { setBusy(false) }
+    if (workspace.isLocked(path)) throw new Error('目标路径正在进行文件操作，请稍后重试')
+    const file = await api.create(path, draft.source)
+    if (!workspace.has(file.path) && !workspace.isLocked(file.path)) workspace.add({ path: file.path, source: draft.source, revision: file.revision, mode: 'source' })
+    await removeAfterPreserved(); onOpen(file.path); setSaveAsOpen(false); onOpenChange(false); setRaw(undefined)
   }
   return <Dialog.Root open={open} onOpenChange={close}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content recovery-dialog"><Dialog.Title>浏览器恢复稿</Dialog.Title><Dialog.Description>这里显示此浏览器暂存的未保存内容，可打开检查、下载或另存为文件。清除浏览器数据会删除这些草稿。</Dialog.Description>
     {state.warning && <p className="form-error" role="alert">{state.warning}</p>}{error && <p className="form-error" role="alert">{error}</p>}
@@ -82,9 +76,10 @@ export function DraftRecovery({ manager, open, onOpenChange, onOpen, onNotice }:
         {reading && <p role="status">正在读取磁盘版本…</p>}
         {diskMessage && <p role="status">{diskMessage}</p>}
         <div className="recovery-actions"><Button disabled={!draft && !dump.exportable} onClick={() => downloadDraft(draft?.path ?? '浏览器恢复记录.json', draft?.source ?? dump.text)}>下载恢复稿</Button>{draft && <Button variant="outline" disabled={busy || reading} onClick={() => void apply()}>打开为待确认草稿</Button>}<Button disabled={busy || reading} onClick={() => setConfirmDelete(!confirmDelete)}>删除这条浏览器记录…</Button></div>
-        {draft && <><CopyTarget key={draft.path} value={copyPath} onChange={setCopyPath} disabled={busy} onReadyChange={setCopyReady} /><Button variant="outline" title="同名文件不会被覆盖" disabled={busy || reading || !copyReady || !copyPath.trim()} onClick={() => void saveCopy()}>另存恢复副本</Button></>}
+        {draft && <Button variant="outline" title="同名文件不会被覆盖" disabled={busy || reading} onClick={() => setSaveAsOpen(true)}>另存为…</Button>}
         {confirmDelete && <div className="recovery-delete" role="alert"><p>删除后将无法从这条浏览器记录恢复。磁盘文件与其他页面的草稿不会删除。</p><Button disabled={busy} onClick={() => setConfirmDelete(false)}>取消删除</Button><Button disabled={busy} onClick={async () => { setBusy(true); setError(''); try { await manager.remove(raw); setRaw(undefined); setConfirmDelete(false) } catch (error) { setError(error instanceof Error ? error.message : '删除失败，记录仍保留') } finally { setBusy(false) } }}>确认删除浏览器记录</Button></div>}
       </> : (reading || state.entries.length > 0) && <p>{reading ? '正在读取恢复稿…' : '选择一条草稿，查看内容后再恢复。'}</p>}</div></div>
     <div className="dialog-actions"><Button disabled={busy} onClick={() => void manager.refresh().catch((error) => setError(error instanceof Error ? error.message : '刷新失败'))}>刷新记录</Button><Button variant="outline" disabled={busy} onClick={() => close(false)}>关闭</Button></div>
+    {draft && <SaveAsDialog open={saveAsOpen} initialPath={draft.path} defaultName={copyName(draft.path, '恢复副本')} onCancel={() => setSaveAsOpen(false)} onSave={saveCopy} />}
   </DialogContent></Dialog.Portal></Dialog.Root>
 }

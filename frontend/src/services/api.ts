@@ -77,7 +77,7 @@ export const api = {
   me: () => request<Principal>('/auth/me'),
   login: async (username: string, password: string) => { const principal = await request<Principal>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }); setCSRF(principal.csrfToken); return principal },
   logout: () => request('/auth/logout', { method: 'POST' }),
-  tree: (path: string, offset = 0, workspaceId?: string) => request<TreePage>(`/workspace/tree?path=${encodeURIComponent(path)}&offset=${offset}`, workspaceId ? { headers: { 'X-Folio-Workspace': workspaceId } } : undefined),
+  tree: (path: string, offset = 0, workspaceId?: string, signal?: AbortSignal) => request<TreePage>(`/workspace/tree?path=${encodeURIComponent(path)}&offset=${offset}`, { signal, headers: workspaceId ? { 'X-Folio-Workspace': workspaceId } : undefined }),
   textRevision: (path: string, signal?: AbortSignal) => request<{ path: string; revision: string }>(`/files/revision?path=${encodeURIComponent(path)}`, { signal }),
   entryRevision: (path: string, signal?: AbortSignal) => request<EntryRevision>(`/entries/revision?path=${encodeURIComponent(path)}`, { signal }),
   previewMoveLinks: (from: string, to: string, revision: string) => request<MoveLinkPlan>('/entries/move/link-preview', { method: 'POST', headers: { 'If-Match': `"${revision}"` }, body: JSON.stringify({ from, to }) }),
