@@ -9,13 +9,25 @@ class LineEnding extends RangeValue {
   constructor(separator: string) { super(); this.separator = separator }
 }
 const endings = new Map(['\n', '\r', '\r\n'].map((separator) => [separator, new LineEnding(separator)]))
+type Separator = '\n' | '\r\n' | '\r'
+
+export function countLineEndings(source: string) {
+  const counts = { '\n': 0, '\r\n': 0, '\r': 0 }
+  const order: Separator[] = []
+  for (const [match] of source.matchAll(/\r\n|\r|\n/g)) {
+    const separator = match as Separator
+    if (++counts[separator] === 1) order.push(separator)
+  }
+  const dominant = order.reduce((best, separator) => counts[separator] > counts[best] ? separator : best, order[0] ?? '\n')
+  return { counts, dominant }
+}
 
 // CodeMirror 的文档模型统一使用 LF；只为不同于默认格式的原始换行保留不可变范围。
 // 范围随事务移动、删除，历史逆向效果则精确保留被删除换行的原格式。
-export function preserveLineEndings(source: string) {
+export function preserveLineEndings(source: string, defaultSeparator?: Separator) {
   const bom = source.startsWith('\ufeff') ? '\ufeff' : ''
   const body = source.slice(bom.length)
-  const preferred = /\r\n|\r|\n/.exec(body)?.[0] ?? '\n'
+  const preferred = defaultSeparator ?? /\r\n|\r|\n/.exec(body)?.[0] ?? '\n'
   const builder = new RangeSetBuilder<LineEnding>()
   let removed = 0
   for (const match of body.matchAll(/\r\n|\r|\n/g)) {
@@ -55,17 +67,27 @@ export function preserveLineEndings(source: string) {
       })
       return { ...spec, effects: insert.of(ranges), userEvent: 'input.paste', scrollIntoView: true }
     },
-    serialize(state: EditorState) {
+    serialize(state: EditorState, validateTableBoundaries = false) {
       const text = state.doc.toString()
+      if (validateTableBoundaries && !bom && text.startsWith('\ufeff')) throw new Error('此操作会把首字符误写为 BOM，原文已保留；请在源码中核对。')
       if (preferred === '\n' && !state.field(field).size) return bom + text
       const pieces: string[] = [bom]
+      const append = (piece: string) => {
+        if (!piece) return
+        // 分别映射的 CR 和 LF 贴在一起后，重新打开文件只会读到一个 CRLF。
+        if (validateTableBoundaries && pieces.at(-1)?.endsWith('\r') && piece.startsWith('\n')) {
+          throw new Error('此操作会合并相邻的 CR 和 LF，原文已保留；请在源码中核对。')
+        }
+        pieces.push(piece)
+      }
       let position = 0
       for (const cursor = state.field(field).iter(); cursor.value; cursor.next()) {
         if (cursor.to !== cursor.from + 1 || text[cursor.from] !== '\n') throw new Error('原始换行标记与编辑文档不一致，拒绝自动转换')
-        pieces.push(text.slice(position, cursor.from).replace(/\n/g, preferred), cursor.value.separator)
+        append(text.slice(position, cursor.from).replace(/\n/g, preferred))
+        append(cursor.value.separator)
         position = cursor.to
       }
-      pieces.push(text.slice(position).replace(/\n/g, preferred))
+      append(text.slice(position).replace(/\n/g, preferred))
       return pieces.join('')
     },
     slice(state: EditorState, from: number, to: number) {

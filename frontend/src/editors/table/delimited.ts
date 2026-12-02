@@ -1,5 +1,6 @@
 export const TABLE_LIMITS = { bytes: 4 * 1024 * 1024, rows: 100_000, columns: 256, cells: 750_000 } as const
-export type Delimiter = ',' | '\t'
+export const delimiters = [',', '\t', ';', '|', ':', '^'] as const
+export type Delimiter = typeof delimiters[number]
 export type Cell = { from: number; to: number; quoted: boolean; value: string }
 export type Row = { cells: Cell[]; from: number; to: number; end: number }
 export type ParsedTable = { rows: Row[]; columns: number; delimiter: Delimiter; newline: string }
@@ -9,6 +10,36 @@ export function checkTableSize(raw: string) {
   if (raw.length > TABLE_LIMITS.bytes || (raw.length * 3 > TABLE_LIMITS.bytes && new TextEncoder().encode(raw).length > TABLE_LIMITS.bytes)) {
     throw new Error('文件超过表格模式的 4 MiB 上限。')
   }
+}
+
+export class FieldError extends Error {
+  readonly offset: number
+  constructor(message: string, offset: number) { super(message); this.offset = offset }
+}
+
+export function readField(text: string, delimiter: Delimiter, start: number, row: number, col: number): Cell {
+  let pos = start
+  const quoted = text[pos] === '"'
+  let value: string
+  if (quoted) {
+    pos++
+    for (;;) {
+      const quote = text.indexOf('"', pos)
+      if (quote < 0) throw new FieldError(`第 ${row + 1} 行第 ${col + 1} 列的引号未闭合。`, text.length)
+      pos = quote + 1
+      if (text[pos] !== '"') break
+      pos++
+    }
+    value = text.slice(start + 1, pos - 1).replace(/""/g, '"')
+    if (pos < text.length && text[pos] !== delimiter && text[pos] !== '\r' && text[pos] !== '\n') throw new FieldError(`第 ${row + 1} 行的闭引号后有多余字符。`, pos)
+  } else {
+    while (pos < text.length && text[pos] !== delimiter && text[pos] !== '\n' && text[pos] !== '\r') {
+      if (text[pos] === '"') throw new FieldError(`第 ${row + 1} 行含有未转义的引号。`, pos)
+      pos++
+    }
+    value = text.slice(start, pos)
+  }
+  return { from: start, to: pos, quoted, value }
 }
 
 // 偏移以输入字符串的 UTF-16 单元计；传入 CM 文档时与事务坐标完全一致。
@@ -24,27 +55,9 @@ export function parseDelimited(text: string, delimiter: Delimiter, stripBom = tr
     for (;;) {
       if (cells.length >= TABLE_LIMITS.columns) throw new Error(`列数超过 ${TABLE_LIMITS.columns}。`)
       if (++count > TABLE_LIMITS.cells) throw new Error(`单元格数超过 ${TABLE_LIMITS.cells}。`)
-      const start = pos, quoted = text[pos] === '"'
-      let value: string
-      if (quoted) {
-        pos++
-        for (;;) {
-          const quote = text.indexOf('"', pos)
-          if (quote < 0) throw new Error(`第 ${rows.length + 1} 行第 ${cells.length + 1} 列的引号未闭合。`)
-          pos = quote + 1
-          if (text[pos] !== '"') break
-          pos++
-        }
-        value = text.slice(start + 1, pos - 1).replace(/""/g, '"')
-        if (pos < text.length && text[pos] !== delimiter && text[pos] !== '\r' && text[pos] !== '\n') throw new Error(`第 ${rows.length + 1} 行的闭引号后有多余字符。`)
-      } else {
-        while (pos < text.length && text[pos] !== delimiter && text[pos] !== '\n' && text[pos] !== '\r') {
-          if (text[pos] === '"') throw new Error(`第 ${rows.length + 1} 行含有未转义的引号。`)
-          pos++
-        }
-        value = text.slice(start, pos)
-      }
-      cells.push({ from: start, to: pos, quoted, value })
+      const cell = readField(text, delimiter, pos, rows.length, cells.length)
+      cells.push(cell)
+      pos = cell.to
       if (text[pos] !== delimiter) break
       pos++
     }
@@ -82,8 +95,9 @@ export function insertRowAbove(table: ParsedTable, index: number): Edit {
 export function deleteRow(table: ParsedTable, index: number, allowFirst = false): Edit[] {
   if (index === 0) return allowFirst && table.rows.length > 1 ? [{ from: table.rows[0].from, to: table.rows[0].end, insert: '' }] : []
   const row = table.rows[index], prev = table.rows[index - 1], lastWithoutEnding = row.to === row.end
-  // 删除最后一条记录时，上一条空记录不能被误读为文件末尾换行。
-  return [{ from: lastWithoutEnding ? prev.to : row.from, to: row.end, insert: lastWithoutEnding && index > 1 && prev.from === prev.to ? '""' : '' }]
+  // 此时保留上一条空记录只能给它补引号，不能改写不在操作范围内的字段。
+  if (lastWithoutEnding && index > 1 && prev.from === prev.to) throw new Error('删除此行会改变上一条空记录的引号或文件末尾换行，原文已保留；请在源码中核对。')
+  return [{ from: lastWithoutEnding ? prev.to : row.from, to: row.end, insert: '' }]
 }
 export function editColumn(table: ParsedTable, col: number, insert: boolean, left = false): Edit[] {
   if (!insert && table.columns <= 1) return []
@@ -91,8 +105,11 @@ export function editColumn(table: ParsedTable, col: number, insert: boolean, lef
     const cell = cells[col]
     if (!cell) return [] // 不补齐参差的记录。
     if (insert) { const at = left ? cell.from : cell.to; return [{ from: at, to: at, insert: table.delimiter }] }
-    const leavesEmptyRecord = cells.length === 1 || (cells.length === 2 && cells[1 - col].from === cells[1 - col].to)
-    return [{ from: cells[col + 1] ? cell.from : (cells[col - 1]?.to ?? cell.from), to: cells[col + 1]?.from ?? cell.to, insert: index > 0 && to === end && leavesEmptyRecord ? '""' : '' }]
+    const lastWithoutEnding = index > 0 && to === end
+    if (lastWithoutEnding && cells.length === 2 && cells[1 - col].from === cells[1 - col].to) {
+      throw new Error('删除此列会改变末行未编辑字段的引号或文件末尾换行，原文已保留；请在源码中核对。')
+    }
+    return [{ from: cells[col + 1] ? cell.from : (cells[col - 1]?.to ?? cell.from), to: cells[col + 1]?.from ?? cell.to, insert: lastWithoutEnding && cells.length === 1 ? '""' : '' }]
   })
 }
 

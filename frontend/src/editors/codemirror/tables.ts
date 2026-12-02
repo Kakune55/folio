@@ -2,6 +2,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { isolateHistory } from '@codemirror/commands'
 import { ChangeSet, EditorSelection, type EditorState, type TransactionSpec } from '@codemirror/state'
 import type { SyntaxNode, Tree } from '@lezer/common'
+import { parseTsv } from '../table/selection'
 
 export type TableAction = 'insertRowBefore' | 'insertRowAfter' | 'deleteRow' | 'insertColumnBefore' | 'insertColumnAfter' | 'deleteColumn' | 'alignLeft' | 'alignCenter' | 'alignRight'
 type Failure = { error: string }
@@ -12,6 +13,12 @@ type Table = { from: number; to: number; rows: Row[]; delimiter: Row; row: numbe
 export type TableContext = { from: number; to: number; row: number; column: number; rowCount: number; columnCount: number; alignment: Alignment; cell: { from: number; to: number } }
 const unsupported = (): Failure => ({ error: '此表格的结构或范围无法安全验证，请继续使用源码编辑。' })
 const readonly = (): Failure => ({ error: '当前文档为只读，不能操作表格。' })
+// 无外管线的空边格必须有实际内容，否则空白会被识别为表格边界。
+export const emptyTableEdge = '&#32;'
+
+export function tableClipboardValue(source: string) {
+  return source === emptyTableEdge ? '' : source.replace(/(\\+)\|/g, (match, slashes: string) => slashes.length % 2 ? '\\'.repeat((slashes.length - 1) / 2) + '|' : match)
+}
 
 // Lezer 的空单元格没有 TableCell；用转义规则分段，再与真实节点逐一核对。
 function rowAt(state: EditorState, node: SyntaxNode, delimiter = false): Row | undefined {
@@ -100,8 +107,8 @@ function alignment(state: EditorState, cell: Cell): Alignment {
   return text.startsWith(':') ? text.endsWith(':') ? 'center' : 'left' : text.endsWith(':') ? 'right' : 'none'
 }
 
-export function tableContext(state: EditorState): TableContext | undefined {
-  const table = locate(state)
+export function tableContext(state: EditorState, position?: number): TableContext | undefined {
+  const table = locate(state, position)
   if (!table || 'error' in table) return
   const { from, to, row, column, rows, delimiter } = table
   const cell = rows[row].cells[column]
@@ -127,7 +134,7 @@ export function tableSourceRows(state: EditorState, from: number): { from: numbe
 export function tableCellTransaction(state: EditorState, from: number, to: number, text: string): TransactionSpec | { error: string } {
   if (state.readOnly) return readonly()
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > state.doc.length) return unsupported()
-  if (/[\n\r\t|]/.test(text)) return { error: '单元格直接编辑不支持换行、制表符或管线，请使用源码编辑。' }
+  if (/[\n\r\t]/.test(text) || /(?:^|[^\\])(?:\\\\)*\|/.test(text)) return { error: '单元格不支持换行、制表符或未转义的管线，请使用源码编辑。' }
   const table = locate(state, from, true)
   if (!table || 'error' in table) return unsupported()
   const contains = (cell: Cell) => from >= cell.start && to <= cell.end && (cell.from === cell.to || from <= cell.from && to >= cell.to)
@@ -136,10 +143,7 @@ export function tableCellTransaction(state: EditorState, from: number, to: numbe
   const column = table.rows[row].cells.findIndex(contains)
   const original = state.sliceDoc(from, to), delta = text.length - original.length
   if (table.to - table.from + delta > 20000) return unsupported()
-  let prefix = 0, suffix = 0
-  while (prefix < original.length && prefix < text.length && original[prefix] === text[prefix]) prefix++
-  while (suffix < original.length - prefix && suffix < text.length - prefix && original[original.length - suffix - 1] === text[text.length - suffix - 1]) suffix++
-  const changes = state.changes(original === text ? [] : { from: from + prefix, to: to - suffix, insert: text.slice(prefix, text.length - suffix) })
+  const changes = state.changes(cellDiff(from, original, text))
   const spec: TransactionSpec = { changes, selection: { anchor: from, head: from + text.length }, userEvent: 'input.type', scrollIntoView: true }
   // 删除内容或末尾反斜线可能改变 Markdown 边界；不猜测修复 padding 或管线。
   const updated = locate(state.update({ ...spec, filter: false }).state, from, true)
@@ -149,27 +153,72 @@ export function tableCellTransaction(state: EditorState, from: number, to: numbe
   return spec
 }
 
-function transaction(state: EditorState, edits: { from: number; to?: number; insert?: string }[], cell: { from: number; to: number }, inserted?: { at: number; offset: number; length?: number }): TransactionSpec {
+type Edit = { from: number; to?: number; insert?: string }
+function cellDiff(from: number, original: string, text: string): Edit[] {
+  if (original === text) return []
+  let prefix = 0, suffix = 0
+  while (prefix < original.length && prefix < text.length && original[prefix] === text[prefix]) prefix++
+  while (suffix < original.length - prefix && suffix < text.length - prefix && original[original.length - suffix - 1] === text[text.length - suffix - 1]) suffix++
+  return [{ from: from + prefix, to: from + original.length - suffix, insert: text.slice(prefix, text.length - suffix) }]
+}
+
+function transaction(state: EditorState, edits: Edit[], cell: { from: number; to: number }, inserted?: { at: number; offset: number; length?: number }): TransactionSpec {
   const changes = ChangeSet.of(edits, state.doc.length)
   const anchor = inserted ? changes.mapPos(inserted.at, -1) + inserted.offset : changes.mapPos(cell.from, 1)
   const head = inserted ? anchor + (inserted.length ?? 0) : changes.mapPos(cell.to, 1)
   return { changes, selection: { anchor, head }, userEvent: 'input.table', annotations: isolateHistory.of('full'), scrollIntoView: true }
 }
 
-function addRow(state: EditorState, table: Table, after: number): TransactionSpec | Failure {
+export function tablePasteTransaction(state: EditorState, position: number, text: string): { spec: TransactionSpec; ignored: number } | Failure {
+  if (state.readOnly) return readonly()
+  if (!Number.isInteger(position) || position < 0 || position > state.doc.length) return unsupported()
+  const table = locate(state, position, true)
+  if (!table || 'error' in table) return unsupported()
+  const edits: Edit[] = []
+  let ignored = 0, size = table.to - table.from
+  try {
+    for (const { row, col, value } of parseTsv(text)) {
+      if (/[\r\n]/.test(value)) return { error: '剪贴板含多行单元格；GFM 表格不支持单元格内换行，未粘贴。' }
+      const targetRow = table.rows[table.row + row], column = table.column + col
+      const cell = targetRow?.cells[column]
+      if (!cell) { ignored++; continue }
+      const emptyEdge = !value.trim() && (column === 0 && !targetRow.left || column === targetRow.cells.length - 1 && !targetRow.right)
+      const insert = emptyEdge ? value + emptyTableEdge : value.replace(/(\\*)\|/g, (_match, slashes: string) => '\\'.repeat(slashes.length * 2 + 1) + '|')
+      size += insert.length - (cell.to - cell.from)
+      edits.push(...cellDiff(cell.from, state.sliceDoc(cell.from, cell.to), insert))
+    }
+  } catch (error) { return { error: `无法粘贴 TSV，原文未修改：${(error as Error).message}` } }
+  if (size > 20000) return unsupported()
+  const changes = state.changes(edits)
+  const spec: TransactionSpec = { changes, userEvent: 'input.paste.table', annotations: isolateHistory.of('full') }
+  if (changes.empty) return { spec, ignored }
+  const updated = locate(state.update({ ...spec, filter: false }).state, changes.mapPos(position, -1), true)
+  if (!updated || 'error' in updated || updated.from !== table.from || updated.to !== table.from + size || updated.rows.length !== table.rows.length || updated.rows.some((row, i) => row.left !== table.rows[i].left || row.right !== table.rows[i].right)) return unsupported()
+  return { spec, ignored }
+}
+
+function addRow(state: EditorState, table: Table, after: number, column = 0): TransactionSpec | Failure {
   const count = table.delimiter.cells.length
   if ((table.rows.length + 1) * count > 500) return unsupported()
   const previous = after === 0 ? table.delimiter : table.rows[after]
-  const text = previous.indent + '| ' + Array.from({ length: count }, () => ' |').join(' ')
+  const style = after === 0 ? table.rows[1] ?? table.rows[0] : previous
+  const values = Array.from({ length: count }, (_, i) => i === 0 && !style.left ? `${emptyTableEdge} ` : i === count - 1 && !style.right ? ` ${emptyTableEdge}` : '  ')
+  const prefix = style.indent + (style.left ? '|' : '')
+  const text = prefix + values.join('|') + (style.right ? '|' : '')
   if (table.to - table.from + text.length + 1 > 20000) return unsupported()
   const afterNewline = previous.to < state.doc.length
   const at = previous.to + (afterNewline ? 1 : 0)
-  return transaction(state, [{ from: at, insert: afterNewline ? text + '\n' : '\n' + text }], table.rows[table.row].cells[table.column], { at, offset: previous.indent.length + (afterNewline ? 2 : 3) })
+  const value = values[column], padding = value.startsWith(' ') ? 1 : 0
+  const offset = (afterNewline ? 0 : 1) + prefix.length + values.slice(0, column).reduce((sum, value) => sum + value.length + 1, 0) + padding
+  const spec = transaction(state, [{ from: at, insert: afterNewline ? text + '\n' : '\n' + text }], table.rows[table.row].cells[table.column], { at, offset, length: value.trim().length })
+  const updated = locate(state.update({ ...spec, filter: false }).state, undefined, true)
+  if (!updated || 'error' in updated || updated.from !== table.from || updated.rows.length !== table.rows.length + 1 || updated.delimiter.cells.length !== count) return unsupported()
+  return spec
 }
 
-export function tableTransaction(state: EditorState, action: TableAction): TransactionSpec | Failure {
+export function tableTransaction(state: EditorState, action: TableAction, position?: number): TransactionSpec | Failure {
   if (state.readOnly) return readonly()
-  const table = locate(state, undefined, true)
+  const table = locate(state, position, true)
   if (!table) return { error: '光标不在可操作的表格内。' }
   if ('error' in table) return table
   const { rows, delimiter, row, column } = table, cell = rows[row].cells[column]
@@ -215,12 +264,19 @@ export function tableTransaction(state: EditorState, action: TableAction): Trans
     for (let p = c.end - 1; p >= c.start && state.sliceDoc(p, p + 1) === '\\'; p--) backslashes++
     return backslashes % 2 !== 0
   })) return unsupported()
-  const edits = [rows[0], delimiter, ...rows.slice(1)].map(r => {
-    const c = r.cells[column], content = r === delimiter ? ' --- ' : r === rows[0] ? ' 新列 ' : '  '
-    return { from: before ? c.start : c.end, insert: before ? (column === 0 && !r.left ? '|' : '') + content + '|' : '|' + content + (column === r.cells.length - 1 && !r.right ? '|' : '') }
+  const parts = [rows[0], delimiter, ...rows.slice(1)].map(r => {
+    const c = r.cells[column], atStart = before && column === 0 && !r.left, atEnd = !before && column === r.cells.length - 1 && !r.right
+    const token = r === delimiter ? '---' : r === rows[0] ? '新列' : atStart || atEnd ? emptyTableEdge : ''
+    const content = (atStart ? '' : ' ') + token + ' '
+    return { row: r, from: before ? c.start : c.end, insert: before ? content + '|' : '|' + content, offset: before ? Number(!atStart) : 2, length: token.length }
   })
+  const edits = parts.map(({ from, insert }) => ({ from, insert }))
   if (table.to - table.from + edits.reduce((sum, e) => sum + e.insert.length, 0) > 20000) return unsupported()
-  return transaction(state, edits, cell, { at: before ? cell.start : cell.end, offset: before ? column === 0 && !rows[row].left ? 2 : 1 : 2, length: row === 0 ? 2 : 0 })
+  const focus = parts.find(part => part.row === rows[row])!
+  const spec = transaction(state, edits, cell, { at: focus.from, offset: focus.offset, length: focus.length })
+  const updated = locate(state.update({ ...spec, filter: false }).state, undefined, true)
+  if (!updated || 'error' in updated || updated.from !== table.from || updated.rows.length !== rows.length || updated.delimiter.cells.length !== delimiter.cells.length + 1) return unsupported()
+  return spec
 }
 
 export function insertTableTransaction(state: EditorState, bodyRows: number, columns: number): TransactionSpec | Failure {
@@ -246,11 +302,12 @@ export function insertTableTransaction(state: EditorState, bodyRows: number, col
   return transaction(state, [{ from: position, insert }], { from: position, to: position }, { at: position, offset: prefix.length + 2, length: 3 })
 }
 
-export function tableNavigation(state: EditorState, backward: boolean): TransactionSpec | { boundary: true } | undefined | Failure {
+export function tableNavigation(state: EditorState, backward: boolean, vertical = false): TransactionSpec | { boundary: true } | undefined | Failure {
   const table = locate(state, undefined, true)
   if (!table || 'error' in table) return table
   if (state.readOnly) return readonly()
   const { row, column, rows, delimiter } = table, count = delimiter.cells.length
+  if (vertical) return rows[row + 1] ? transaction(state, [], rows[row + 1].cells[column]) : addRow(state, table, row, column)
   const index = row * count + column + (backward ? -1 : 1)
   if (index < 0) return { boundary: true }
   if (index >= rows.length * count) return addRow(state, table, rows.length - 1)

@@ -114,7 +114,7 @@ export default function App() {
           <div className="editor-scroll" key={session.id + activePath + session.generation + editorAttempt}>
             <EditorBoundary fallback={() => { workspace.setMode(activePath, 'source'); setEditorAttempt((value) => value + 1) }}>
               <Suspense fallback={<div className="editor-loading" role="status">正在加载编辑器…</div>}>
-                <SourceEditor session={session} sessions={workspace} onBlocked={onBlocked} />
+                <SourceEditor session={session} sessions={workspace} workspaceId="spike" onBlocked={onBlocked} />
               </Suspense>
             </EditorBoundary>
           </div>

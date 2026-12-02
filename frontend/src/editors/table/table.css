@@ -1,31 +1,103 @@
-.dt-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; font-size: 14px; }
-.dt-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 4px 12px; border-bottom: 1px solid var(--border); }
-.dt-tools input:not([type=checkbox]), .dt-tools select { width: 10em; max-width: 100%; border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; background: var(--background); color: inherit; }
-.dt-tools label { display: flex; align-items: center; gap: 6px; }
-.dt-tools span, .dt-missing, .dt-empty { color: var(--muted-foreground); }
-.dt-actions { gap: 4px; }.dt-actions span { margin-right: 8px; font-variant-numeric: tabular-nums; }
-.dt-scroll { overflow: auto; flex: 1; min-height: 0; overflow-anchor: none; }
+.dt-editor { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; font-size: 14px; container: dt-editor / inline-size; }
+.dt-tools { display: flex; align-items: flex-start; flex-wrap: wrap; flex: none; gap: 4px 8px; padding: 4px 12px; border-bottom: 1px solid var(--border); }
+.dt-position { min-width: 0; margin-inline-end: auto; line-height: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dt-position, .dt-search-options > span, .dt-missing, .dt-empty { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.dt-actions { display: flex; flex: none; gap: 4px; order: 1; }
+.dt-actions [aria-pressed=true] { color: var(--accent); }
+.dt-query-toggle { position: relative; }
+.dt-query-toggle[data-active]::after { content: ''; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.dt-query-bar { flex: 1; min-width: 0; }
+.dt-search-bar, .dt-column-filter, .dt-search-options, .dt-sql-input-row { display: flex; align-items: center; gap: 4px; }
+.dt-search-bar { flex-wrap: wrap; }
+.dt-search-bar :is(input:not([type=checkbox]), select) { width: 0; min-width: 0; min-height: 30px; border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; background: var(--background); color: inherit; }
+.dt-search-field { flex: 1 1 110px; }
+.dt-column-filter { flex: 2 1 204px; min-width: 0; padding: 0; }
+.dt-column-filter > * { flex: 1; }
+.dt-search-options { margin-inline-start: auto; flex-wrap: wrap; gap: 4px 8px; }
+.dt-search-options label { display: flex; align-items: center; gap: 4px; }
+@container dt-editor (max-width: 860px) { .dt-search-bar { order: 2; flex-basis: 100%; } }
+@container dt-editor (max-width: 540px) { .dt-sql-form { order: 2; flex-basis: 100%; } }
+.dt-scroll { --dt-rownum-width: 44px; overflow: auto; flex: 1; min-height: 0; overflow-anchor: none; }
 .dt-scroll [role=table] { position: relative; }
 .dt-head, .dt-row { display: flex; height: 40px; width: 100%; }
-.dt-head { position: sticky; top: 0; z-index: 1; font-weight: 600; background: var(--sidebar); }
+.dt-head { position: sticky; top: 0; z-index: 2; font-weight: 600; background: var(--sidebar); }
 .dt-row { position: absolute; }
 .dt-row > div, .dt-head > div { display: flex; align-items: stretch; flex: 1 1 0; min-width: 0; border: solid var(--border); border-width: 0 1px 1px 0; }
 .dt-value, .dt-missing { padding: 8px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: pre; flex: 1; min-width: 0; }
+.dt-sort { display: flex; align-items: center; gap: 4px; }
+.dt-column-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dt-column-type { flex: none; color: var(--muted-foreground); font: 400 10px var(--font-code); }
 .dt-pencil { padding: 0 8px; color: var(--muted-foreground); }
 .dt-scroll textarea { display: block; resize: none; width: 100%; padding: 6px 8px; color: inherit; background: var(--background); font: inherit; }
-.dt-row [data-selected] { background: var(--selected); }.dt-editor mark { background: var(--selection); color: inherit; }
+.dt-number :is(.dt-value, .dt-missing, textarea) { text-align: right; font-variant-numeric: tabular-nums; }
+.dt-head > .dt-number .dt-sort { justify-content: flex-end; }
+.dt-scroll:where([data-freeze]) :is(.dt-head, .dt-row) > :nth-child(2) { position: sticky; left: var(--dt-rownum-width); z-index: 1; background: var(--sidebar); }
+.dt-scroll :is(.dt-head, .dt-row) > :is([data-selected], [data-range]) { background: var(--selected); }
+.dt-scroll[data-multi] [data-selected] { outline: 1px solid var(--focus); outline-offset: -1px; }
+.dt-editor mark { background: var(--selection); color: inherit; }
 .dt-empty { margin: 16px; }
-@media (max-width: 767px) { .dt-tools :is(input:not([type=checkbox]), select, button), .dt-tools label, .dt-pencil { min-height: 40px; }.dt-pencil { min-width: 40px; } }
-.dt-actions { position: relative; }
-.dt-actions > span { margin-right: auto !important; }
-.dt-actions [aria-pressed=true] { color: var(--accent); }
-.dt-search-toggle[data-active]::after { content: ''; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.dt-search-toggle { position: relative; }
-.dt-editor { position: relative; }
-.dt-search { position: absolute; top: 44px; right: 12px; z-index: 3; width: min(320px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); box-shadow: 0 4px 16px rgb(0 0 0 / 0.12); }
-.dt-search input:not([type=checkbox]), .dt-search select { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; background: var(--background); color: inherit; }
-.dt-search-row { display: flex; align-items: center; gap: 6px; }
-.dt-search-row span { margin-left: auto; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.dt-search label { display: flex; align-items: center; gap: 6px; }
-.dt-rownum { flex: 0 0 44px !important; justify-content: center; align-items: center !important; padding: 0 4px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-size: 12px; background: var(--sidebar); position: sticky; left: 0; z-index: 1; }
-@media (max-width: 767px) { .dt-search :is(input:not([type=checkbox]), select, button) { min-height: 40px; } }
+.dt-sql-form { position: relative; z-index: 3; }
+.dt-sql-input-row button { flex: none; }
+.dt-sql-run { color: var(--alert-tip); }
+.dt-sql-input-row { flex-wrap: wrap; }
+.dt-sql-form .dt-sql-status { flex: 0 1 auto; margin: 0 4px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+@container dt-editor (max-width: 540px) { .dt-sql-form .dt-sql-status { order: 3; flex-basis: 100%; max-width: none; white-space: normal; overflow-wrap: anywhere; } }
+.dt-sql-editor { flex: 1 1 200px; min-width: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--background); font: inherit; font-family: var(--font-code); }
+.dt-sql-editor:has(.cm-content:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.dt-sql-editor .cm-editor.cm-focused, .dt-sql-editor .cm-content:focus-visible { outline: none; }
+.dt-sql-editor .cm-scroller { font: inherit; line-height: 1.5; overflow: auto; scrollbar-width: none; }
+.dt-sql-editor .cm-content { padding: 4px 0; caret-color: var(--foreground); }
+.dt-sql-editor .cm-cursor { border-left: 2px solid var(--foreground); }
+.dt-sql-editor .cm-selectionBackground, .dt-sql-editor .cm-focused .cm-selectionBackground { background: var(--selection); }
+.dt-sql-editor .cm-line { padding: 0 6px; }
+.dt-sql-editor .cm-placeholder { color: var(--muted-foreground); }
+.dt-sql-editor .dt-sql-keyword { color: var(--syntax-keyword); }
+.dt-sql-editor .dt-sql-string { color: var(--syntax-string); }
+.dt-sql-editor .dt-sql-number { color: var(--syntax-number); }
+.dt-sql-editor .cm-tooltip { color: var(--foreground); background: var(--popover, var(--background)); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
+.dt-sql-editor .cm-tooltip.cm-tooltip-autocomplete > ul { font: inherit; max-width: min(280px, calc(100vw - 24px)); max-height: 180px; }
+.dt-sql-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 2px 6px; text-overflow: ellipsis; }
+.dt-sql-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--selected); color: var(--foreground); }
+.dt-sql-editor .cm-completionDetail { color: var(--muted-foreground); font-style: normal; }
+.dt-sql-editor .cm-tooltip-lint { max-width: min(340px, calc(100vw - 24px)); }
+.dt-sql-editor .cm-diagnosticText, .dt-sql-editor .dt-sql-lint-detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dt-sql-editor .dt-sql-lint-detail { color: var(--muted-foreground); }
+.dt-sql-editor .cm-diagnostic-error { border-left: 2px solid var(--destructive); }
+.dt-sql-editor .cm-diagnostic-warning { border-left: 2px solid var(--alert-warning); }
+.dt-sql-editor .cm-diagnostic-info { border-left: 2px solid var(--muted-foreground); }
+.dt-sql-editor .cm-lintRange-error { background-image: none; text-decoration: underline wavy var(--destructive); text-underline-offset: 2px; }
+.dt-sql-editor .cm-lintRange-warning { background-image: none; text-decoration: underline wavy var(--alert-warning); text-underline-offset: 2px; }
+.dt-sql-editor .cm-lintRange-info { background-image: none; text-decoration: underline dotted var(--muted-foreground); text-underline-offset: 2px; }
+.dt-sql-editor .cm-diagnostic .cm-diagnosticAction { display: block; max-width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.dt-sql-editor .cm-diagnosticAction:hover { text-decoration: underline; }
+.dt-query-footer { display: flex; gap: 12px; align-items: center; padding: 0 12px; border-top: 1px solid var(--border); }
+.dt-footer-status { display: flex; flex: 1; gap: 12px; min-width: 0; overflow-x: auto; }
+.dt-footer-status > * { flex: none; }
+.dt-format-trigger { min-width: 0; min-height: 24px; text-align: left; color: var(--muted-foreground); font: 400 12px var(--font-code); }
+.dt-format-trigger:has(+ .dt-footer-status) { max-width: 50%; }
+.dt-format-trigger:hover, .dt-format-trigger[data-state=open] { color: var(--foreground); }
+.dt-format-summary { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dt-format-short { display: none; }
+.dt-format-panel.context-menu { max-width: min(320px, calc(100vw - 16px)); max-height: var(--radix-dropdown-menu-content-available-height); overflow: auto; padding: 8px 10px; box-shadow: none; }
+.dt-format-panel dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.dt-format-panel dt { color: var(--muted-foreground); }
+.dt-format-panel dd, .dt-format-warning { font-variant-numeric: tabular-nums; }
+.dt-format-panel dl:first-child { align-items: center; }
+.dt-format-panel dd > [role=menuitem] { display: flex; align-items: center; gap: 4px; width: max-content; }
+.dt-format-options.context-menu { min-width: 96px; max-height: var(--radix-dropdown-menu-content-available-height); overflow: auto; }
+.dt-format-options [role=menuitemradio] { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 4px; outline: none; }
+.dt-format-auto { opacity: .75; }
+.dt-format-panel dd .dt-format-auto { margin-left: 6px; color: var(--muted-foreground); font-size: 11px; opacity: 1; }
+.dt-format-warning { color: var(--warning, var(--muted-foreground)); margin-top: 4px; }
+@media (max-width: 767px) { .dt-format-trigger { min-height: 40px; } }
+@media (max-width: 480px) { .dt-format-summary { display: none; } .dt-format-short { display: inline; white-space: nowrap; } }
+.dt-sql-status { min-width: 0; color: var(--muted-foreground); font-size: 12px; white-space: nowrap; overflow-x: auto; font-variant-numeric: tabular-nums; }
+.dt-sql-status[role=alert] { color: var(--destructive); }
+.dt-rownum { flex: 0 0 var(--dt-rownum-width) !important; justify-content: center; align-items: center !important; padding: 0 4px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-size: 12px; background: var(--sidebar); position: sticky; left: 0; z-index: 2; }
+@media (max-width: 767px) {
+  .dt-position { flex: 1 1 0; line-height: 40px; }
+  .dt-query-bar { order: 2; flex-basis: 100%; }
+  .dt-tools :is(input:not([type=checkbox]), select, button, label), .dt-pencil { min-height: 40px; }
+  .dt-pencil { min-width: 40px; }
+  .dt-sql-editor .cm-content { padding-block: 9px; min-height: 38px; }
+}

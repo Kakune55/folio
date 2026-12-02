@@ -17,7 +17,7 @@ import { codeTheme } from '../theme'
 import type { Session, WorkspaceSessions } from '../../sessions/workspace'
 import type { EditorBridge } from '../bridge'
 import { imageMarkdown, referenceMarkdown, resolveFileLink } from '../bridge'
-import { preserveLineEndings } from './line-endings'
+import { countLineEndings, preserveLineEndings } from './line-endings'
 import { markdownLivePreview } from './live-preview'
 import { markdownPreviewBlocks } from './preview-blocks'
 import { codeBlockControls } from './code-blocks'
@@ -64,9 +64,9 @@ function tableNavigationKeys(options: { canEdit: () => boolean; onBoundary: () =
   return keymap.of([{ key: 'Tab', run: navigate(false) }, { key: 'Shift-Tab', run: navigate(true) }])
 }
 
-export type EditorFeedback = { positionKey?: string; onWordCount?: (id: string, generation: number, count: WordCount) => void }
+export type EditorFeedback = { workspaceId: string; positionKey?: string; onWordCount?: (id: string, generation: number, count: WordCount) => void }
 
-export default function SourceEditor({ session, sessions, onBlocked, bridge, searchTarget, onSearchLocated, navigationOpen, formatbarVisible = true, positionKey, onWordCount }: EditorFeedback & { navigationOpen?: boolean; formatbarVisible?: boolean; session: Session; sessions: WorkspaceSessions; onBlocked?: (message: string) => void; bridge?: EditorBridge; searchTarget?: SearchTarget; onSearchLocated?: SearchLocated }) {
+export default function SourceEditor({ session, sessions, onBlocked, bridge, searchTarget, onSearchLocated, navigationOpen, formatbarVisible = true, workspaceId, positionKey, onWordCount }: EditorFeedback & { navigationOpen?: boolean; formatbarVisible?: boolean; session: Session; sessions: WorkspaceSessions; onBlocked?: (message: string) => void; bridge?: EditorBridge; searchTarget?: SearchTarget; onSearchLocated?: SearchLocated }) {
   const [navigationView, setNavigationView] = useState<EditorView | null>(null)
   const editorView = useRef<EditorView | null>(null)
   const restoreFrame = useRef<number | null>(null)
@@ -76,9 +76,14 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
   const displayedMode = useRef(session.mode)
   const codeControls = useRef<Extension>([])
   const cellOptions = useRef<TableWidgetOptions>({})
+  const tableSerializer = useRef<(state: EditorState) => string>(undefined)
   const isMarkdown = session.viewer === 'markdown'
   const showTable = session.viewer === 'table' && session.mode === 'rich'
-  const rawTableSource = useCallback(() => session.source, [session])
+  const rawTableSource = useCallback((state?: EditorState) => {
+    if (!state) return session.source
+    if (!tableSerializer.current) throw new Error('表格原始字节映射已失效，未应用编辑。')
+    return tableSerializer.current(state)
+  }, [session])
   const tableComposition = useCallback((active: boolean, interrupted = false) => sessions.setComposing(session.path, active, interrupted), [sessions, session])
   useEffect(() => {
     if (!session.externalUpdate) editorView.current?.dispatch({ effects: clearSourceChangeMarks.of() })
@@ -92,7 +97,9 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
     const current = () => sessions.has(path) && sessions.get(path) === session && session.path === path && session.generation === generation
     const canEdit = () => !disposed && current() && !session.locked && !sessions.isLocked(path)
     const canEditWidget = () => canEdit() && !session.composing && !session.compositionInterrupted
-    const lineEndings = preserveLineEndings(session.source)
+    const isTable = session.viewer === 'table'
+    const lineEndings = preserveLineEndings(session.source, isTable ? countLineEndings(session.source).dominant : undefined)
+    tableSerializer.current = lineEndings.serialize
     const countWords = createWordCounter()
     let positionWarning = false
     const warnPosition = () => {
@@ -182,7 +189,8 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
         EditorState.transactionFilter.of(transaction => {
           if (!transaction.docChanged) return transaction
           if (!canEdit()) { queueMicrotask(() => onBlocked?.('文件正在处理，暂不能修改；当前正文已保留。')); return [] }
-          try { lineEndings.serialize(transaction.state); return transaction }
+          const tableEdit = (isMarkdown || isTable) && (transaction.isUserEvent('input.table') || transaction.isUserEvent('input.paste.table') || transaction.isUserEvent('delete.table'))
+          try { lineEndings.serialize(transaction.state, tableEdit); return transaction }
           catch (error) { queueMicrotask(() => onBlocked?.(error instanceof Error ? error.message : '原始字节映射校验失败，未应用编辑。')); return [] }
         }),
         EditorView.domEventHandlers({
@@ -285,7 +293,7 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
       if (sessions.has(session.path) && sessions.get(session.path) === session && session.composing) sessions.setComposing(session.path, false, true)
       if (restoreFrame.current !== null) cancelAnimationFrame(restoreFrame.current)
       restoreFrame.current = null
-      editorView.current = null; view.destroy()
+      tableSerializer.current = undefined; editorView.current = null; view.destroy()
     }
   }, [session, sessions, onBlocked, bridge, isMarkdown, positionKey, onWordCount])
   useEffect(() => {
@@ -319,6 +327,6 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
   }, [searchTarget, onSearchLocated, session, session.locked, sessions])
   return <div className="editor-with-navigation"><div className="editor-content-column">{isMarkdown && formatbarVisible && <div id={`formatbar-${session.id}`} className="editor-formatbar" role="toolbar" aria-label="Markdown 格式">{formats.map(({ label, icon: Icon, run }) => <Button key={label} size="icon" aria-label={label} title={label} disabled={session.locked || session.composing} onMouseDown={event => event.preventDefault()} onClick={() => { if (editorView.current) run(editorView.current) }}><Icon size={15} /></Button>)}<TableControls view={navigationView} disabled={!!(session.locked || session.composing || session.compositionInterrupted)} onBlocked={onBlocked} /></div>}
     <div hidden={showTable} className={`source-host ${isMarkdown ? 'markdown-host' : ''} ${isMarkdown && session.mode === 'rich' ? 'live-preview-host' : ''}`} data-mode={isMarkdown ? session.mode : 'source'} ref={host} />
-    {showTable && navigationView && <TableGrid view={navigationView} raw={rawTableSource} delimiter={/\.tsv$/i.test(session.path) ? '\t' : ','} disabled={session.locked || !!session.compositionInterrupted} imeActive={!!session.composing} onComposition={tableComposition} onSource={() => sessions.setMode(session.path, 'source')} onBlocked={onBlocked} />}
+    {showTable && navigationView && <TableGrid view={navigationView} raw={rawTableSource} path={session.path} workspaceId={workspaceId} queryKey={positionKey && `folio.table-query.v1:${JSON.stringify([positionKey, session.path])}`} disabled={session.locked || !!session.compositionInterrupted} imeActive={!!session.composing} onComposition={tableComposition} onSource={() => sessions.setMode(session.path, 'source')} onBlocked={onBlocked} />}
   </div>{!showTable && navigationOpen && navigationView && <SourceNavigation view={navigationView} markdown={isMarkdown} />}</div>
 }

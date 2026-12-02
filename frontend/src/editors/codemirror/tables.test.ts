@@ -5,7 +5,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { GFM } from '@lezer/markdown'
 import { describe, expect, it, vi } from 'vitest'
 import { preserveLineEndings } from './line-endings'
-import { insertTableTransaction, tableAlignments, tableCellTransaction, tableContext, tableNavigation, tableSourceRows, tableTransaction, type TableAction } from './tables'
+import { insertTableTransaction, tableAlignments, tableCellTransaction, tableClipboardValue, tableContext, tableNavigation, tablePasteTransaction, tableSourceRows, tableTransaction, type TableAction } from './tables'
 
 vi.mock('@codemirror/language', async importOriginal => {
   const actual = await importOriginal<typeof import('@codemirror/language')>()
@@ -136,12 +136,19 @@ describe('单元格直接编辑纯事务', () => {
     expect(view.redo()).toBe(true); expect(view.text()).toBe(expected)
   })
 
-  for (const text of ['a\nb', 'a\rb', 'a\r\nb', 'a\tb', 'a|b', 'a\\|b', '`a|b`']) it(`拒绝非法输入 ${JSON.stringify(text)} 并提供源码入口`, () => {
+  for (const text of ['a\nb', 'a\rb', 'a\r\nb', 'a\tb', 'a|b', 'a\\\\|b', '`a|b`']) it(`拒绝非法输入 ${JSON.stringify(text)} 并提供源码入口`, () => {
     const view = editor('| H |\n| --- |\n| value |', 'value'), state = view.state
     const cell = tableSourceRows(state, 0)![1][0]
     expect(tableCellTransaction(state, cell.from, cell.to, text)).toEqual({ error: expect.stringContaining('源码编辑') })
     expect(view.state).toBe(state)
     expect(view.text()).toBe('| H |\n| --- |\n| value |')
+  })
+
+  it('允许编辑原文中带转义管线的单元格，保留管线和相邻范围', () => {
+    const view = editor('| H | V |\n| --- | --- |\n| a\\|b | y |', 'a')
+    const cell = tableSourceRows(view.state, 0)![1][0]
+    view.apply(tableCellTransaction(view.state, cell.from, cell.to, 'a\\|B'), 'input.type')
+    expect(view.text()).toBe('| H | V |\n| --- | --- |\n| a\\|B | y |')
   })
 
   it('只读拒绝，连续输入使用 input.type 合并撤销且支持重做', () => {
@@ -187,6 +194,32 @@ describe('单元格直接编辑纯事务', () => {
 })
 
 describe('表格原文局部事务', () => {
+  it('以活动格映射 TSV，只编辑目标内容并保持 BOM、混合换行和列对齐', () => {
+    const original = '\ufeff前言\r\n\r\n| H | V | W |\n| :--- | ---: | :---: |\r|  keep  | Old   | end |\r\n|  untouched | lower  | last |\n\n尾部'
+    const view = editor(original, 'Old'), position = view.state.selection.main.head
+    const paste = tablePasteTransaction(view.state, position, 'O|d\tx\textra\r\n"two\\|bars"\t""\textra\r\n超出')
+    expect(paste).toMatchObject({ ignored: 3 })
+    if ('error' in paste) throw new Error(paste.error)
+    const edits: unknown[] = []
+    const raw = view.state.doc.toString()
+    view.state.changes(paste.spec.changes).iterChanges((from, to, _fromB, _toB, insert) => edits.push([from, to, insert.toString()]))
+    expect(edits).toEqual([[raw.indexOf('Old') + 1, raw.indexOf('Old') + 2, '\\|'], [raw.indexOf('end'), raw.indexOf('end') + 3, 'x'], [raw.indexOf('lower'), raw.indexOf('lower') + 5, 'two\\\\\\|bars'], [raw.indexOf('last'), raw.indexOf('last') + 4, '']])
+    view.apply(paste.spec, 'input.paste.table')
+    expect(view.text()).toBe(original.replace('Old', 'O\\|d').replace('end', 'x').replace('lower', 'two\\\\\\|bars').replace('last', ''))
+    expect(tableClipboardValue('two\\\\\\|bars')).toBe('two\\|bars')
+    expect(view.undo()).toBe(true); expect(view.text()).toBe(original)
+  })
+
+  it('原子拒绝含换行的字段、只读和会破坏表格结构的粘贴', () => {
+    const original = 'H | V\n--- | ---\nx | y'
+    const view = editor(original, 'x'), position = view.state.selection.main.head
+    expect(tablePasteTransaction(view.state, position, 'next\t"第一行\n第二行"')).toMatchObject({ error: expect.stringContaining('换行') })
+    expect(tablePasteTransaction(view.state, position, '# 标题')).toHaveProperty('error')
+    expect(view.text()).toBe(original)
+    const locked = editor(original, 'x', true)
+    expect(tablePasteTransaction(locked.state, position, 'next')).toMatchObject({ error: expect.stringContaining('只读') })
+  })
+
   it('在混合换行的行后插入再删除新行，不把原行分隔符移给新行', () => {
     const source = '\ufeff前言\r\n\r\n| H | V |\n| --- | --- |\r\n| A | B |\n\n尾部'
     const view = editor(source, 'A')
@@ -277,7 +310,7 @@ describe('表格原文局部事务', () => {
 
   for (const [action, expected] of [
     ['insertColumnBefore', 'A  | 新列 | B\n:---- | --- | ----:\na\\|b |  | `code`'],
-    ['insertColumnAfter', 'A  | B| 新列 |\n:---- | ----:| --- |\na\\|b | `code`|  |'],
+    ['insertColumnAfter', 'A  | B| 新列 \n:---- | ----:| --- \na\\|b | `code`| &#32; '],
     ['deleteColumn', 'A  |\n:---- |\na\\|b |'],
   ] as const) it(`无外管线 ${action}`, () => {
     const original = 'A  | B\n:---- | ----:\na\\|b | `code`'
@@ -304,11 +337,11 @@ describe('表格原文局部事务', () => {
     expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe('last')
   })
 
-  it('无外管线首列前插补管线，首列删除至单列保留原分隔符', () => {
+  it('无外管线首列前插不补管线，首列删除至单列保留解析所需分隔符', () => {
     const original = 'A | B\n---- | :---:\nx | y'
     const view = editor(original, 'x |')
     view.apply(tableTransaction(view.state, 'insertColumnBefore'))
-    expect(view.text()).toBe('| 新列 |A | B\n| --- |---- | :---:\n|  |x | y')
+    expect(view.text()).toBe('新列 |A | B\n--- |---- | :---:\n&#32; |x | y')
     expect(tableContext(view.state)).toMatchObject({ column: 0, columnCount: 3 })
     expect(view.undo()).toBe(true)
     view.apply(tableTransaction(view.state, 'deleteColumn'))
@@ -397,6 +430,23 @@ describe('表格原文局部事务', () => {
     expect(view.state.selection.main.empty).toBe(true)
     expect(view.undo()).toBe(true); expect(view.text()).toBe(original)
     expect(view.redo()).toBe(true)
+  })
+
+  for (const [body, next] of [['x|y', '&#32; | &#32;'], ['| x|y', '|  | &#32;'], ['x|y |', '&#32; |  |'], ['| x|y |', '|  |  |']]) it(`末格 Tab 新行沿用管线样式 ${body}`, () => {
+    const original = `\ufeff前言\r\n\r\nA | B\n:--- | ---:\r${body}\n\n尾部`
+    const view = editor(original, 'y')
+    view.apply(tableNavigation(view.state, false))
+    expect(view.text()).toBe(original.replace(`${body}\n`, `${body}\n${next}\r\n`))
+    expect(tableContext(view.state)).toMatchObject({ row: 2, column: 0 })
+    expect(view.undo()).toBe(true); expect(view.text()).toBe(original)
+  })
+
+  it('Enter 移到下一行同列，末行 Enter 新增行并保持列号', () => {
+    const view = editor('| A | B |\n| --- | --- |\n| x | y |', 'B')
+    view.apply(tableNavigation(view.state, false, true))
+    expect(tableContext(view.state)).toMatchObject({ row: 1, column: 1 })
+    view.apply(tableNavigation(view.state, false, true))
+    expect(tableContext(view.state)).toMatchObject({ row: 2, column: 1 })
   })
 
   it('header-only Tab 创建第一正文行', () => {
