@@ -10,6 +10,9 @@ const alerts = {
   CAUTION: { label: '危险', paths: ['M7.9 2h8.2L22 7.9v8.2L16.1 22H7.9L2 16.1V7.9Z', 'M12 8v4', 'M12 16h.01'] },
 } as const
 type AlertType = keyof typeof alerts
+export function githubAlertType(line: string) {
+  return /^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/.exec(line)?.[1] as AlertType | undefined
+}
 
 /** 仅识别顶层引用首行的完整标记，不引入第二套正文或块模型。 */
 export function githubAlert(state: EditorState, node: SyntaxNode) {
@@ -19,10 +22,10 @@ export function githubAlert(state: EditorState, node: SyntaxNode) {
   const line = state.doc.lineAt(quote.from)
   if (line.to - quote.to > 80) return
   const raw = state.sliceDoc(quote.to, line.to)
-  const match = /^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/.exec(raw)
-  if (!match) return
+  const type = githubAlertType(raw)
+  if (!type) return
   const from = quote.to + raw.indexOf('[')
-  return { type: match[1] as AlertType, from, to: from + match[1].length + 3 }
+  return { type, from, to: from + type.length + 3 }
 }
 
 export class AlertTitle extends WidgetType {

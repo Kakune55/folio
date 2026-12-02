@@ -1,0 +1,28 @@
+:root{color-scheme:light;--bg:#fff;--fg:#24272d;--muted:#565e6e;--line:#d8dce4;--code:#f4f6f8;--link:#2057a7;--green:#276344;--purple:#7a3c99;--gold:#855800;--red:#a42e3a}
+@media screen and (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#17191e;--fg:#e4e7ee;--muted:#b4bdcb;--line:#414752;--code:#21252d;--link:#9cc1ff;--green:#8cdaad;--purple:#d9aaf8;--gold:#f2c675;--red:#ffa5ab}}
+html{background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,sans-serif;overflow-wrap:anywhere}
+body{box-sizing:border-box;max-width:808px;margin:auto;padding:32px 24px 56px}
+h1,h2,h3,h4,h5,h6{line-height:1.25;margin:1.45em 0 .5em}
+h1:first-child{margin-top:0} h1{font-size:2em} h2{font-size:1.5em}
+p,ul,ol,pre,figure,blockquote,.table-scroll{margin:0 0 1em}
+li>ul,li>ol,blockquote>:last-child{margin-bottom:0}
+a{color:var(--link);text-underline-offset:.14em} hr{border:0;border-top:1px solid var(--line);margin:1.5em 0}
+img,.diagram>svg{max-width:100%;height:auto;vertical-align:middle}
+.diagram{background:#fff;color:#24272d;overflow:auto;display:flow-root;text-align:center;padding:.45em}
+blockquote{border-left:3px solid var(--line);padding:.15em 0 .15em 1em}
+.alert{--alert:var(--link);border-color:var(--alert)}
+.alert-tip{--alert:var(--green)} .alert-important{--alert:var(--purple)} .alert-warning{--alert:var(--gold)} .alert-caution{--alert:var(--red)}
+.alert-title{color:var(--alert);font-weight:650;margin:0 0 .25em}
+code{font: .91em/1.55 ui-monospace,monospace;background:var(--code);border-radius:4px;padding:.13em .3em}
+pre{overflow:auto;background:var(--code);border-radius:5px;padding:.8em 1em;tab-size:4}
+pre code{background:none;padding:0}
+.tok-keyword,.tok-typeName,.tok-bool{color:var(--purple)} .tok-string{color:var(--green)} .tok-number{color:var(--red)}
+.tok-comment,.tok-meta{color:var(--muted)} .tok-propertyName,.tok-variableName.tok-definition{color:var(--link)}
+.table-scroll,.math-display{overflow:auto} table{border-collapse:collapse;width:max-content;min-width:50%;max-width:100%;font-size:.94em}
+td,th{border:1px solid var(--line);text-align:left;padding:.35em .75em} th{background:var(--code)}
+[align=center]{text-align:center} [align=right]{text-align:right}
+.task{list-style:none} .task>input,.task>p>input{margin:0 .4em 0 -1.25em;accent-color:var(--link)}
+.math-display{display:block;margin:0 0 1em} .export-warning{color:var(--muted);font-size:.875em;margin-top:1.5em}
+@page{size:A4;margin:16mm 18mm}
+@media print{html{font-size:11pt}body{max-width:none;padding:0}h1,h2,h3,h4,h5,h6{break-after:avoid}p{orphans:3;widows:3}
+pre,table,figure,img{break-inside:avoid} pre{white-space:pre-wrap;overflow-wrap:anywhere} .table-scroll,.math-display,.diagram{overflow:visible} table{width:auto} thead{display:table-header-group}}

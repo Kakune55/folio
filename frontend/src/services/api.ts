@@ -100,7 +100,11 @@ export const api = {
   mkdir: (path: string) => request('/directories', { method: 'POST', body: JSON.stringify({ path }) }),
 }
 export function downloadDraft(path: string, source: string) {
-  const url = URL.createObjectURL(new Blob([source], { type: 'text/plain;charset=utf-8' }))
+  downloadBlob(path, new Blob([source], { type: 'text/plain;charset=utf-8' }))
+}
+
+export function downloadBlob(path: string, blob: Blob) {
+  const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = path.split('/').at(-1) ?? path; anchor.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
