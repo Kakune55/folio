@@ -32,12 +32,29 @@
 .dt-search { position: absolute; top: 44px; right: 12px; z-index: 3; width: min(320px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); box-shadow: 0 4px 16px rgb(0 0 0 / 0.12); }
 .dt-search input:not([type=checkbox]), .dt-search select { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; background: var(--background); color: inherit; }
 .dt-search-row { display: flex; align-items: center; gap: 6px; }
-.dt-search-row span { margin-left: auto; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.dt-search-row > span { margin-left: auto; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .dt-search label { display: flex; align-items: center; gap: 6px; }
 .dt-search-modes { justify-content: space-between; }
 .dt-search-modes [role=group] { display: flex; gap: 2px; }
 .dt-search-modes [aria-pressed=true] { background: var(--selected); }
-.dt-search .dt-sql-input { font-family: var(--font-code); }
+.dt-sql-editor { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--background); font: inherit; font-family: var(--font-code); }
+.dt-sql-editor:has(.cm-content:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.dt-sql-editor .cm-editor.cm-focused, .dt-sql-editor .cm-content:focus-visible { outline: none; }
+.dt-sql-editor .cm-scroller { font: inherit; line-height: 1.5; overflow: auto; scrollbar-width: none; }
+.dt-sql-editor .cm-content { padding: 4px 0; }
+.dt-sql-editor .cm-line { padding: 0 6px; }
+.dt-sql-editor .cm-placeholder { color: var(--muted-foreground); }
+.dt-sql-editor .dt-sql-keyword { color: var(--syntax-keyword); }
+.dt-sql-editor .dt-sql-string { color: var(--syntax-string); }
+.dt-sql-editor .dt-sql-number { color: var(--syntax-number); }
+.dt-sql-editor .cm-tooltip { color: var(--foreground); background: var(--popover, var(--background)); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
+.dt-sql-editor .cm-tooltip.cm-tooltip-autocomplete > ul { font: inherit; max-width: min(280px, calc(100vw - 24px)); max-height: 180px; }
+.dt-sql-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 2px 6px; text-overflow: ellipsis; }
+.dt-sql-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--selected); color: var(--foreground); }
+.dt-sql-editor .cm-completionDetail { color: var(--muted-foreground); font-style: normal; }
+.dt-sql-editor .cm-tooltip-lint { max-width: min(280px, calc(100vw - 24px)); overflow-wrap: anywhere; }
+.dt-sql-editor .cm-diagnostic-error { border-left: 2px solid var(--destructive); }
+.dt-sql-editor .cm-lintRange-error { background-image: none; text-decoration: underline wavy var(--destructive); text-underline-offset: 2px; }
 .dt-sql-form button { flex: none; }
 .dt-column-filter { min-width: 0; padding: 0; }
 .dt-column-filter:disabled { opacity: 0.5; }
@@ -62,3 +79,4 @@
 .dt-sql-status[role=alert] { color: var(--destructive); }
 .dt-rownum { flex: 0 0 var(--dt-rownum-width) !important; justify-content: center; align-items: center !important; padding: 0 4px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-size: 12px; background: var(--sidebar); position: sticky; left: 0; z-index: 2; }
 @media (max-width: 767px) { .dt-search :is(input:not([type=checkbox]), select, button) { min-height: 40px; } }
+@media (max-width: 767px) { .dt-sql-editor .cm-content { padding-block: 9px; min-height: 38px; } }

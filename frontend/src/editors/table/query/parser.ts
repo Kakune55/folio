@@ -1,4 +1,4 @@
-import { lex, QueryError, type Token } from './lexer'
+import { isWord, lex, QueryError, type Token } from './lexer'
 
 export type ColumnRef = { kind: 'ref'; token: Token }
 type Literal = { kind: 'literal'; token: Token }
@@ -22,11 +22,13 @@ export type Query = {
   order: Order[]; limit?: number; offset: number; aggregates: boolean
 }
 
-const aggregateNames = new Set(['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'])
-const operators = new Set(['=', '!=', '<>', '<', '<=', '>', '>='])
+export const aggregateNames = new Set(['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'])
+export const operators = new Set(['=', '!=', '<>', '<', '<=', '>', '>='])
 const writes = new Set('INSERT UPDATE DELETE MERGE UPSERT REPLACE CREATE DROP ALTER TRUNCATE REINDEX VACUUM GRANT REVOKE COPY'.split(' '))
 const joins = new Set('JOIN INNER LEFT RIGHT FULL OUTER CROSS NATURAL'.split(' '))
-const reserved = new Set('SELECT DISTINCT AS FROM WHERE GROUP BY HAVING ORDER ASC DESC LIMIT OFFSET AND OR NOT LIKE ILIKE IN BETWEEN IS EMPTY'.split(' '))
+export const keywords = new Set('SELECT DISTINCT AS FROM WHERE GROUP BY HAVING ORDER ASC DESC LIMIT OFFSET AND OR NOT LIKE ILIKE IN BETWEEN IS EMPTY'.split(' '))
+const blockedNames = new Set([...keywords, ...joins, ...writes, 'OVER', 'WINDOW', 'WITH', 'UNION', 'INTERSECT', 'EXCEPT', 'ON'])
+export const isBareIdentifier = (text: string) => isWord(text) && !blockedNames.has(text.toUpperCase())
 
 class Parser {
   private i = 0
@@ -51,7 +53,7 @@ class Parser {
   }
   private identifier(message: string) {
     const token = this.next
-    if (token.kind !== 'identifier' && (token.kind !== 'word' || reserved.has(this.keyword()) || joins.has(this.keyword()) || writes.has(this.keyword()) || ['OVER', 'WINDOW', 'WITH', 'UNION', 'INTERSECT', 'EXCEPT', 'ON'].includes(this.keyword()))) this.fail(message)
+    if (token.kind !== 'identifier' && (token.kind !== 'word' || blockedNames.has(this.keyword()))) this.fail(message)
     this.i++
     return token
   }

@@ -9,13 +9,16 @@ import { MoreHorizontal, PanelLeft, PanelTop, Pencil, Search, X } from 'lucide-r
 import { Button } from '../../components/ui/button'
 import { checkTableSize, columnName, deleteRow, editCell, editColumn, insertRow, insertRowAbove, parseDelimited } from './delimited'
 import type { Delimiter, Edit, ParsedTable } from './delimited'
-import { inferColumnTypes } from './column-types'
+import { inferColumnTypes, typeNames } from './column-types'
 import { delimiterNames, inspectTableFormat, suggestCsvDelimiter } from './format'
 import { TableFormatInfo } from './TableFormatInfo'
 import { visibleRows, type Sort } from './row-order'
 import { includesCell, originalCell, planClear, planPaste, rangeRows, rectangle, selectionSummary, serializeTsv, type Position } from './selection'
 import { executeQuery } from './query/worker-client'
 import type { QueryOutcome } from './query/query.worker'
+import { queryColumns } from './query/columns'
+import { singleLineSql } from './query/completion'
+import { SqlEditor } from './SqlEditor'
 import './table.css'
 
 type Props = {
@@ -24,7 +27,6 @@ type Props = {
   onSource: () => void; onBlocked?: (message: string) => void
 }
 const rowHeight = 40
-const typeNames = { number: '数字', date: '日期', text: '文本' }
 type ActiveCell = Position & { slot?: number; derived?: boolean }
 const noRows: number[] = []
 const freezeKey = 'folio.table-freeze-first-column.v1'
@@ -38,7 +40,7 @@ function clickedCell(target: EventTarget) {
   return cell ? { row: Number(cell.dataset.viewRow), col: Number(cell.dataset.viewCol) } : undefined
 }
 function loadSql(key?: string) {
-  try { return { sql: key ? localStorage.getItem(key) ?? '' : '', unavailable: false } }
+  try { return { sql: key ? singleLineSql(localStorage.getItem(key) ?? '') : '', unavailable: false } }
   catch { return { sql: '', unavailable: true } }
 }
 
@@ -67,7 +69,9 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   const [query, setQuery] = useState(''), [hide, setHide] = useState(false)
   const [filters, setFilters] = useState<Record<number, string>>({}), [filterCol, setFilterCol] = useState(0)
   const [sort, setSort] = useState<Sort>(), [hasHeader, setHasHeader] = useState(true), [searchOpen, setSearchOpen] = useState(false)
-  const [sqlMode, setSqlMode] = useState(false), [draftSql, setDraftSql] = useState(() => loadSql(queryKey))
+  const [sqlMode, setSqlMode] = useState(false), [initialSql] = useState(() => loadSql(queryKey))
+  const draftSql = useRef(initialSql.sql), sqlEditor = useRef<EditorView>(null)
+  const [queryStorageUnavailable, setQueryStorageUnavailable] = useState(initialSql.unavailable)
   const [run, setRun] = useState<{ sql: string }>()
   const [execution, setExecution] = useState<{ run: { sql: string }; doc: Text; header: boolean; outcome: QueryOutcome }>()
   const [selected, select] = useState<ActiveCell>({ row: 0, col: 0 }), [target, setTarget] = useState<Position>()
@@ -75,6 +79,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>()
   const format = useMemo(() => inspectTableFormat(raw(), table, hasHeader), [raw, table, hasHeader])
   const columnTypes = useMemo(() => inferColumnTypes(table, hasHeader), [table, hasHeader])
+  const sqlData = useMemo(() => ({ columns: queryColumns(table, hasHeader), types: columnTypes, rows: table.rows, header: hasHeader }), [table, hasHeader, columnTypes])
   // 输入期间保持显示顺序，避免修改筛选／排序列时焦点跟着行移动。
   const [editing, setEditing] = useState<Position & { slot: number; order: number[] }>()
   const isEditing = !!editing
@@ -340,12 +345,11 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   const switchMode = (sql: boolean) => {
     finish(); setRange(undefined); setFeedback(undefined); setSqlMode(sql); if (!sql) setRun(undefined); resetTop()
   }
-  const submit = () => {
-    const { sql } = draftSql
+  const submit = (sql: string) => {
     if (!sql.trim()) { setRun(undefined); resetTop(); return }
     if (queryKey) {
-      try { localStorage.setItem(queryKey, sql); setDraftSql({ ...draftSql, unavailable: false }) }
-      catch { setDraftSql({ ...draftSql, unavailable: true }) }
+      try { localStorage.setItem(queryKey, sql); setQueryStorageUnavailable(false) }
+      catch { setQueryStorageUnavailable(true) }
     }
     finish(); setRange(undefined); setFeedback(undefined); setRun({ sql }); resetTop()
   }
@@ -355,13 +359,13 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
     : outcome && 'result' in outcome
       ? `匹配 ${outcome.result.rows.length} / ${dataRows} 行 · ${outcome.ms} ms${result?.truncated ? ' · 仅显示前 10 万行' : ''}`
       : pending ? '正在查询…' : '按 Enter 执行，Esc 退出 SQL'
-  const statusText = status + (draftSql.unavailable ? ' · 无法使用本机查询历史' : '')
+  const statusText = status + (queryStorageUnavailable ? ' · 无法使用本机查询历史' : '')
   const statusLine = <div className="dt-sql-status" role={outcome && 'message' in outcome ? 'alert' : 'status'} title={statusText}>{statusText}</div>
   return <section className="dt-editor" aria-label="表格编辑器" onKeyDown={event => {
     if (event.key === 'Escape' && sqlMode && !editing && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); exitSql(); return }
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || !(event.metaKey || event.ctrlKey) || event.altKey || composing.current || disabled) return
     const key = event.key.toLowerCase()
-    if (key === 'f') { event.preventDefault(); if (searchOpen) search.current?.focus(); else setSearchOpen(true); return }
+    if (key === 'f') { event.preventDefault(); if (searchOpen) (sqlEditor.current ?? search.current)?.focus(); else setSearchOpen(true); return }
     if ((key === 'z' || key === 'y') && historyAvailable && !view.state.readOnly) { event.preventDefault(); finish(); setRange(undefined); setFeedback(undefined); scroll.current?.focus({ preventScroll: true }); (key === 'y' || event.shiftKey ? redo : undo)(view) }
   }}>
     <div className="dt-tools dt-actions" aria-label="表格工具"><span>{derived ? '只读查询结果' : <>第 {activeRow + 1} 行 · {columnName(activeCol)} 列 · {filtering ? `${order.length} / ${dataRows}` : run ? order.length : dataRows} 行</>}</span>
@@ -378,8 +382,8 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
         <Button type="button" aria-pressed={!sqlMode} onClick={() => switchMode(false)}>搜索</Button>
         <Button type="button" aria-pressed={sqlMode} onClick={() => switchMode(true)}>SQL</Button>
       </div><Button size="icon" aria-label="关闭搜索" onClick={closeSearch}><X size={14} /></Button></div>
-      {sqlMode ? <form className="dt-search-row dt-sql-form" onSubmit={e => { e.preventDefault(); submit() }}>
-        <input ref={search} autoFocus className="dt-sql-input" aria-label="SQL 查询" aria-invalid={outcome && 'message' in outcome || undefined} autoCapitalize="off" autoComplete="off" spellCheck={false} placeholder="SELECT * WHERE #1 > 10" value={draftSql.sql} onChange={e => setDraftSql({ ...draftSql, sql: e.target.value })} onKeyDown={e => { if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault() }} />
+      {sqlMode ? <form className="dt-search-row dt-sql-form" onSubmit={e => { e.preventDefault(); if (!sqlEditor.current?.compositionStarted) submit(draftSql.current) }}>
+        <SqlEditor editorRef={sqlEditor} draft={draftSql} data={sqlData} onRun={submit} onExit={exitSql} />
         <Button type="submit">执行</Button>
       </form> : <input ref={search} autoFocus type="search" aria-label="搜索表格" placeholder="搜索表格" value={query} onChange={e => { setQuery(e.target.value); resetTop() }} />}
       {sqlMode && statusLine}

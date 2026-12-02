@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 
@@ -11,6 +11,13 @@ async function openTable(page: Page, name: string, content: string) {
   expect((await page.request.post('/api/v1/files', { headers: { 'X-CSRF-Token': csrfToken }, data: { path: name, content } })).status()).toBe(201)
   await page.getByRole('button', { name: '刷新文件列表' }).click()
   await page.getByRole('button', { name, exact: true }).click()
+}
+
+async function typeSql(page: Page, input: Locator, sql: string) {
+  await input.click()
+  await input.press('Control+a')
+  await page.keyboard.insertText(sql)
+  await expect(input).toHaveText(sql)
 }
 
 test('底栏格式摘要展示原文混合换行、BOM、引号和参差记录，窄屏保留入口', async ({ page }) => {
@@ -173,7 +180,7 @@ test('SQL 投影中粘贴、清空可一次撤销，超界有计数且保持磁�
   await page.getByRole('button', { name: '搜索与筛选' }).click()
   await page.getByRole('button', { name: 'SQL', exact: true }).click()
   const input = page.getByRole('textbox', { name: 'SQL 查询' })
-  await input.fill('SELECT 数量, 名称 WHERE 数量 < 3 ORDER BY 1 DESC'); await input.press('Enter')
+  await typeSql(page, input, 'SELECT 数量, 名称 WHERE 数量 < 3 ORDER BY 1 DESC'); await input.press('Enter')
   const grid = page.getByLabel('表格滚动区域'), rows = page.getByRole('table', { name: '分隔文本' })
   await expect(rows.getByRole('rowheader')).toHaveText(['4', '3'])
   await page.getByRole('button', { name: '关闭搜索' }).click()
@@ -255,7 +262,7 @@ test('SQL 只改变显示；投影可按原行编辑，聚合只读，并记住�
   await page.getByRole('button', { name: 'SQL', exact: true }).click()
   await expect(page.getByLabel('筛选列')).toBeDisabled()
   const input = page.getByRole('textbox', { name: 'SQL 查询' })
-  await input.fill('SELECT 数量, 品名 WHERE 数量 >= 9 ORDER BY 1 DESC')
+  await typeSql(page, input, 'SELECT 数量, 品名 WHERE 数量 >= 9 ORDER BY 1 DESC')
   await input.press('Enter')
   await expect(page.getByRole('status').filter({ hasText: '匹配 2 / 3 行' })).toBeVisible()
   await page.getByRole('button', { name: '关闭搜索' }).click()
@@ -277,11 +284,11 @@ test('SQL 只改变显示；投影可按原行编辑，聚合只读，并记住�
   await expect.poll(saved).toBe(original.replace('丙,10', '丙,1'))
 
   await page.getByRole('button', { name: '搜索与筛选' }).click()
-  await input.fill('SELECT 数量x'); await input.press('Enter')
+  await typeSql(page, input, 'SELECT 数量x'); await input.press('Enter')
   await expect(page.getByRole('alert').filter({ hasText: '第 8 个字符附近：未知列 “数量x”' })).toBeVisible()
   await expect(rows.getByRole('rowheader')).toHaveCount(0)
   const aggregate = 'SELECT SUM(数量) AS 合计, COUNT(*) AS 笔数'
-  await input.fill(aggregate); await input.press('Enter')
+  await typeSql(page, input, aggregate); await input.press('Enter')
   const derived = page.getByRole('table', { name: '只读查询结果' })
   await expect(derived.getByRole('cell')).toHaveText(['12', '3'])
   await page.getByRole('button', { name: '关闭搜索' }).click()
@@ -305,7 +312,7 @@ test('SQL 只改变显示；投影可按原行编辑，聚合只读，并记住�
   await page.getByRole('button', { name: '表格', exact: true }).click()
   await page.getByRole('button', { name: '搜索与筛选' }).click()
   await page.getByRole('button', { name: 'SQL', exact: true }).click()
-  await expect(input).toHaveValue(aggregate)
+  await expect(input).toHaveText(aggregate)
 
   await page.setViewportSize({ width: 320, height: 740 })
   await page.getByRole('button', { name: '关闭文件列表' }).click()
@@ -318,6 +325,69 @@ test('SQL 只改变显示；投影可按原行编辑，聚合只读，并记住�
   expect(box.x).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(320)
   expect(buttonBox.x + buttonBox.width).toBeLessThan(box.x + box.width)
-  await input.fill('SELECT 不存在'); await sqlButton.click()
+  await typeSql(page, input, 'SELECT 不存在'); await sqlButton.click()
   await expect(panel.getByRole('alert')).toHaveCSS('color', 'rgb(255, 155, 166)')
+})
+
+test('SQL 单行编辑器按上下文补全、悬停提示错误，并用 Enter 执行', async ({ page, context }) => {
+  await openTable(page, `补全-${Date.now()}.csv`, '品名,金额\r\n甲,9\r\n乙,2')
+  await page.getByRole('button', { name: '搜索与筛选' }).click()
+  await page.getByRole('button', { name: 'SQL', exact: true }).click()
+  const input = page.getByRole('textbox', { name: 'SQL 查询' })
+  const editor = page.locator('.dt-sql-editor'), popup = editor.getByRole('listbox')
+  await expect(editor.getByText('SELECT * WHERE #1 > 10')).toBeVisible()
+  await typeSql(page, input, 'SELECT 金')
+  await expect(popup.getByRole('option', { name: /金额.*数字/ })).toBeVisible()
+  await input.evaluate(el => {
+    el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    for (const key of ['Enter', 'Tab', 'Escape']) el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, isComposing: true }))
+    el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+  })
+  await expect(input).toHaveText('SELECT 金')
+  await expect(page.getByRole('status').filter({ hasText: '按 Enter 执行' })).toBeVisible()
+  await input.press('Tab')
+  await expect(input).toHaveText('SELECT 金额')
+  await expect(popup).toBeHidden()
+
+  await input.press('Control+Space')
+  await expect(popup).toBeVisible()
+  await input.press('Escape')
+  await expect(popup).toBeHidden()
+  await expect(input).toBeFocused()
+  await input.press('Enter')
+  await expect(page.getByRole('status').filter({ hasText: '匹配 2 / 2 行' })).toBeVisible()
+  await expect(page.getByRole('columnheader')).toHaveCount(1)
+
+  await typeSql(page, input, 'SELECT * ORDER NO')
+  const squiggle = editor.locator('.cm-lintRange-error')
+  await expect(squiggle).toHaveText('NO')
+  await expect(squiggle).toHaveCSS('text-decoration-style', 'wavy')
+  await squiggle.hover()
+  await expect(editor.locator('.cm-tooltip-lint')).toHaveText('应为 BY。')
+  await input.press('Enter')
+  await expect(page.getByRole('alert').filter({ hasText: '应为 BY。' })).toBeVisible()
+
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.evaluate(() => navigator.clipboard.writeText('SELECT 金额\r\nWHERE 金额 > 5'))
+  await input.press('Control+a')
+  await input.press('Control+v')
+  await expect(input).toHaveText('SELECT 金额 WHERE 金额 > 5')
+  await expect(input.locator('.cm-line')).toHaveCount(1)
+  await input.press('Enter')
+  await expect(page.getByRole('status').filter({ hasText: '匹配 1 / 2 行' })).toBeVisible()
+
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.getByRole('button', { name: '关闭文件列表' }).click()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await typeSql(page, input, 'SELECT SU')
+  const sum = popup.getByRole('option', { name: 'SUM', exact: true })
+  await expect(sum).toBeVisible()
+  await expect(sum).toHaveCSS('background-color', 'rgb(45, 50, 68)')
+  const box = (await popup.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(320)
+  await input.press('Enter')
+  await expect(input).toHaveText('SELECT SUM()')
+  await page.keyboard.insertText('金额')
+  await expect(input).toHaveText('SELECT SUM(金额)')
 })

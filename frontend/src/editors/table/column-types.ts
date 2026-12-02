@@ -2,6 +2,7 @@ import type { ParsedTable } from './delimited'
 
 export type ColumnType = 'number' | 'date' | 'text'
 export type ColumnTypeInfo = { type: ColumnType; invalidCount: number }
+export const typeNames: Record<ColumnType, string> = { number: '数字', date: '日期', text: '文本' }
 type CellValue = string | null | undefined
 type ComparableCell = string | number | null
 

@@ -1,7 +1,8 @@
-import { columnName, TABLE_LIMITS, type ParsedTable } from '../delimited'
+import { TABLE_LIMITS, type ParsedTable } from '../delimited'
 import { compareParsedCells, parseCellAs, type ColumnType, type ColumnTypeInfo } from '../column-types'
 import { QueryError, type Token } from './lexer'
 import type { Aggregate, ColumnRef, Condition, Query, Value } from './parser'
+import { matchesName, queryColumns, resolveColumn } from './columns'
 
 export const QUERY_TIMEOUT = 1500
 export const TIMEOUT_MESSAGE = '查询超过 1500 ms，已中止；请缩小查询范围。'
@@ -41,25 +42,12 @@ function patternFor(op: 'LIKE' | 'ILIKE' | '~', token: Token) {
   return new RegExp(`^(?:${source})$`, op === 'ILIKE' ? 'isu' : 'su')
 }
 
-export function evaluate(table: ParsedTable, header: boolean, types: readonly ColumnTypeInfo[], query: Query, now: () => number, started: number): QueryResult {
-  let work = 0
-  const check = () => { if (now() - started > QUERY_TIMEOUT) throw new QueryError(0, TIMEOUT_MESSAGE) }
-  const tick = () => { if (++work % 5000 === 0) check() }
-  const first = header ? 1 : 0
-  const name = (col: number) => header ? table.rows[0]?.cells[col]?.value || `第 ${col + 1} 列` : columnName(col)
-  const cols = Array.from({ length: table.columns }, (_, col) => col)
-  const fields: Field[] = cols.map(col => ({ col, type: types[col]?.type ?? 'text', read: ({ row }) => table.rows[row]?.cells[col]?.value }))
-  const resolve = ({ token }: ColumnRef): number => {
-    if (token.kind === 'column') {
-      const col = Number(token.text.slice(1)) - 1
-      if (col >= 0 && col < table.columns) return col
-      throw new QueryError(token.offset, `列序号 ${token.text} 超出范围。`)
-    }
-    const matches = cols.filter(col => matchesName(name(col), token))
-    if (!matches.length) throw new QueryError(token.offset, `未知列 “${token.text}”。`)
-    if (matches.length > 1) throw new QueryError(token.offset, `列名 “${token.text}” 不唯一，请使用 #列序号。`)
-    return matches[0]
-  }
+// 仅绑定列、检查语义并构建查询计划，不读取数据行。
+export function prepareQuery(query: Query, columns: readonly string[], types?: readonly ColumnTypeInfo[], readCell?: (row: number, col: number) => Raw) {
+  const name = (col: number) => columns[col]
+  const cols = columns.map((_, col) => col)
+  const fields: Field[] = cols.map(col => ({ col, type: types?.[col]?.type ?? 'text', read: ({ row }) => readCell?.(row, col) }))
+  const resolve = ({ token }: ColumnRef) => resolveColumn(columns, token)
   const grouped = query.aggregates || query.group.length > 0
   const groupCols = new Set(query.group.map(resolve))
   const definitions: { expression: Aggregate; col?: number; field: Field }[] = []
@@ -186,6 +174,15 @@ export function evaluate(table: ParsedTable, header: boolean, types: readonly Co
     if (!entry) throw new QueryError(by.token.offset, 'ORDER BY 序号超出结果列范围。')
     return { field: entry.field, direction }
   })
+  return { grouped, groupCols, definitions, fields, select, where, having, order }
+}
+
+export function evaluate(table: ParsedTable, header: boolean, types: readonly ColumnTypeInfo[], query: Query, now: () => number, started: number): QueryResult {
+  let work = 0
+  const check = () => { if (now() - started > QUERY_TIMEOUT) throw new QueryError(0, TIMEOUT_MESSAGE) }
+  const tick = () => { if (++work % 5000 === 0) check() }
+  const first = header ? 1 : 0
+  const { grouped, groupCols, definitions, fields, select, where, having, order } = prepareQuery(query, queryColumns(table, header), types, (row, col) => table.rows[row]?.cells[col]?.value)
   const makeGroup = (row: number): Scope => ({ row, states: definitions.map(() => ({ count: 0, sum: 0, key: null })) })
   const collect = (group: Scope, source: Scope) => {
     definitions.forEach(({ expression: { name, distinct }, col }, index) => {
@@ -259,8 +256,4 @@ export function evaluate(table: ParsedTable, header: boolean, types: readonly Co
     : { kind: 'rows', columns: select.map(item => item.field.col!), rows: page.map(({ row }) => row), ...(select.some(item => item.alias) ? { labels: select.map(item => item.label) } : {}), ...truncated }
   check()
   return result
-}
-
-function matchesName(name: string, token: Token) {
-  return token.kind === 'identifier' ? name === token.text : name.toLowerCase() === token.text.toLowerCase()
 }

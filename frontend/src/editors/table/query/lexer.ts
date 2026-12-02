@@ -1,13 +1,17 @@
-export type Token = { kind: 'word' | 'identifier' | 'string' | 'number' | 'column' | 'symbol' | 'end'; text: string; offset: number }
+export type Token = { kind: 'word' | 'identifier' | 'string' | 'number' | 'column' | 'symbol' | 'end'; text: string; offset: number; end: number }
+
+export const MAX_QUERY_LENGTH = 16_384
+const wordPattern = /[\p{ID_Start}_][\p{ID_Continue}_]*/u
+export const isWord = (text: string) => wordPattern.exec(text)?.[0] === text
 
 export class QueryError extends Error {
   readonly offset: number
   constructor(offset: number, message: string) { super(message); this.offset = offset }
 }
 
-export function lex(sql: string): Token[] {
-  if (sql.length > 16_384) throw new QueryError(16_384, '查询长度不能超过 16384 个字符。')
-  const space = /\s+/uy, word = /[\p{ID_Start}_][\p{ID_Continue}_]*/uy
+export function lex(sql: string, allowUnclosed = false): Token[] {
+  if (sql.length > MAX_QUERY_LENGTH) throw new QueryError(MAX_QUERY_LENGTH, '查询长度不能超过 16384 个字符。')
+  const space = /\s+/uy, word = new RegExp(wordPattern, 'uy')
   const number = /[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/iy, column = /#\d+/y
   const tokens: Token[] = []
   let offset = 0
@@ -17,14 +21,18 @@ export function lex(sql: string): Token[] {
     if (space.test(sql)) { offset = space.lastIndex; continue }
     if (first === '"' || first === "'") {
       const start = offset++
+      let closed = false
       for (;;) {
         const quote = sql.indexOf(first, offset)
-        if (quote < 0) throw new QueryError(start, first === '"' ? '列名引号未闭合。' : '字符串引号未闭合。')
+        if (quote < 0) {
+          if (!allowUnclosed) throw new QueryError(start, first === '"' ? '列名引号未闭合。' : '字符串引号未闭合。')
+          offset = sql.length; break
+        }
         offset = quote + 1
-        if (sql[offset] !== first) break
+        if (sql[offset] !== first) { closed = true; break }
         offset++
       }
-      tokens.push({ kind: first === '"' ? 'identifier' : 'string', text: sql.slice(start + 1, offset - 1).replaceAll(first + first, first), offset: start })
+      tokens.push({ kind: first === '"' ? 'identifier' : 'string', text: sql.slice(start + 1, offset - Number(closed)).replaceAll(first + first, first), offset: start, end: offset })
       continue
     }
     let found = false
@@ -32,12 +40,12 @@ export function lex(sql: string): Token[] {
       re.lastIndex = offset
       const match = re.exec(sql)
       if (!match) continue
-      tokens.push({ kind, text: match[0], offset }); offset = re.lastIndex; found = true; break
+      tokens.push({ kind, text: match[0], offset, end: re.lastIndex }); offset = re.lastIndex; found = true; break
     }
     if (found) continue
-    const pair = sql.slice(offset, offset + 2), text = ['!=', '<>', '<=', '>='].includes(pair) ? pair : first
-    tokens.push({ kind: 'symbol', text, offset }); offset += text.length
+    const pair = sql.slice(offset, offset + 2), text = ['!=', '<>', '<=', '>='].includes(pair) ? pair : String.fromCodePoint(sql.codePointAt(offset)!)
+    tokens.push({ kind: 'symbol', text, offset, end: offset + text.length }); offset += text.length
   }
-  tokens.push({ kind: 'end', text: '', offset })
+  tokens.push({ kind: 'end', text: '', offset, end: offset })
   return tokens
 }
