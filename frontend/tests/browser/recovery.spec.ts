@@ -104,7 +104,10 @@ test('目录移走后另存恢复副本，首次失败保留缓存，成功不�
   await expect(dialog.getByRole('alert')).toHaveText('父目录不存在，请先逐级创建目录；本次未自动创建')
   expect((await records(page)).find((draft) => draft.path === path)?.source).toBe('可恢复的完整正文')
   const copy = `${name}-新副本.json`
-  await dialog.getByLabel('恢复副本路径').fill(copy)
+  await dialog.getByRole('button', { name: '更改', exact: true }).click()
+  await dialog.getByRole('button', { name: '工作区根目录' }).click()
+  await dialog.getByLabel('副本文件名').fill(copy)
+  await expect(dialog.getByRole('button', { name: '另存恢复副本', exact: true })).toBeEnabled()
   await dialog.getByRole('button', { name: '另存恢复副本', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   expect(await readFile(join(root, copy), 'utf8')).toBe('可恢复的完整正文')

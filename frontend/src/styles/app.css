@@ -602,7 +602,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .history-comparison h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .history-comparison .diff-view { margin-top: 4px; }
 .history-comparison p { padding: 0; margin: 8px 0; }
-.history-restore { margin-top: 12px; }
+.history-restore { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 12px; }
 @media (max-width: 767px) { .document-navigation.history-panel { position: absolute; inset: 0 0 0 auto; width: min(440px, 94%); z-index: 2; } }
 
 .mermaid-preview { min-height: 64px; max-width: 100%; overflow: auto; padding: 16px; font: 13px/1.7 var(--font-ui); color: var(--muted-foreground); }
@@ -939,3 +939,10 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .directory-picker-more { flex-shrink: 0; width: 100%; }
 .operation-targets { max-height: 96px; margin: 10px 0; padding-left: 20px; overflow: auto; overflow-wrap: anywhere; }
 @media (max-width: 767px) { .entry-move-dialog { padding: 16px; } .entry-move-dialog .operation-selection { margin-bottom: 12px; } }
+.copy-target { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 12px 0 0; font-size: 13px; }
+.copy-target-label { flex: none; color: var(--muted-foreground); }
+.copy-target-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-code); font-size: 12px; }
+.copy-target button { flex: none; }
+.copy-target-editor { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.conflict-dialog .diff-view { margin-top: 12px; }
+.conflict-path { font-family: var(--font-code); font-size: 12px; color: var(--muted-foreground); }

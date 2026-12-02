@@ -54,7 +54,7 @@ test('外部改写后的脏缓冲区停止保存，另存副本保留两份正�
   await expect(diff.locator('.diff-insert')).toContainText('尚未保存的本地草稿')
   await expect(diff.locator('.diff-insert .diff-ending')).toHaveText('无换行')
   if (process.env.FOLIO_DIFF_SCREENSHOTS) await page.screenshot({ path: '/tmp/diff-conflict-dark.png' })
-  const copy = await dialog.getByLabel('副本路径').inputValue()
+  const copy = (await dialog.locator('.copy-target-path').textContent())!
   await dialog.getByRole('button', { name: '保留本地副本并加载磁盘版本' }).click()
   await expect(dialog).not.toBeVisible()
   expect(await readFile(join(root, copy), 'utf8')).toBe('尚未保存的本地草稿')
@@ -78,7 +78,10 @@ test('目录被外部移走时保留脏草稿，可改到存在的目录另存',
   await dialog.getByRole('button', { name: '下载本地草稿' }).click()
   expect(await readFile((await (await download).path())!, 'utf8')).toBe('目录消失仍能找回的草稿')
   const copy = `恢复-${name}.md`
-  await dialog.getByLabel('副本路径').fill(copy)
+  await dialog.getByRole('button', { name: '更改', exact: true }).click()
+  await dialog.getByRole('button', { name: '工作区根目录' }).click()
+  await dialog.getByLabel('副本文件名').fill(copy)
+  await expect(saveCopy).toBeEnabled()
   await saveCopy.click()
   await expect(dialog).not.toBeVisible()
   await expect(source).toContainText('目录消失仍能找回的草稿')

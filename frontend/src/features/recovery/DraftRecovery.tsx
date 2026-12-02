@@ -1,4 +1,5 @@
 import { DialogContent } from '../../components/ui/dialog-content'
+import { CopyTarget } from './CopyTarget'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { DiffView } from '../../components/diff/DiffView'
@@ -18,6 +19,7 @@ export function DraftRecovery({ manager, open, onOpenChange, onOpen, onNotice }:
   const [busy, setBusy] = useState(false)
   const [reading, setReading] = useState(false)
   const [copyPath, setCopyPath] = useState('')
+  const [copyReady, setCopyReady] = useState(true)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const sequence = useRef(0)
   const dump = useMemo(() => { try { return { text: JSON.stringify(raw, null, 2) ?? '', exportable: true } } catch { return { text: '这条记录包含无法导出的数据结构，请保留浏览器数据并联系维护者。', exportable: false } } }, [raw])
@@ -80,7 +82,7 @@ export function DraftRecovery({ manager, open, onOpenChange, onOpen, onNotice }:
         {reading && <p role="status">正在读取磁盘版本…</p>}
         {diskMessage && <p role="status">{diskMessage}</p>}
         <div className="recovery-actions"><Button disabled={!draft && !dump.exportable} onClick={() => downloadDraft(draft?.path ?? '浏览器恢复记录.json', draft?.source ?? dump.text)}>下载恢复稿</Button>{draft && <Button variant="outline" disabled={busy || reading} onClick={() => void apply()}>打开为待确认草稿</Button>}<Button disabled={busy || reading} onClick={() => setConfirmDelete(!confirmDelete)}>删除这条浏览器记录…</Button></div>
-        {draft && <><label htmlFor="recovery-copy">恢复副本路径</label><input id="recovery-copy" value={copyPath} onChange={(event) => setCopyPath(event.target.value)} disabled={busy} /><p>原文件缺失、发生冲突或标签页已打开时，可另存到存在的目录；同名文件不会覆盖。</p><Button variant="outline" disabled={busy || reading || !copyPath.trim()} onClick={() => void saveCopy()}>另存恢复副本</Button></>}
+        {draft && <><CopyTarget key={draft.path} value={copyPath} onChange={setCopyPath} disabled={busy} onReadyChange={setCopyReady} /><Button variant="outline" title="同名文件不会被覆盖" disabled={busy || reading || !copyReady || !copyPath.trim()} onClick={() => void saveCopy()}>另存恢复副本</Button></>}
         {confirmDelete && <div className="recovery-delete" role="alert"><p>删除后将无法从这条浏览器记录恢复。磁盘文件与其他页面的草稿不会删除。</p><Button disabled={busy} onClick={() => setConfirmDelete(false)}>取消删除</Button><Button disabled={busy} onClick={async () => { setBusy(true); setError(''); try { await manager.remove(raw); setRaw(undefined); setConfirmDelete(false) } catch (error) { setError(error instanceof Error ? error.message : '删除失败，记录仍保留') } finally { setBusy(false) } }}>确认删除浏览器记录</Button></div>}
       </> : (reading || state.entries.length > 0) && <p>{reading ? '正在读取恢复稿…' : '选择一条草稿，查看内容后再恢复。'}</p>}</div></div>
     <div className="dialog-actions"><Button disabled={busy} onClick={() => void manager.refresh().catch((error) => setError(error instanceof Error ? error.message : '刷新失败'))}>刷新记录</Button><Button variant="outline" disabled={busy} onClick={() => close(false)}>关闭</Button></div>

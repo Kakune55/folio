@@ -112,7 +112,7 @@ test('本地草稿不被替换，手动保存和快捷键打开差异确认', as
     await expect(page.locator('.remote-notice')).toHaveCount(1)
     await page.keyboard.press('ControlOrMeta+s')
     await expect(dialog).toBeVisible()
-    const copy = await dialog.getByLabel('副本路径').inputValue()
+    const copy = (await dialog.locator('.copy-target-path').textContent())!
     await dialog.getByRole('button', { name: '保留本地副本并加载磁盘版本' }).click()
     await expect(dialog).not.toBeVisible()
     expect((await (await agent.get(url)).json()).content).toBe('Agent 的远端正文\n')

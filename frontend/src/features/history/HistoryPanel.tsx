@@ -44,7 +44,6 @@ export function HistoryPanel({ session, onClose, onRestore }: { session: Session
       })}
     </ul>{(offset > 0 || list.data.total > list.data.limit) && <div className="history-pagination"><Button disabled={!offset || restoring} onClick={() => changePage(Math.max(0, offset - list.data!.limit))}>上一页</Button><span>{Math.floor(offset / list.data.limit) + 1} / {Math.ceil(list.data.total / list.data.limit)}</span><Button disabled={offset + list.data.limit >= list.data.total || restoring} onClick={() => changePage(offset + list.data!.limit)}>下一页</Button></div>}</>}
     {chosen && <section className="history-comparison" aria-label="历史版本对比">
-      <div className="history-comparison-title"><h3>与当前保存版对比</h3>{content.data && <Button size="icon" aria-label="下载历史原文" title="下载历史原文" onClick={() => downloadDraft(path, content.data.content)}><ArrowDownToLine size={15} /></Button>}</div>
       {content.isPending && <p role="status">正在读取快照…</p>}
       {content.isError && <p role="alert">{content.error.message} <Button onClick={() => { void list.refetch(); void content.refetch() }}>重试</Button></p>}
       {content.data && <><DiffView key={chosen.id} before={content.data.content} after={original} label="版本行差异" />
@@ -53,7 +52,7 @@ export function HistoryPanel({ session, onClose, onRestore }: { session: Session
           try { await onRestore(chosen.id); changePage(0); void list.refetch() }
           catch (error) { setFailure(error instanceof Error ? error.message : '恢复结果未确认，请核对当前正文后重试。') }
           finally { setRestoring(false) }
-        }}>{restoring ? '正在恢复…' : '恢复此版本'}</Button>{blocked && <p>{blocked}</p>}</div>
+        }}>{restoring ? '正在恢复…' : '恢复此版本'}</Button><Button size="icon" variant="ghost" aria-label="下载历史原文" title="下载历史原文" onClick={() => downloadDraft(path, content.data.content)}><ArrowDownToLine size={15} /></Button>{blocked && <p>{blocked}</p>}</div>
       </>}
       {failure && <p className="form-error" role="alert">{failure}</p>}
     </section>}

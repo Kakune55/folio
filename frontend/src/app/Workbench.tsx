@@ -27,6 +27,7 @@ import { RemoteChangeNotices } from '../features/explorer/RemoteChangeNotices'
 import { useUI } from '../stores/ui'
 import { getDraftManager } from '../sessions/drafts'
 import { DraftRecovery } from '../features/recovery/DraftRecovery'
+import { CopyTarget } from '../features/recovery/CopyTarget'
 import { FileStatus } from '../features/search/FileStatus'
 import { readingPositionKey } from '../sessions/reading-position'
 import type { WordCount } from '../editors/codemirror/word-count'
@@ -116,6 +117,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
   const [comparisonError, setComparisonError] = useState('')
   const [comparisonLoading, setComparisonLoading] = useState(false)
   const [copyPath, setCopyPath] = useState('')
+  const [copyReady, setCopyReady] = useState(true)
   const comparisonSequence = useRef(0)
   const external = useExternalChanges(workspaceId)
   const [remote, setRemote] = useState<FileContent>()
@@ -486,12 +488,12 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
       }}><label htmlFor="entry-name">名称</label><input id="entry-name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={255} autoFocus onFocus={(event) => event.target.select()} />{createError && <p className="form-error" role="alert">{createError}</p>}<div className="dialog-actions"><Button type="button" disabled={busy} onClick={() => setCreateKind(null)}>取消</Button><Button type="submit" variant="outline" disabled={busy}>{busy ? '正在创建…' : '创建'}</Button></div></form>
     </DialogContent></Dialog.Portal></Dialog.Root>
 
-    <Dialog.Root open={!!comparison} onOpenChange={(value) => { if (!value) closeComparison() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content conflict-dialog"><Dialog.Title>文件版本发生冲突</Dialog.Title><Dialog.Description>本地草稿与磁盘版本均已保留。关闭窗口不会覆盖任意版本。{comparison?.path}</Dialog.Description>
+    <Dialog.Root open={!!comparison} onOpenChange={(value) => { if (!value) closeComparison() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content conflict-dialog"><Dialog.Title>文件版本发生冲突</Dialog.Title><Dialog.Description className="conflict-path" title="本地草稿与磁盘版本均已保留，关闭窗口不会覆盖任何版本">{comparison?.path}</Dialog.Description>
       {comparisonLoading && <p role="status">正在读取磁盘版本…</p>}
       {comparison && remote && <DiffView before={remote.content} after={comparison.session.source} label="磁盘版本与本地草稿的差异" />}
       {comparisonError && <p className="form-error" role="alert">{comparisonError}</p>}
-      <label htmlFor="copy-path">副本路径</label><input id="copy-path" value={copyPath} onChange={(event) => setCopyPath(event.target.value)} disabled={busy} /><p className="small-label">输入工作区相对路径。原目录已不存在时，请选择仍存在的目录；已有同名文件不会被覆盖。</p>
-      <div className="dialog-actions"><Button onClick={() => comparison && downloadDraft(comparison.path, comparison.session.source)}>下载本地草稿</Button><Button variant="outline" disabled={comparisonLoading || busy || !copyPath.trim()} onClick={() => void handleKeepSeparate()}>{busy ? '正在保存副本…' : remote ? '保留本地副本并加载磁盘版本' : '另存本地副本'}</Button><Button onClick={closeComparison} disabled={busy}>稍后处理</Button></div>
+      <CopyTarget key={comparison?.path} value={copyPath} onChange={setCopyPath} disabled={busy} workspaceId={workspaceId} onReadyChange={setCopyReady} />
+      <div className="dialog-actions"><Button onClick={() => comparison && downloadDraft(comparison.path, comparison.session.source)}>下载本地草稿</Button><Button variant="outline" disabled={comparisonLoading || busy || !copyReady || !copyPath.trim()} onClick={() => void handleKeepSeparate()}>{busy ? '正在保存副本…' : remote ? '保留本地副本并加载磁盘版本' : '另存本地副本'}</Button><Button onClick={closeComparison} disabled={busy}>稍后处理</Button></div>
     </DialogContent></Dialog.Portal></Dialog.Root>
   </div>
 }
