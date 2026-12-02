@@ -127,7 +127,7 @@ export function tableSourceRows(state: EditorState, from: number): { from: numbe
 export function tableCellTransaction(state: EditorState, from: number, to: number, text: string): TransactionSpec | { error: string } {
   if (state.readOnly) return readonly()
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > state.doc.length) return unsupported()
-  if (/[\n\r\t|]/.test(text)) return { error: '单元格直接编辑不支持换行、制表符或管线，请使用源码编辑。' }
+  if (/[\n\r\t]/.test(text) || /(?:^|[^\\])(?:\\\\)*\|/.test(text)) return { error: '单元格不支持换行、制表符或未转义的管线，请使用源码编辑。' }
   const table = locate(state, from, true)
   if (!table || 'error' in table) return unsupported()
   const contains = (cell: Cell) => from >= cell.start && to <= cell.end && (cell.from === cell.to || from <= cell.from && to >= cell.to)

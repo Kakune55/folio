@@ -136,12 +136,19 @@ describe('单元格直接编辑纯事务', () => {
     expect(view.redo()).toBe(true); expect(view.text()).toBe(expected)
   })
 
-  for (const text of ['a\nb', 'a\rb', 'a\r\nb', 'a\tb', 'a|b', 'a\\|b', '`a|b`']) it(`拒绝非法输入 ${JSON.stringify(text)} 并提供源码入口`, () => {
+  for (const text of ['a\nb', 'a\rb', 'a\r\nb', 'a\tb', 'a|b', 'a\\\\|b', '`a|b`']) it(`拒绝非法输入 ${JSON.stringify(text)} 并提供源码入口`, () => {
     const view = editor('| H |\n| --- |\n| value |', 'value'), state = view.state
     const cell = tableSourceRows(state, 0)![1][0]
     expect(tableCellTransaction(state, cell.from, cell.to, text)).toEqual({ error: expect.stringContaining('源码编辑') })
     expect(view.state).toBe(state)
     expect(view.text()).toBe('| H |\n| --- |\n| value |')
+  })
+
+  it('允许编辑原文中带转义管线的单元格，保留管线和相邻范围', () => {
+    const view = editor('| H | V |\n| --- | --- |\n| a\\|b | y |', 'a')
+    const cell = tableSourceRows(view.state, 0)![1][0]
+    view.apply(tableCellTransaction(view.state, cell.from, cell.to, 'a\\|B'), 'input.type')
+    expect(view.text()).toBe('| H | V |\n| --- | --- |\n| a\\|B | y |')
   })
 
   it('只读拒绝，连续输入使用 input.type 合并撤销且支持重做', () => {

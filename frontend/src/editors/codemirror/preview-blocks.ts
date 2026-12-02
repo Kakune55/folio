@@ -5,12 +5,11 @@ import type { SyntaxNode } from '@lezer/common'
 import type { EditorBridge } from '../bridge'
 import { createMermaidCache, createMermaidPreview, type MermaidCache } from '../mermaid-preview'
 import { tableAlignments, tableContext, tableSourceRows } from './tables'
-import { TableWidget, type TableWidgetOptions } from './table-widget'
+import { TableWidget, type TableCell, type TableWidgetOptions } from './table-widget'
 import { decodeMarkdownTarget } from './links'
 import './preview-blocks.css'
 
 type Options = TableWidgetOptions & { bridge?: EditorBridge; revealTables?: () => boolean; mermaidCache?: MermaidCache }
-type Cell = { from: number; to: number; text: string }
 const composition = StateEffect.define<boolean>()
 const MAX_PARSE = 100000, MAX_NODES = 4000, MAX_TABLE = 20000
 const widgetLives = new WeakMap<HTMLElement, { destroy: () => void; render?: (source: string) => void }>()
@@ -116,11 +115,14 @@ class ResourceWidget extends WidgetType {
   destroy(dom: HTMLElement) { widgetLives.get(dom)?.destroy(); widgetLives.delete(dom) }
 }
 
-function tableRows(state: EditorState, node: SyntaxNode): Cell[][] | undefined {
+function tableRows(state: EditorState, node: SyntaxNode): TableCell[][] | undefined {
   if (node.to - node.from > MAX_TABLE) return
   const rows = tableSourceRows(state, node.from)
-  // 单元格显示原文字面量，不执行 HTML，也不把行内 Markdown 重序列化。
-  return rows
+  const syntaxRows = node.getChildren('TableHeader').concat(node.getChildren('TableRow'))
+  return rows?.map((row, i) => {
+    const syntax = new Map(syntaxRows[i].getChildren('TableCell').map(cell => [cell.from, cell]))
+    return row.map(cell => ({ ...cell, node: cell.text ? syntax.get(cell.from) : undefined }))
+  })
 }
 
 function blocks(state: EditorState, options: Options): DecorationSet {

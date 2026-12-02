@@ -5,14 +5,18 @@ import { tableCellTransaction, tableNavigation, type tableAlignments } from './t
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { TableControls } from './TableControls'
+import type { SyntaxNode } from '@lezer/common'
+import { markdownLinkTarget, markdownReferences } from './links'
+import { renderTableInline } from './table-inline'
 
 export type TableWidgetOptions = {
   canEdit?: () => boolean
   canEditCell?: () => boolean
   onBlocked?: (message: string) => void
   onCellComposition?: (active: boolean, view: EditorView, interrupted?: boolean) => void
+  bridge?: { openLink: (href: string) => void }
 }
-type Cell = { from: number; to: number; text: string }
+export type TableCell = { from: number; to: number; text: string; node?: SyntaxNode }
 type Active = { view: EditorView; row: number; column: number; from: number; to: number; doc: Text; writing: boolean; composing: boolean }
 const lives = new WeakMap<HTMLElement, { update: (widget: TableWidget) => void; destroy: () => void }>()
 
@@ -21,15 +25,15 @@ export function focusTableCell(view: EditorView) {
 }
 
 export class TableWidget extends WidgetType {
-  readonly rows: Cell[][]
+  readonly rows: TableCell[][]
   readonly raw: string
   readonly options: TableWidgetOptions
   readonly alignments: NonNullable<ReturnType<typeof tableAlignments>>
   readonly document: Text
-  constructor(rows: Cell[][], raw: string, options: TableWidgetOptions, alignments: NonNullable<ReturnType<typeof tableAlignments>>, document: Text) {
+  constructor(rows: TableCell[][], raw: string, options: TableWidgetOptions, alignments: NonNullable<ReturnType<typeof tableAlignments>>, document: Text) {
     super(); this.rows = rows; this.raw = raw; this.options = options; this.alignments = alignments; this.document = document
   }
-  eq(other: TableWidget) { return this.document === other.document && this.raw === other.raw && JSON.stringify(this.rows) === JSON.stringify(other.rows) && this.options === other.options }
+  eq(other: TableWidget) { return this.document === other.document && this.raw === other.raw && this.rows[0][0].from === other.rows[0][0].from && this.options === other.options }
   get estimatedHeight() { return this.rows.length * 38 + 48 }
   toDOM(outer: EditorView) {
     const root = document.createElement('div'), table = document.createElement('table')
@@ -38,6 +42,35 @@ export class TableWidget extends WidgetType {
     let widget = { rows: this.rows, options: this.options, alignments: this.alignments }
     let active: Active | undefined, destroyed = false, syncing = false
     const cells: HTMLElement[][] = []
+    const columns = document.createElement('colgroup')
+    const lockWidths = () => {
+      if (table.style.width || !table.isConnected) return
+      const width = table.getBoundingClientRect().width
+      const widths = cells[0].map(cell => cell.getBoundingClientRect().width)
+      if (!width || widths.some(value => !value)) return
+      for (const value of widths) {
+        const col = document.createElement('col'); col.style.width = `${value}px`; columns.append(col)
+      }
+      table.style.width = `${width}px`
+      table.classList.add('folio-table-fixed')
+    }
+    const unlockWidths = () => {
+      table.classList.remove('folio-table-fixed'); table.style.removeProperty('width'); columns.replaceChildren()
+    }
+    let referenceState: EditorState | undefined, references: ReadonlyMap<string, string> | undefined
+    const linkTarget = (node: SyntaxNode) => {
+      const state = outer.state
+      if (referenceState !== state) { referenceState = state; references = undefined }
+      if (node.name === 'Link' && node.getChildren('LinkMark').length === 2) references ??= markdownReferences(state)
+      return markdownLinkTarget(state, node, references)
+    }
+    const renderCell = (td: HTMLElement, row: number, column: number) => {
+      const cell = widget.rows[row]?.[column]
+      td.replaceChildren()
+      if (cell?.node) renderTableInline(td, outer.state, cell.node, linkTarget)
+      else td.textContent = cell?.text ?? ''
+      td.setAttribute('aria-label', td.textContent || `${row === 0 ? '表头' : `第 ${row} 行`}，第 ${column + 1} 列，空单元格`)
+    }
     const writable = () => !destroyed && outer.dom.isConnected && !outer.state.readOnly && outer.state.facet(EditorView.editable) && (widget.options.canEditCell?.() ?? widget.options.canEdit?.() ?? true)
     const report = (message: string) => widget.options.onBlocked?.(message)
     const controlsHost = document.createElement('div')
@@ -55,13 +88,14 @@ export class TableWidget extends WidgetType {
     queueMicrotask(() => {
       if (!destroyed) controls.render(createElement(TableControls, { view: outer, disabled: false, local: prepareControls, canEdit: canControl, onBlocked: report }))
     })
-    const close = () => {
+    const close = (unlock = true) => {
       if (!active) return
       const previous = active; active = undefined
       if (previous.composing) widget.options.onCellComposition?.(false, previous.view, true)
       previous.view.destroy()
       const cell = cells[previous.row]?.[previous.column]
-      if (cell) { cell.classList.remove('folio-table-active'); cell.textContent = widget.rows[previous.row]?.[previous.column]?.text ?? '' }
+      if (cell) { cell.classList.remove('folio-table-active'); renderCell(cell, previous.row, previous.column) }
+      if (unlock) { unlockWidths(); if (!destroyed) outer.requestMeasure() }
     }
     const focusSelection = () => {
       if (destroyed || !outer.dom.isConnected) return
@@ -74,9 +108,9 @@ export class TableWidget extends WidgetType {
       if (active?.composing) { report('请先确认或取消输入法候选，再切换单元格。'); return }
       if (!writable() || widget.options.canEdit?.() === false) { report('当前不能编辑单元格，请先处理未确认输入或文件操作。'); return }
       if (active?.row === row && active.column === column) { active.view.focus(); return }
-      close()
       const cell = widget.rows[row]?.[column], td = cells[row]?.[column]
       if (!cell || !td) return
+      lockWidths(); close(false)
       // 先同步原文选区，现有行列工具与撤销始终作用于同一个外层文档。
       outer.dispatch({ selection: { anchor: cell.from, head: cell.to } })
       td.textContent = ''; td.classList.add('folio-table-active')
@@ -112,7 +146,7 @@ export class TableWidget extends WidgetType {
         return true
       }
       const input = new EditorView({ parent: td, state: EditorState.create({ doc: cell.text, selection: { anchor: 0, head: cell.text.length }, extensions: [
-        EditorView.contentAttributes.of({ 'aria-label': `表格第 ${row === 0 ? '表头' : row} 行，第 ${column + 1} 列`, 'aria-description': 'Tab 或边界方向键切换单元格，Escape 返回正文；多行内容和管线请在源码模式编辑。' }),
+        EditorView.contentAttributes.of({ 'aria-label': `表格第 ${row === 0 ? '表头' : row} 行，第 ${column + 1} 列`, 'aria-description': 'Tab 或边界方向键切换单元格，Escape 返回正文；字面管线请加反斜线转义。' }),
         EditorView.lineWrapping,
         keymap.of([
           { key: 'ArrowLeft', run: arrow('left') }, { key: 'ArrowRight', run: arrow('right') },
@@ -163,7 +197,10 @@ export class TableWidget extends WidgetType {
         EditorView.domEventHandlers({
           compositionstart: (_event, view) => { if (active) active.composing = true; widget.options.onCellComposition?.(true, view) },
           compositionend: (_event, view) => { if (active) active.composing = false; widget.options.onCellComposition?.(false, view) },
-          blur: (_event, view) => { if (active?.composing) { active.composing = false; widget.options.onCellComposition?.(false, view, true) } },
+           blur: (_event, view) => {
+             if (active?.composing) { active.composing = false; widget.options.onCellComposition?.(false, view, true) }
+             queueMicrotask(() => { if (active?.view === view && !view.hasFocus) close() })
+           },
           paste: event => {
             if (event.clipboardData?.files.length || (!event.clipboardData?.getData('text/plain') && event.clipboardData?.getData('text/html'))) { event.preventDefault(); report('单元格只接受纯文本，附件或 HTML 请在正文中处理。'); return true }
             return false
@@ -175,16 +212,23 @@ export class TableWidget extends WidgetType {
       input.focus(); outer.requestMeasure()
     }
     const render = () => {
-      table.replaceChildren(); cells.length = 0
+      table.replaceChildren(columns); cells.length = 0
       for (const [row, values] of widget.rows.entries()) {
         const tr = document.createElement('tr'), elements: HTMLElement[] = []
-        for (const [column, cell] of values.entries()) {
+        for (const column of values.keys()) {
           const td = document.createElement(row === 0 ? 'th' : 'td')
-          td.textContent = cell.text; td.tabIndex = 0
-          td.setAttribute('aria-label', cell.text || `${row === 0 ? '表头' : `第 ${row} 行`}，第 ${column + 1} 列，空单元格`)
+          renderCell(td, row, column); td.tabIndex = 0
           td.style.textAlign = widget.alignments[column] === 'none' ? 'left' : widget.alignments[column] ?? 'left'
           td.addEventListener('mousedown', event => { if (!td.classList.contains('folio-table-active')) event.preventDefault() })
-          td.addEventListener('click', () => { if (!td.classList.contains('folio-table-active')) activate(row, column) })
+          td.addEventListener('click', event => {
+            const href = (event.target as Element).closest<HTMLElement>('[data-table-link]')?.dataset.tableLink
+            if (href && (event.ctrlKey || event.metaKey) && widget.options.bridge) {
+              if (outer.composing || outer.compositionStarted || active?.composing || active?.view.compositionStarted) report('请先确认或取消输入法候选，再打开链接。')
+              else widget.options.bridge.openLink(href)
+              return
+            }
+            if (!td.classList.contains('folio-table-active')) activate(row, column)
+          })
           td.addEventListener('keydown', event => { if (event.target === td && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); activate(row, column) } })
           tr.append(td); elements.push(td)
         }
@@ -196,11 +240,10 @@ export class TableWidget extends WidgetType {
     lives.set(root, {
       update: next => {
         const shapeChanged = widget.rows.length !== next.rows.length || widget.rows[0].length !== next.rows[0].length
-        widget = next
+        const previous = widget; widget = next
         if (shapeChanged) { close(); render(); return }
         for (const [row, values] of widget.rows.entries()) for (const [column, cell] of values.entries()) {
           const td = cells[row][column]
-          td.setAttribute('aria-label', cell.text || `${row === 0 ? '表头' : `第 ${row} 行`}，第 ${column + 1} 列，空单元格`)
           td.style.textAlign = widget.alignments[column] === 'none' ? 'left' : widget.alignments[column] ?? 'left'
           if (active?.row === row && active.column === column) {
             if (!active.writing && active.doc !== outer.state.doc) {
@@ -213,7 +256,7 @@ export class TableWidget extends WidgetType {
               try { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: cell.text }, selection: { anchor: 0, head: cell.text.length } }) }
               finally { syncing = false }
             }
-          } else td.textContent = cell.text
+          } else if (previous.rows[row][column].text !== cell.text || cell.text.includes('[')) renderCell(td, row, column)
         }
       },
       destroy: () => { destroyed = true; close(); queueMicrotask(() => controls.unmount()) },

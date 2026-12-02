@@ -138,7 +138,7 @@ test('表格单元格点击只定位原文选区，不重序列化或保存', as
   await editor.focus(); await page.keyboard.press('ControlOrMeta+End')
   const cell = page.locator('.folio-preview-table td').filter({ hasText: /^二$/ })
   await expect(cell).toBeVisible(); await cell.click()
-  await expect(editor.locator('.cm-line').filter({ hasText: '| 一 | 二 |' })).toBeVisible()
+  await expect(cell.locator('.cm-content')).toBeFocused()
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('二')
   await page.waitForTimeout(1100)
   expect(await read()).toEqual({ content: source, revision }); expect(writes).toEqual([])
