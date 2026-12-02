@@ -148,6 +148,8 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
     ? rectangle({ row: 0, col: 0 }, { row: lastRow, col: totalCols - 1 })
     : rectangle(currentRange?.anchor ?? { row: activeDisplayRow, col: activeSlot }, currentRange?.focus ?? { row: activeDisplayRow, col: activeSlot }),
   [lastRow, totalCols, currentRange, activeDisplayRow, activeSlot])
+  const cellReference = editing ? `${columnName(editing.col)}${editing.row + 1}` : bounds && !derived ? `${columnName(activeCol)}${activeRow + 1}` : ''
+  const rowCount = run ? order.length : dataRows
   const valueAt = useCallback((row: number, col: number) => derived
     ? derived.rows[row]?.[col]
     : hasHeader && row === 0 && projected?.labels?.[col] !== undefined
@@ -405,7 +407,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
     if ((key === 'z' || key === 'y') && historyAvailable && !view.state.readOnly) { event.preventDefault(); finish(); setRange(undefined); setFeedback(undefined); scroll.current?.focus({ preventScroll: true }); (key === 'y' || event.shiftKey ? redo : undo)(view) }
   }}>
     <div className="dt-tools" aria-label="表格工具">
-      <span className="dt-position">{derived ? '只读查询结果' : <>第 {activeRow + 1} 行 · {columnName(activeCol)} 列 · {filtering ? `${order.length} / ${dataRows}` : run ? order.length : dataRows} 行</>}</span>
+      <span className="dt-position">{derived ? '只读查询结果' : `${cellReference ? `${cellReference} · ` : ''}共 ${rowCount} 行`}</span>
       <div className="dt-actions">
         <Button size="icon" aria-label="首行为表头" title={hasHeader ? '首行作为表头（点击改为 A、B、C 列名）' : '列名为 A、B、C（点击将首行作为表头）'} aria-pressed={hasHeader} onClick={() => toggleHeader(!hasHeader)}><PanelTop size={15} /></Button>
         <Button size="icon" aria-label="冻结首列" title={freeze.frozen ? '取消冻结首列' : '冻结首列'} aria-pressed={freeze.frozen} onClick={toggleFreeze}><PanelLeft size={15} /></Button>

@@ -136,14 +136,20 @@ function EntryRow({ entry, ...props }: TreeProps & { depth: number; entry: Entry
   }
   return <div>
     <ContextMenu.Root open={contextOpen} onOpenChange={changeContext}><ContextMenu.Trigger asChild disabled={renaming}><div className={`tree-entry ${props.active === entry.path ? 'selected' : ''} ${props.selection.visible && selected ? 'multi-selected' : ''}`} onPointerDownCapture={event => { touchPointer.current = (event.pointerType === 'touch' || event.pointerType === 'pen') && event.target instanceof Element && !!event.target.closest('[data-entry-path]'); setTouchInput(touchPointer.current); suppressClick.current = false; selectionGesture.current = false }} onContextMenu={(event) => { event.stopPropagation(); if (!renaming && !touchPointer.current) props.selection.context(entry) }}>
-      {renaming ? <form className="inline-rename" onSubmit={async (event) => {
+      {renaming ? <form className="inline-rename" onBlur={event => {
+        const nav = event.currentTarget.closest('nav')
+        if (!busy && !nav?.contains(event.relatedTarget)) setRenaming(false)
+      }} onKeyDown={event => {
+        if (event.key !== 'Escape' || busy) return
+        event.preventDefault(); event.stopPropagation(); setRenaming(false); focusEntry(event.currentTarget.closest('nav'), entry.path)
+      }} onSubmit={async (event) => {
         event.preventDefault(); setError('')
         const nav = event.currentTarget.closest('nav')
         if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) { setError('请输入不含路径分隔符的文件名'); return }
         if (name === entry.name) { setRenaming(false); focusEntry(nav, entry.path); return }
         setBusy(true)
         try { await props.onRename(renameEntry, name); setRenaming(false); const parent = entry.path.split('/').slice(0, -1).join('/'); const destination = parent ? `${parent}/${name}` : name; focusEntry(nav, destination) } catch (problem) { setError(problem instanceof Error ? problem.message : '重命名失败') } finally { setBusy(false) }
-      }}><input aria-label={`重命名 ${entry.name}`} value={name} disabled={busy} maxLength={255} autoFocus onFocus={(event) => { const dot = !directory ? name.lastIndexOf('.') : -1; event.target.setSelectionRange(0, dot > 0 ? dot : name.length) }} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && !busy) { event.preventDefault(); event.stopPropagation(); setRenaming(false); focusEntry(event.currentTarget.closest('nav'), entry.path) } }} /><Button size="icon" type="submit" aria-label="确认重命名" disabled={busy}><Check size={13} /></Button><Button size="icon" type="button" aria-label="取消重命名" disabled={busy} onClick={(event) => { setRenaming(false); focusEntry(event.currentTarget.closest('nav'), entry.path) }}><X size={13} /></Button></form> : <>
+      }}><input aria-label={`重命名 ${entry.name}`} value={name} disabled={busy} maxLength={255} autoFocus onFocus={(event) => { const dot = !directory ? name.lastIndexOf('.') : -1; event.target.setSelectionRange(0, dot > 0 ? dot : name.length) }} onChange={(event) => setName(event.target.value)} /><Button size="icon" type="submit" aria-label="确认重命名" disabled={busy}><Check size={13} /></Button><Button size="icon" type="button" aria-label="取消重命名" disabled={busy} onClick={(event) => { setRenaming(false); focusEntry(event.currentTarget.closest('nav'), entry.path) }}><X size={13} /></Button></form> : <>
         {directory && <button className="entry-expander" style={{ left: 4 + props.depth * 14 }} aria-label={`${expanded ? '收起' : '展开'} ${entry.name}`} onPointerDown={event => event.stopPropagation()} onClick={toggleExpanded}><ChevronRight size={13} className={expanded ? 'expanded' : ''} /></button>}
         <button data-entry-path={entry.path} draggable={!touchInput && !props.disabled && !drag.busy && !busy && !(selected && choices.length > 1)} onDragStart={(event) => { props.selection.context(entry); drag.start(event, entry) }} onDragEnd={drag.end} onDragOver={directory ? (event) => drag.over(event, entry.path) : undefined} onDragLeave={directory ? drag.leave : undefined} onDrop={directory ? (event) => { if (drag.drop(event, entry.path)) setExpanded(true) } : undefined} onKeyDown={(event) => {
           if (event.altKey || event.ctrlKey || event.metaKey) return

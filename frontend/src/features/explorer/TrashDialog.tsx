@@ -2,11 +2,15 @@ import { DialogContent } from '../../components/ui/dialog-content'
 import { useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
-import { RefreshCw, Search, Trash2, Undo2, X } from 'lucide-react'
+import * as Menu from '@radix-ui/react-dropdown-menu'
+import { ChevronDown, RefreshCw, Search, Trash2, Undo2, X } from 'lucide-react'
 import { Button } from '../../components/ui/button'
 import { api, type TrashRecord } from '../../services/api'
 import { FileIcon, FolderIcon } from './FileIcon'
 import { notify } from '../../stores/notifications'
+
+const sortLabels = { newest: '最近删除优先', oldest: '最早删除优先', name: '名称排序' }
+type TrashSort = keyof typeof sortLabels
 
 export function TrashDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (value: boolean) => void }) {
   const client = useQueryClient()
@@ -16,7 +20,7 @@ export function TrashDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const [needsReview, setNeedsReview] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
-  const [sort, setSort] = useState('newest')
+  const [sort, setSort] = useState<TrashSort>('newest')
   const query = useInfiniteQuery({ queryKey: ['trash'], queryFn: ({ pageParam }) => api.trashList(pageParam), initialPageParam: 0, getNextPageParam: (last) => last.offset + last.entries.length < last.total ? last.offset + last.entries.length : undefined, enabled: open, retry: false })
   const records = query.data?.pages.flatMap((page) => page.entries) ?? []
   const visible = records.filter((record) => record.path.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).sort((a, b) =>
@@ -68,7 +72,9 @@ export function TrashDialog({ open, onOpenChange }: { open: boolean; onOpenChang
     </header>
     <div className="trash-toolbar">
       <label className="trash-search"><Search size={16} aria-hidden="true" /><input aria-label="搜索已加载的回收记录" placeholder="搜索名称或原路径" value={search} disabled={!!working} onChange={(event) => { setSearch(event.target.value); setSelected(new Set()) }} /></label>
-      <select aria-label="回收记录排序" value={sort} disabled={!!working} onChange={(event) => setSort(event.target.value)}><option value="newest">最近删除优先</option><option value="oldest">最早删除优先</option><option value="name">名称排序</option></select>
+       <Menu.Root><Menu.Trigger asChild><Button className="trash-sort" variant="outline" aria-label={`回收记录排序：${sortLabels[sort]}`} disabled={!!working}>{sortLabels[sort]}<ChevronDown size={16} aria-hidden="true" /></Button></Menu.Trigger><Menu.Portal><Menu.Content className="context-menu trash-sort-menu" align="end" sideOffset={4}>
+         <Menu.RadioGroup value={sort} onValueChange={value => setSort(value as TrashSort)}>{(Object.keys(sortLabels) as TrashSort[]).map(value => <Menu.RadioItem key={value} value={value}>{sortLabels[value]}</Menu.RadioItem>)}</Menu.RadioGroup>
+       </Menu.Content></Menu.Portal></Menu.Root>
       <Button size="icon" aria-label="刷新回收站" title="刷新回收站" disabled={!!working || query.isFetching} onClick={() => void refresh()}><RefreshCw size={16} /></Button>
     </div>
     {chosen.length > 0 && <div className="trash-selection">

@@ -5,7 +5,14 @@ test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true
 test('手机长文本行号紧凑，底栏全部内容在固定单行内可见', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
-  await page.getByRole('button', { name: '进入工作区' }).tap()
+  const login = page.getByRole('button', { name: '进入工作区' })
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(value => document.documentElement.dataset.theme = value, theme)
+    await expect(login).toHaveClass(/button-outline/)
+    const formWidth = await login.evaluate(button => button.closest('form')!.getBoundingClientRect().width)
+    expect((await login.boundingBox())!.width).toBe(formWidth)
+  }
+  await login.tap()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '查看浏览器恢复稿' })).toHaveCount(0)
   const me = await (await page.request.get('/api/v1/auth/me')).json()

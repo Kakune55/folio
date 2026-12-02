@@ -20,6 +20,19 @@ async function typeSql(page: Page, input: Locator, sql: string) {
   await expect(input).toHaveText(sql)
 }
 
+test('表格左上角用单元格引用和总行数，没有单元格时仅显示行数', async ({ page }) => {
+  await openTable(page, `位置-${Date.now()}.csv`, '名称,金额\n甲,1\n乙,2')
+  const position = page.locator('.dt-position')
+  await expect(position).toHaveText('A1 · 共 2 行')
+  await page.getByRole('button', { name: '第 2 行 B 列：1', exact: true }).click()
+  await expect(position).toHaveText('B2 · 共 2 行')
+  await page.getByRole('button', { name: '首行为表头' }).click()
+  await page.getByRole('button', { name: '搜索与筛选' }).click()
+  await page.getByRole('searchbox', { name: '搜索表格' }).fill('不匹配')
+  await page.getByRole('checkbox', { name: '仅显示命中行' }).check()
+  await expect(position).toHaveText('共 3 行')
+})
+
 test('底栏格式摘要展示原文混合换行、BOM、引号和参差记录，窄屏保留入口', async ({ page }) => {
   const name = `格式-${Date.now()}.csv`, original = '\ufeff"名称",备注\r\n"甲","格内\n换行"\r末行'
   await openTable(page, name, original)

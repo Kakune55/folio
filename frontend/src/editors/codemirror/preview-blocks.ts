@@ -129,6 +129,14 @@ function blocks(state: EditorState, options: Options): DecorationSet {
   const upto = Math.min(state.doc.length, MAX_PARSE)
   const tree = ensureSyntaxTree(state, upto, 5) ?? syntaxTree(state)
   const ranges: Range<Decoration>[] = []
+  const tableSpacers = new Set<number>()
+  const takeTableSpacer = (number: number) => {
+    if (number < 1 || number > state.doc.lines || tableSpacers.has(number)) return
+    const line = state.doc.line(number)
+    if (!/^[\t ]*$/.test(line.text) || state.selection.ranges.some(range => range.from <= line.to && range.to >= line.from)) return
+    tableSpacers.add(number)
+    return line
+  }
   let count = 0
   tree.iterate({ to: upto, enter(ref) {
     if (++count > MAX_NODES || (ref.name !== 'Document' && ref.to > upto)) return false
@@ -138,7 +146,12 @@ function blocks(state: EditorState, options: Options): DecorationSet {
       if (options.revealTables?.()) return false
       const rows = tableRows(state, node)
       const selected = state.selection.ranges.some(range => !range.empty && range.from <= node.to && range.to >= node.from && !(state.selection.ranges.length === 1 && tableContext(state)))
-      if (rows && !selected) ranges.push(Decoration.replace({ block: true, widget: new TableWidget(rows, state.sliceDoc(node.from, node.to), options, tableAlignments(state, node.from) ?? [], state.doc) }).range(node.from, node.to))
+      if (rows && !selected) {
+        // 表格控件占用段落间隔。将非活动空行纳入块替换，让 CM 同时更新正文和行号；相邻表格共用的空行只替换一次。
+        const before = takeTableSpacer(state.doc.lineAt(node.from).number - 1)
+        const after = takeTableSpacer(state.doc.lineAt(node.to).number + 1)
+        ranges.push(Decoration.replace({ block: true, widget: new TableWidget(rows, state.sliceDoc(node.from, node.to), options, tableAlignments(state, node.from) ?? [], state.doc) }).range(before?.from ?? node.from, after?.to ?? node.to))
+      }
       return false
     }
     if (node.name === 'FencedCode') {

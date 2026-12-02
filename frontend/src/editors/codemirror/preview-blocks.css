@@ -14,7 +14,7 @@
 .folio-preview-image img[hidden] { display: none; }
 .folio-preview-image .button[hidden] { display: none; }
 .folio-preview-status, .folio-preview-mermaid .mermaid-status { display: block; color: var(--muted-foreground); font-size: 13px; white-space: normal; }
-.folio-preview-table { font-size: 14px; line-height: 1.65; }
+.folio-preview-table { padding-block: 0; font-size: 14px; line-height: 1.65; }
 .folio-preview-table table { border-collapse: collapse; width: max-content; min-width: 100%; background: var(--background); }
 .folio-preview-table table.folio-table-fixed { table-layout: fixed; min-width: 0; }
 .folio-preview-table :is(th, td) { border: 1px solid var(--border); padding: 7px 8px; height: 38px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 64px; max-width: 28em; }

@@ -1,15 +1,18 @@
 import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
-async function prepare(page: Page, source: string) {
+async function prepare(page: Page, source: string, directory?: string) {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   const connected = page.waitForResponse(response => response.url().includes('/workspace/events?') && response.status() === 200)
   await page.getByRole('button', { name: '进入工作区' }).click(); await connected
   const me = await (await page.request.get('/api/v1/auth/me')).json()
-  const path = `实时预览-${Date.now()}-${test.info().testId.slice(-8)}.md`
-  const created = await page.request.post('/api/v1/files', { headers: { 'X-CSRF-Token': me.csrfToken }, data: { path, content: source } })
+  const headers = { 'X-CSRF-Token': me.csrfToken }
+  if (directory) expect((await page.request.post('/api/v1/directories', { headers, data: { path: directory } })).status()).toBe(201)
+  const filename = directory ? '周报.md' : `实时预览-${Date.now()}-${test.info().testId.slice(-8)}.md`
+  const path = directory ? `${directory}/${filename}` : filename
+  const created = await page.request.post('/api/v1/files', { headers, data: { path, content: source } })
   expect(created.status()).toBe(201)
   const revision = (await created.json()).revision as string
   const writes: { content: string; match?: string }[] = []
@@ -17,7 +20,8 @@ async function prepare(page: Page, source: string) {
     if (new URL(request.url()).pathname === '/api/v1/files/content' && ['PUT', 'PATCH'].includes(request.method())) writes.push({ content: request.postDataJSON().content, match: request.headers()['if-match'] })
   })
   await page.getByRole('button', { name: '刷新文件列表' }).click()
-  await page.getByRole('button', { name: path, exact: true }).click()
+  if (directory) await page.getByRole('button', { name: directory, exact: true }).click()
+  await page.getByRole('button', { name: filename, exact: true }).click()
   const editor = page.locator('.source-host .cm-content')
   await expect(editor).toHaveAttribute('aria-label', 'Markdown 编辑器')
   const read = async () => {
@@ -127,7 +131,7 @@ test('任务框仅修改一个字符，BOM、混合换行与 ETag 保留', async
   await editor.getByRole('checkbox', { name: '标记为已完成' }).click()
   const expected = source.replace('[ ]', '[x]')
   await expect.poll(async () => (await read()).content).toBe(expected)
-  expect(writes).toEqual([{ content: expected, match: `"${revision}"` }])
+  await expect.poll(() => writes).toEqual([{ content: expected, match: `"${revision}"` }])
   await editor.focus(); await page.keyboard.press('ControlOrMeta+z')
   await expect.poll(async () => (await read()).content).toBe(source)
 })
@@ -142,6 +146,101 @@ test('表格单元格点击只定位原文选区，不重序列化或保存', as
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('二')
   await page.waitForTimeout(1100)
   expect(await read()).toEqual({ content: source, revision }); expect(writes).toEqual([])
+})
+
+test('实时预览表格上下间距不超过正文行高的 1.5 倍', async ({ page }) => {
+  const source = '上一段正文\n\n| 左 | 右 |\n| --- | --- |\n| 一 | 二 |\n\n下一段正文'
+  const { editor, revision, writes, read } = await prepare(page, source)
+  const table = editor.locator('.folio-preview-table table')
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(value => document.documentElement.dataset.theme = value, theme)
+      await expect(table).toBeVisible()
+      const { above, below, lineHeight } = await table.evaluate(element => {
+        const editor = element.closest('.cm-content')!
+        const paragraphs = [...editor.querySelectorAll('.cm-line')]
+        const bottom = paragraphs.find(line => line.textContent === '上一段正文')!.getBoundingClientRect().bottom
+        const top = paragraphs.find(line => line.textContent === '下一段正文')!.getBoundingClientRect().top
+        const table = element.getBoundingClientRect()
+        return { above: table.top - bottom, below: top - table.bottom, lineHeight: parseFloat(getComputedStyle(editor).lineHeight) }
+      })
+      expect(above).toBeLessThanOrEqual(lineHeight * 1.5)
+      expect(below).toBeLessThanOrEqual(lineHeight * 1.5)
+    }
+  }
+  expect(await read()).toEqual({ content: source, revision }); expect(writes).toEqual([])
+})
+
+const weeklyReport = '# 周报\n\n本周完成了[设计稿](设计.md)。\n\n| 项目 | 状态 |\n| --- | --- |\n| 编辑器 | 完成 |\n\n> [!TIP]\n> 记得同步。\n'
+
+function measureLineNumbers(editor: Locator) {
+  return editor.evaluate(element => {
+    const lines = [...element.querySelectorAll(':scope > .cm-line')].filter(line => line.getBoundingClientRect().height > 0)
+    const gutter = element.closest('.cm-editor')!.querySelector('.cm-lineNumbers')!
+    const markers = [...gutter.querySelectorAll('.cm-gutterElement')].filter(marker => getComputedStyle(marker).visibility !== 'hidden' && marker.textContent?.trim())
+    const center = (node: Element) => { const rect = node.getBoundingClientRect(); return rect.top + rect.height / 2 }
+    return {
+      lineCount: lines.length,
+      numbers: markers.map(marker => Number(marker.textContent)),
+      misaligned: markers.flatMap((marker, i) => {
+        if (!lines[i]) return [{ number: marker.textContent, offset: null }]
+        const offset = center(marker) - center(lines[i])
+        return Math.abs(offset) > 2 ? [{ number: marker.textContent, offset }] : []
+      }),
+    }
+  })
+}
+
+test('从文件树首次打开周报，不聚焦编辑器也逐行对齐表格后的行号', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => localStorage.setItem('folio.theme', 'light'))
+  const { editor, revision, writes, read } = await prepare(page, weeklyReport, `审查-${Date.now()}`)
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await expect(editor.locator(':scope > .folio-preview-table table')).toBeVisible()
+  // 复现首次打开后静置 2.5 秒；不点击、不聚焦编辑器，也不移动光标。
+  await page.waitForTimeout(2500)
+  await expect(editor).not.toBeFocused()
+  expect(await measureLineNumbers(editor)).toEqual({ lineCount: 6, numbers: [1, 2, 3, 9, 10, 11], misaligned: [] })
+  expect(await read()).toEqual({ content: weeklyReport, revision }); expect(writes).toEqual([])
+})
+
+test('表格相邻空行隐藏后，行号仍与正文和提示块逐行对齐', async ({ page }) => {
+  const source = weeklyReport
+  const { editor, revision, writes, read } = await prepare(page, source)
+  const lines = editor.locator(':scope > .cm-line')
+  const expectAlignment = async (numbers: number[]) => {
+    await expect.poll(() => measureLineNumbers(editor)).toEqual({ lineCount: numbers.length, numbers, misaligned: [] })
+  }
+  await editor.focus(); await page.keyboard.press('ControlOrMeta+Home')
+  await expect(editor.locator('.folio-preview-table table')).toBeVisible()
+  await expectAlignment([1, 2, 3, 9, 10, 11])
+  await expect(lines.nth(3)).toHaveClass(/folio-md-alert-start/)
+  await expect(lines.nth(4)).toHaveClass(/folio-md-alert-end/)
+
+  // 横向光标可以进入表格前的隐藏空行；从表格退出同样可回到后面的空行。
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('End'); await page.keyboard.press('ArrowRight')
+  await expectAlignment([1, 2, 3, 4, 9, 10, 11])
+  await editor.getByRole('cell', { name: '完成', exact: true }).click()
+  await expect(editor.locator('.folio-table-active .cm-content')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(editor).toBeFocused()
+  await expectAlignment([1, 2, 3, 8, 9, 10, 11])
+
+  await page.getByRole('button', { name: '源码', exact: true }).click()
+  await expectAlignment([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+  await page.getByRole('button', { name: '实时预览', exact: true }).click()
+  await expectAlignment([1, 2, 3, 8, 9, 10, 11])
+  expect(await read()).toEqual({ content: source, revision }); expect(writes).toEqual([])
+
+  await editor.focus(); await page.keyboard.insertText('空行可编辑')
+  await expect.poll(async () => (await read()).content).toBe(source.replace('\n\n> [!TIP]', '\n空行可编辑\n> [!TIP]'))
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await read()).content).toBe(source)
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expectAlignment([1, 2, 3, 9, 10, 11])
 })
 
 test('选中文字粘贴URL仍按原始文本替换，不自动改造成Markdown链接', async ({ page }) => {
