@@ -10,7 +10,7 @@ describe('查询词法', () => {
     ])
   })
 
-  it.each([['"月度 金额', '列名'], ["'未闭合", '字符串']])('为未闭合引号保留起始偏移：%s', (input, label) => {
-    expect(() => lex(`SELECT ${input}`)).toThrow(expect.objectContaining({ offset: 7, message: `${label}引号未闭合。` }))
+  it.each(['"月度 金额', "'未闭合"])('为未闭合引号保留完整范围：%s', input => {
+    expect(() => lex(`SELECT ${input}`)).toThrow(expect.objectContaining({ from: 7, to: 7 + input.length, code: 'unclosed-quote' }))
   })
 })

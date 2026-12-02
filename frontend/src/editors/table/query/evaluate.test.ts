@@ -45,6 +45,30 @@ describe('原行查询', () => {
     expect(execute(people, `SELECT * ORDER BY #2 DESC OFFSET 1`).rows).toEqual([4, 3, 2, 1])
     expect(execute(people, `SELECT * LIMIT 0`).rows).toEqual([])
   })
+
+  it('可执行省略 SELECT 的筛选、排序和分页，也能比较两个列名', () => {
+    const csv = '城市,目的地\n上海,上海\n南京,北京'
+    expect(execute(csv, "WHERE 城市 = '上海'").rows).toEqual([1])
+    expect(execute(csv, "城市 = '上海'").rows).toEqual([1])
+    expect(execute(csv, '城市 = 目的地').rows).toEqual([1])
+    expect(execute(csv, 'ORDER BY #1 ASC').rows).toEqual([2, 1])
+    expect(execute(csv, 'LIMIT 1').rows).toEqual([1])
+  })
+
+  it('精确比较文本；零行时统计不同近似值，只返回一个示例', () => {
+    const csv = '城市\n"上海 "\n"上海 "\n" 上海"\n" 上海 "\nSHANGHAI'
+    expect(execute(csv, "城市 = '上海'")).toMatchObject({ rows: [], nearMatch: { count: 3, example: '上海 ', value: '上海', difference: 'space' } })
+    expect(execute(csv, "城市 = 'shanghai'")).toMatchObject({ rows: [], nearMatch: { count: 1, example: 'SHANGHAI', difference: 'case' } })
+    expect(execute(csv, "城市 = '上海 '")).toMatchObject({ rows: [1, 2] })
+    expect(execute(csv, "城市 = '上海 '").nearMatch).toBeUndefined()
+    expect(execute(csv, "城市 = '上海 ' LIMIT 0").nearMatch).toBeUndefined()
+    expect(execute(csv, "城市 LIKE '上海'").rows).toEqual([])
+    expect(execute(csv, "城市 ILIKE 'shanghai'").rows).toEqual([5])
+    expect(execute(csv, "城市 LIKE '%上海%'").rows).toEqual([1, 2, 3, 4])
+    const table = parseDelimited(csv, ',')
+    const now = vi.fn().mockReturnValueOnce(0).mockReturnValue(1490)
+    expect(runQuery(table, true, inferColumnTypes(table), "城市 = '上海'", now)).toEqual({ kind: 'rows', columns: [0], rows: [] })
+  })
 })
 
 describe('衍生查询', () => {
@@ -73,23 +97,23 @@ describe('衍生查询', () => {
 
 describe('定位错误和执行预算', () => {
   it.each([
-    ['SELECT 金额x', '金额x', '未知列 “金额x”'], ['SELECT #9', '#9', '超出范围'],
-    ['SELECT 金额 WHERE 金额 ~ \'[\'', "'['", '正则表达式无效'], [`SELECT 金额 WHERE 金额 ~ '${'x'.repeat(201)}'`, "'", '不能超过 200'],
-    ['SELECT 金额 ORDER BY 2', '2', '超出结果列范围'], ['SELECT 人名, COUNT(*)', '人名', 'GROUP BY'],
-    ['SELECT 金额 LIMIT -2', '-2', '非负整数'], ['SELECT 金额 WHERE', '', '应为列名'],
-  ])('错误带偏移：%s', (sql, at, message) => {
+    ['SELECT 金额x', '金额x', 'unknown-column'], ['SELECT #9', '#9', 'column-range'],
+    ['SELECT 金额 WHERE 金额 ~ \'[\'', "'['", 'regex-invalid'], [`SELECT 金额 WHERE 金额 ~ '${'x'.repeat(201)}'`, "'", 'regex-length'],
+    ['SELECT 金额 ORDER BY 2', '2', 'order-range'], ['SELECT 人名, COUNT(*)', '人名', 'missing-group'],
+    ['SELECT 金额 LIMIT -2', '-2', 'unsigned'], ['SELECT 金额 WHERE', 'WHERE', 'condition-expected'],
+  ])('错误带偏移：%s', (sql, at, code) => {
     const run = () => execute(people, sql)
     expect(run).toThrow(QueryError)
-    expect(run).toThrow(expect.objectContaining({ offset: at ? sql.indexOf(at) : sql.length, message: expect.stringContaining(message) }))
+    expect(run).toThrow(expect.objectContaining({ from: sql.indexOf(at), code }))
   })
 
   it.each([
-    ['SELECT * FROM a LEFT JOIN b ON a.id = b.id', 'LEFT', 'JOIN'], ['SELECT * FROM a, b', ',', '多表'],
-    ['SELECT * FROM (SELECT * FROM a)', '(', '子查询'], ['SELECT * WHERE 人名 IN (SELECT 人名)', 'SELECT 人名', '子查询'],
-    ['SELECT COUNT(*) OVER (PARTITION BY 人名)', 'OVER', '窗口'], ['DELETE FROM a', 'DELETE', '写语句'],
-    ['SELECT LOWER(人名)', 'LOWER', '非聚合函数'],
+    ['SELECT * FROM a LEFT JOIN b ON a.id = b.id', 'JOIN', 'JOIN'], ['SELECT * FROM a, b', ',', 'MULTI_TABLE'],
+    ['SELECT * FROM (SELECT * FROM a)', 'SELECT * FROM a)', 'SUBQUERY'], ['SELECT * WHERE 人名 IN (SELECT 人名)', 'SELECT 人名', 'SUBQUERY'],
+    ['SELECT COUNT(*) OVER (PARTITION BY 人名)', 'OVER', 'WINDOW'], ['DELETE FROM a', 'DELETE', 'DELETE'],
+    ['SELECT LOWER(人名)', 'LOWER', 'SCALAR_FUNCTION'],
   ])('明确拒绝不支持的语法：%s', (sql, at, feature) => {
-    expect(() => execute(people, sql)).toThrow(expect.objectContaining({ offset: sql.indexOf(at), message: expect.stringMatching(`不支持.*${feature}`) }))
+    expect(() => execute(people, sql)).toThrow(expect.objectContaining({ from: sql.indexOf(at), code: 'unsupported', expected: [feature] }))
   })
 
   it('用注入时钟核对逐批超时，并在截断后报告预算状态', () => {
@@ -97,7 +121,7 @@ describe('定位错误和执行预算', () => {
     const table: ParsedTable = { rows: Array(100_001).fill(row), columns: 1, delimiter: ',', newline: '\n' }
     const types = [{ type: 'text', invalidCount: 0 }] as const
     const now = vi.fn().mockReturnValueOnce(0).mockReturnValue(1501)
-    expect(() => runQuery(table, false, types, 'SELECT *', now)).toThrow('查询超过 1500 ms')
+    expect(() => runQuery(table, false, types, 'SELECT *', now)).toThrow(expect.objectContaining({ code: 'timeout' }))
     expect(now).toHaveBeenCalledTimes(2)
     const result = runQuery(table, false, types, 'SELECT *', () => 0)
     expect(result.truncated).toBe(true)

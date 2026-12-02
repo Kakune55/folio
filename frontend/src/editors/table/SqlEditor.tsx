@@ -3,11 +3,11 @@ import { EditorState, Prec } from '@codemirror/state'
 import { Decoration, drawSelection, EditorView, keymap, placeholder, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, startCompletion } from '@codemirror/autocomplete'
-import { diagnosticCount, forceLinting, linter } from '@codemirror/lint'
+import { forEachDiagnostic, forceLinting, linter } from '@codemirror/lint'
 import { singleLineSql, sqlCompletion, type CompletionData } from './query/completion'
 import { lex, MAX_QUERY_LENGTH } from './query/lexer'
 import { keywords } from './query/parser'
-import { queryDiagnostic } from './query/validate'
+import { queryDiagnostics } from './query/validate'
 
 type Props = {
   editorRef: RefObject<EditorView | null>; draft: RefObject<string>; data: CompletionData; value?: string
@@ -45,15 +45,35 @@ export function SqlEditor(props: Props) {
         history(), keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorState.transactionFilter.of(tr => tr.docChanged && tr.newDoc.lines !== 1 ? [] : tr),
         EditorView.clipboardInputFilter.of(singleLineSql),
-        EditorView.contentAttributes.of(view => ({
-          'aria-label': 'SQL 查询', 'aria-multiline': 'false', 'aria-invalid': diagnosticCount(view.state) ? 'true' : 'false',
-          autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go',
-        })),
+        EditorView.contentAttributes.of(view => {
+          let invalid = false
+          forEachDiagnostic(view.state, diagnostic => { invalid ||= diagnostic.severity === 'error' })
+          return { 'aria-label': 'SQL 查询', 'aria-multiline': 'false', 'aria-invalid': String(invalid),
+            autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' }
+        }),
         placeholder('SELECT * WHERE #1 > 10'), sqlHighlight,
         autocompletion({ override: [sqlCompletion(() => latest.current.data)], activateOnTyping: true, defaultKeymap: false, icons: false, interactionDelay: 0 }),
         linter(view => {
-          const error = queryDiagnostic(view.state.doc.toString(), latest.current.data.columns)
-          return error ? [error] : []
+          const sql = view.state.doc.toString(), { columns, types } = latest.current.data
+          return queryDiagnostics(sql, columns, types).map(({ fix, detail, ...hint }) => ({
+            ...hint,
+            renderMessage: detail ? () => {
+              const fragment = document.createDocumentFragment(), secondary = document.createElement('span')
+              secondary.className = 'dt-sql-lint-detail'
+              secondary.textContent = detail
+              fragment.append(hint.message, secondary)
+              return fragment
+            } : undefined,
+            actions: fix ? [{ name: fix.label, apply(editor) {
+              // 跨引号／语句的改法依赖原文，过时提示不能覆盖新输入。
+              if (editor.state.doc.toString() === sql && !editor.compositionStarted) {
+                closeCompletion(editor)
+                editor.dispatch({ changes: { from: fix.from, to: fix.to, insert: fix.insert }, userEvent: 'input' })
+                editor.focus()
+              }
+              forceLinting(editor)
+            } }] : undefined,
+          }))
         }, { delay: 250 }),
         Prec.highest(EditorView.domEventHandlers({ keydown(event, view) {
           if (event.isComposing || event.keyCode === 229 || view.compositionStarted) return false

@@ -4,7 +4,8 @@ import { EditorState } from '@codemirror/state'
 import { inferColumnTypes } from '../column-types'
 import { parseDelimited } from '../delimited'
 import { queryColumns } from './columns'
-import { quoteLiteral, singleLineSql, sqlCompletion } from './completion'
+import { singleLineSql, sqlCompletion } from './completion'
+import { quoteLiteral } from './columns'
 
 function source(csv: string, header = true) {
   const table = parseDelimited(csv, ',', false)

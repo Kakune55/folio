@@ -16,7 +16,7 @@ import { visibleRows, type Sort } from './row-order'
 import { includesCell, originalCell, planClear, planPaste, rangeRows, rectangle, selectionSummary, serializeTsv, type Position } from './selection'
 import { executeQuery } from './query/worker-client'
 import type { QueryOutcome } from './query/query.worker'
-import { queryColumns } from './query/columns'
+import { queryColumns, quoteLiteral } from './query/columns'
 import { singleLineSql } from './query/completion'
 import { SqlEditor } from './SqlEditor'
 import './table.css'
@@ -367,11 +367,17 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
     finish(); setRange(undefined); setFeedback(undefined); setRun({ sql }); resetTop()
   }
   const exitSql = () => { switchMode(false); closeBar('sql') }
-  // 可见文字只保留计数，完整说明放在 title／读屏标签中。
+  const near = result?.nearMatch
+  const nearReason = near?.difference === 'space' ? (near.example.trim() === near.example ? '空格不同' : '含空格')
+    : near?.difference === 'case' ? '大小写不同' : '空格和大小写不同'
+  const nearStatus = near && `0 行 · 有 ${near.count} 个近似值，如 ${quoteLiteral(singleLineSql(near.example))}（${nearReason}）`
+  // 可见文字只保留短提示，完整说明放在 title／读屏标签中。
   const [status, statusShort] = outcome && 'message' in outcome
-    ? [`第 ${[...(run?.sql.slice(0, outcome.offset) ?? '')].length + 1} 个字符附近：${outcome.message}`, undefined]
+    ? [`${outcome.from === undefined ? '' : `第 ${[...(run?.sql.slice(0, outcome.from) ?? '')].length + 1} 个字符附近：`}${outcome.message}${outcome.detail ? `\n${outcome.detail}` : ''}`, outcome.message]
     : outcome && 'result' in outcome
-      ? [`匹配 ${outcome.result.rows.length} / ${dataRows} 行 · ${outcome.ms} ms${result?.truncated ? ' · 仅显示前 10 万行' : ''}`, `${outcome.result.rows.length}/${dataRows}${result?.truncated ? '+' : ''}`]
+      ? near && nearStatus
+        ? [`${nearStatus}\n可用 ILIKE 忽略大小写，或试试 LIKE ${quoteLiteral(`%${singleLineSql(near.value).trim()}%`)} 查找包含文字的值。`, nearStatus]
+        : [`匹配 ${outcome.result.rows.length} / ${dataRows} 行 · ${outcome.ms} ms${result?.truncated ? ' · 仅显示前 10 万行' : ''}`, `${outcome.result.rows.length}/${dataRows}${result?.truncated ? '+' : ''}`]
       : pending ? ['正在查询…', '…'] : ['按 Enter 执行，Esc 退出 SQL', '']
   const statusText = status + (queryStorageUnavailable ? ' · 无法使用本机查询历史' : '')
   const statusLine = <div className="dt-sql-status" role={outcome && 'message' in outcome ? 'alert' : 'status'} title={statusText} aria-label={statusShort === undefined ? undefined : statusText}>{statusShort ?? statusText}</div>

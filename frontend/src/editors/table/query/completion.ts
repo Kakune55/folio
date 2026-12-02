@@ -1,7 +1,7 @@
 import { snippetCompletion, type Completion, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete'
 import { typeNames, type ColumnTypeInfo } from '../column-types'
 import type { ParsedTable } from '../delimited'
-import { resolveColumn } from './columns'
+import { quoteLiteral, quoteName, resolveColumn } from './columns'
 import { lex, MAX_QUERY_LENGTH, QueryError, type Token } from './lexer'
 import { aggregateNames, isBareIdentifier, keywords, operators, parse } from './parser'
 
@@ -10,8 +10,6 @@ const MAX_VALUE_OPTIONS = 50
 const lineBreak = /\r\n?|\n|\u2028|\u2029/
 const lineBreaks = new RegExp(lineBreak, 'g')
 export const singleLineSql = (sql: string) => sql.replace(lineBreaks, ' ')
-const quoteName = (name: string) => `"${name.replaceAll('"', '""')}"`
-export const quoteLiteral = (value: string) => `'${value.replaceAll("'", "''")}'`
 const keyword = (token?: Token) => token?.kind === 'word' ? token.text.toUpperCase() : ''
 const symbol = (token: Token | undefined, text: string) => token?.kind === 'symbol' && token.text === text
 const words = (boost: number, ...labels: string[]): Completion[] => labels.map(label => ({ label, boost }))

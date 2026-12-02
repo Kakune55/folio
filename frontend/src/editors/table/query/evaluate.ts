@@ -2,10 +2,9 @@ import { TABLE_LIMITS, type ParsedTable } from '../delimited'
 import { compareParsedCells, parseCellAs, type ColumnType, type ColumnTypeInfo } from '../column-types'
 import { QueryError, type Token } from './lexer'
 import type { Aggregate, ColumnRef, Condition, Query, Value } from './parser'
-import { matchesName, queryColumns, resolveColumn } from './columns'
+import { matchesName, queryColumns, quoteName, resolveColumn } from './columns'
 
 export const QUERY_TIMEOUT = 1500
-export const TIMEOUT_MESSAGE = '查询超过 1500 ms，已中止；请缩小查询范围。'
 const MAX_ROWS = 100_000
 
 type Raw = string | undefined
@@ -18,7 +17,8 @@ type Predicate = (scope: Scope) => Truth
 type Result =
   | { kind: 'rows'; rows: number[]; columns: number[]; labels?: string[] }
   | { kind: 'derived'; rows: string[][]; columns: string[] }
-export type QueryResult = Result & { truncated?: true }
+type NearMatch = { count: number; example: string; value: string; difference: 'space' | 'case' | 'both' }
+export type QueryResult = Result & { truncated?: true; nearMatch?: NearMatch }
 
 const textOrder = (a: string, b: string) => a === b ? 0 : a < b ? -1 : 1
 const compare = (a: Parsed, b: Parsed, direction: 1 | -1 = 1) =>
@@ -28,15 +28,15 @@ const keyFor = (value: Raw, type: ColumnType) => readAs(value, type) ?? (value?.
 const empty = (value: Raw) => !value?.trim()
 
 function numberText(value: number, token: Token) {
-  if (!Number.isFinite(value)) throw new QueryError(token.offset, '聚合结果超出数字范围。')
+  if (!Number.isFinite(value)) throw new QueryError('aggregate-range', token)
   return String(Number.isSafeInteger(value) ? value : Number(value.toPrecision(15)))
 }
 
 function patternFor(op: 'LIKE' | 'ILIKE' | '~', token: Token) {
   if (op === '~') {
-    if (token.text.length > 200) throw new QueryError(token.offset, '正则表达式不能超过 200 个字符。')
+    if (token.text.length > 200) throw new QueryError('regex-length', token)
     try { return new RegExp(token.text, 'u') }
-    catch { throw new QueryError(token.offset, '正则表达式无效，请检查括号、量词和转义。') }
+    catch { throw new QueryError('regex-invalid', token) }
   }
   const source = token.text.replace(/[%]+|_|[.*+?^${}()|[\]\\]/g, match => match[0] === '%' ? '.*' : match === '_' ? '.' : `\\${match}`)
   return new RegExp(`^(?:${source})$`, op === 'ILIKE' ? 'isu' : 'su')
@@ -50,10 +50,20 @@ export function prepareQuery(query: Query, columns: readonly string[], types?: r
   const resolve = ({ token }: ColumnRef) => resolveColumn(columns, token)
   const grouped = query.aggregates || query.group.length > 0
   const groupCols = new Set(query.group.map(resolve))
+  const missingGroup = new Map<number, string>()
+  let missingGroupToken: Token | undefined
+  function needGrouping(col: number, token: Token, source?: string) {
+    missingGroupToken ??= token
+    if (!missingGroup.has(col)) missingGroup.set(col, source ?? `#${col + 1}`)
+  }
   const definitions: { expression: Aggregate; col?: number; field: Field }[] = []
-  const groupField = (ref: ColumnRef, requireGrouped: boolean) => {
-    const col = resolve(ref)
-    if (requireGrouped && !groupCols.has(col)) throw new QueryError(ref.token.offset, `列 “${ref.token.text}” 必须出现在 GROUP BY 中或用于聚合。`)
+  const groupField = (ref: ColumnRef, requireGrouped: boolean, valuePosition = false) => {
+    const col = resolveColumn(columns, ref.token, valuePosition)
+    if (requireGrouped && !groupCols.has(col)) {
+      if (groupCols.size) throw new QueryError('ungrouped-column', ref.token)
+      const { kind, text } = ref.token
+      needGrouping(col, ref.token, kind === 'identifier' ? quoteName(text) : text)
+    }
     return fields[col]
   }
   const aggregate = (expression: Aggregate): Field => {
@@ -74,7 +84,11 @@ export function prepareQuery(query: Query, columns: readonly string[], types?: r
   const select: { field: Field; label: string; alias: boolean }[] = []
   for (const { value, alias } of query.select) {
     if (value.kind === 'star') {
-      if (grouped && cols.some(col => !groupCols.has(col))) throw new QueryError(value.token.offset, '分组查询的 * 包含未出现在 GROUP BY 中的列。')
+      if (grouped) for (const col of cols) {
+        if (groupCols.has(col)) continue
+        if (groupCols.size) throw new QueryError('ungrouped-star', value.token)
+        needGrouping(col, value.token)
+      }
       select.push(...cols.map(col => ({ field: fields[col], label: name(col), alias: false })))
     } else if (value.kind === 'ref') {
       const field = groupField(value, grouped)
@@ -83,27 +97,31 @@ export function prepareQuery(query: Query, columns: readonly string[], types?: r
       const field = aggregate(value)
       select.push({ field, label: alias?.text ?? `${value.name}(${value.distinct ? 'DISTINCT ' : ''}${value.column ? name(definitions[field.aggregate!].col!) : '*'})`, alias: !!alias })
     }
-    if (select.length > TABLE_LIMITS.columns) throw new QueryError(value.token.offset, `结果列数不能超过 ${TABLE_LIMITS.columns}。`)
+    if (select.length > TABLE_LIMITS.columns) throw new QueryError('result-columns', value.token)
   }
   const aliasField = (ref: ColumnRef) => {
     if (ref.token.kind === 'column') return undefined
     const matches = select.filter(item => item.alias && matchesName(item.label, ref.token))
-    if (matches.length > 1) throw new QueryError(ref.token.offset, `别名 “${ref.token.text}” 不唯一，请使用列序号。`)
+    if (matches.length > 1) throw new QueryError('ambiguous-alias', ref.token)
     return matches[0]?.field
   }
-  const bind = (value: Value, having: boolean): Field => {
+  const bind = (value: Value, having: boolean, valuePosition = false): Field => {
     if (value.kind === 'aggregate') return aggregate(value)
-    if (value.kind === 'ref') return (having ? aliasField(value) : undefined) ?? groupField(value, having)
+    if (value.kind === 'ref') return (having ? aliasField(value) : undefined) ?? groupField(value, having, valuePosition)
     const { token } = value
     if (token.kind === 'string') return { read: () => token.text }
     const number = Number(token.text)
-    if (!Number.isFinite(number)) throw new QueryError(token.offset, '数字字面量超出范围。')
+    if (!Number.isFinite(number)) throw new QueryError('number-range', token)
     // 规范化数字字面量，但带引号的值仍保留原样并按列类型解析。
     return { type: 'number', read: () => String(number) }
   }
-  function comparison(left: Field, right: Field) {
+  function comparison(left: Field, right: Field, exactText = false) {
     const type = (left.col !== undefined || left.aggregate !== undefined ? left.type : undefined)
       ?? (right.col !== undefined || right.aggregate !== undefined ? right.type : undefined) ?? left.type ?? right.type ?? 'text'
+    if (exactText && type === 'text') return (scope: Scope) => {
+      const a = left.read(scope), b = right.read(scope)
+      return a === undefined || b === undefined ? null : textOrder(a, b)
+    }
     return (scope: Scope) => {
       const a = readAs(left.read(scope), type), b = readAs(right.read(scope), type)
       if (a === null || b === null) return null
@@ -134,7 +152,7 @@ export function prepareQuery(query: Query, columns: readonly string[], types?: r
       return scope => { const value = left.read(scope); return value === undefined ? null : regex.test(value) }
     }
     if (condition.kind === 'in') {
-      const tests = condition.values.map(value => comparison(left, bind(value, having)))
+      const tests = condition.values.map(value => comparison(left, bind(value, having, true), true))
       return scope => {
         let unknown = false
         for (const test of tests) {
@@ -146,13 +164,14 @@ export function prepareQuery(query: Query, columns: readonly string[], types?: r
       }
     }
     if (condition.kind === 'between') {
-      const low = comparison(left, bind(condition.low, having)), high = comparison(left, bind(condition.high, having))
+      const low = comparison(left, bind(condition.low, having, true)), high = comparison(left, bind(condition.high, having, true))
       return scope => {
         const a = low(scope), b = high(scope)
         return a !== null && a < 0 || b !== null && b > 0 ? false : a === null || b === null ? null : true
       }
     }
-    const test = comparison(left, bind(condition.right, having)), op = condition.op
+    const op = condition.op
+    const test = comparison(left, bind(condition.right, having, true), op === '=' || op === '!=' || op === '<>')
     return scope => {
       const value = test(scope)
       if (value === null) return null
@@ -171,18 +190,50 @@ export function prepareQuery(query: Query, columns: readonly string[], types?: r
   const order = query.order.map(({ by, direction }) => {
     if (by.kind === 'ref') return { field: aliasField(by) ?? groupField(by, grouped), direction }
     const entry = select[Number(by.token.text) - 1]
-    if (!entry) throw new QueryError(by.token.offset, 'ORDER BY 序号超出结果列范围。')
+    if (!entry) throw new QueryError('order-range', by.token)
     return { field: entry.field, direction }
   })
+  if (missingGroupToken) throw new QueryError('missing-group', missingGroupToken, undefined, undefined, { at: query.groupAt, columns: [...missingGroup.values()] })
   return { grouped, groupCols, definitions, fields, select, where, having, order }
 }
 
-export function evaluate(table: ParsedTable, header: boolean, types: readonly ColumnTypeInfo[], query: Query, now: () => number, started: number): QueryResult {
+function findNearMatch(table: ParsedTable, first: number, condition: Condition, columns: readonly string[], types: readonly ColumnTypeInfo[], withinBudget: () => boolean): NearMatch | undefined {
+  if (!withinBudget()) return
+  if (condition.kind === 'and' || condition.kind === 'or') {
+    for (const term of condition.terms) {
+      const result = findNearMatch(table, first, term, columns, types, withinBudget)
+      if (result) return result
+    }
+    return
+  }
+  if (condition.kind !== 'compare' || condition.op !== '=') return
+  const [ref, literal] = condition.left.kind === 'ref' ? [condition.left, condition.right] : [condition.right, condition.left]
+  if (ref.kind !== 'ref' || literal.kind !== 'literal' || literal.token.kind !== 'string') return
+  const col = resolveColumn(columns, ref.token)
+  if (types[col]?.type && types[col].type !== 'text') return
+  const value = literal.token.text, trimmed = value.trim(), folded = value.toLowerCase(), combined = trimmed.toLowerCase()
+  const seen = new Set<string>()
+  let example: string | undefined, difference: NearMatch['difference'] = 'space'
+  for (let row = first; row < table.rows.length; row++) {
+    if ((row - first) % 256 === 0 && !withinBudget()) return
+    const raw = table.rows[row].cells[col]?.value
+    if (raw === undefined || raw === value) continue
+    const candidate = raw.trim()
+    const reason = candidate === trimmed ? 'space' : raw.toLowerCase() === folded ? 'case' : candidate.toLowerCase() === combined ? 'both' : undefined
+    if (!reason) continue
+    seen.add(raw)
+    if (example === undefined) { example = raw; difference = reason }
+  }
+  if (example !== undefined && withinBudget()) return { count: seen.size, example, value, difference }
+}
+
+export function evaluate(table: ParsedTable, header: boolean, types: readonly ColumnTypeInfo[], query: Query, now: () => number, started: number, workerStarted = started): QueryResult {
   let work = 0
-  const check = () => { if (now() - started > QUERY_TIMEOUT) throw new QueryError(0, TIMEOUT_MESSAGE) }
+  const check = () => { if (now() - started > QUERY_TIMEOUT) throw new QueryError('timeout') }
   const tick = () => { if (++work % 5000 === 0) check() }
   const first = header ? 1 : 0
-  const { grouped, groupCols, definitions, fields, select, where, having, order } = prepareQuery(query, queryColumns(table, header), types, (row, col) => table.rows[row]?.cells[col]?.value)
+  const columns = queryColumns(table, header)
+  const { grouped, groupCols, definitions, fields, select, where, having, order } = prepareQuery(query, columns, types, (row, col) => table.rows[row]?.cells[col]?.value)
   const makeGroup = (row: number): Scope => ({ row, states: definitions.map(() => ({ count: 0, sum: 0, key: null })) })
   const collect = (group: Scope, source: Scope) => {
     definitions.forEach(({ expression: { name, distinct }, col }, index) => {
@@ -255,5 +306,10 @@ export function evaluate(table: ParsedTable, header: boolean, types: readonly Co
     ? { kind: 'derived', columns: select.map(item => item.label), rows: page.map(scope => { tick(); return select.map(item => item.field.read(scope) ?? '') }), ...truncated }
     : { kind: 'rows', columns: select.map(item => item.field.col!), rows: page.map(({ row }) => row), ...(select.some(item => item.alias) ? { labels: select.map(item => item.label) } : {}), ...truncated }
   check()
+  if (!matching.length && query.where) {
+    // 近似提示是可选的，预留消息传递时间；预算不足时保留已算出的结果。
+    const nearMatch = findNearMatch(table, first, query.where, columns, types, () => now() - workerStarted < QUERY_TIMEOUT - 50)
+    if (nearMatch) result.nearMatch = nearMatch
+  }
   return result
 }
