@@ -274,10 +274,11 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   function renderSortHeader(col: number, name: ReactNode) {
     const { type, invalidCount } = columnTypes[col], typeName = typeNames[type]
     const description = `类型：${typeName}${invalidCount ? `。${invalidCount} 个值无法按${typeName}解析，排序时置后` : ''}`
-    if (sqlMode) return <span className="dt-value" title="SQL 模式：请使用 ORDER BY 排序">{name}</span>
+    const typeMark = type !== 'text' && <span className="dt-column-type" title={description} aria-hidden="true">{type === 'number' ? '123' : typeName}</span>
+    if (sqlMode) return <span className="dt-value dt-sort" title="SQL 模式：请使用 ORDER BY 排序" aria-description={description}><span className="dt-column-name">{name}</span>{typeMark}</span>
     return <button type="button" className="dt-value dt-sort" title={`按 ${header(col)} 排序`} aria-description={description} onClick={() => {
       setSort(sort?.col !== col ? { col, direction: 1 } : sort.direction === 1 ? { col, direction: -1 } : undefined)
-    }}><span className="dt-column-name">{name}</span>{type !== 'text' && <span className="dt-column-type" title={description} aria-hidden="true">{type === 'number' ? '123' : typeName}</span>}{sort?.col === col && <span aria-hidden="true">{sort.direction === 1 ? '↑' : '↓'}</span>}</button>
+    }}><span className="dt-column-name">{name}</span>{typeMark}{sort?.col === col && <span aria-hidden="true">{sort.direction === 1 ? '↑' : '↓'}</span>}</button>
   }
   function renderCell(row: number, col: number, slot: number) {
     const draft = row === draftRow, cell = table.rows[row]?.cells[col], label = `第 ${row + 1} 行 ${columnName(col)} 列`
@@ -406,10 +407,10 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
       {queryBar === 'sql' && <form className="dt-query-bar dt-sql-form" aria-label="SQL 查询" onSubmit={e => { e.preventDefault(); if (!sqlEditor.current?.compositionStarted) submit(draftSql.current) }}>
         <div className="dt-sql-input-row">
           <SqlEditor editorRef={sqlEditor} draft={draftSql} data={sqlData} onRun={submit} onExit={exitSql} />
+          {statusLine}
           <Button type="submit">执行</Button>
           <Button type="button" size="icon" aria-label="退出 SQL" title="退出 SQL 并恢复普通视图（Esc）" onClick={exitSql}><X size={14} /></Button>
         </div>
-        {statusLine}
       </form>}
     </div>
     <ContextMenu.Root modal={false}><ContextMenu.Trigger asChild disabled={noActions} onContextMenu={event => {

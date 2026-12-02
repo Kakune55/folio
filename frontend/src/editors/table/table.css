@@ -37,8 +37,10 @@
 .dt-empty { margin: 16px; }
 .dt-sql-form { position: relative; z-index: 3; }
 .dt-sql-input-row button { flex: none; }
-.dt-sql-form .dt-sql-status { margin-top: 2px; white-space: normal; overflow-wrap: anywhere; }
-.dt-sql-editor { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--background); font: inherit; font-family: var(--font-code); }
+.dt-sql-input-row { flex-wrap: wrap; }
+.dt-sql-form .dt-sql-status { flex: 0 1 auto; margin: 0 4px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+@container dt-editor (max-width: 540px) { .dt-sql-form .dt-sql-status { order: 3; flex-basis: 100%; max-width: none; white-space: normal; overflow-wrap: anywhere; } }
+.dt-sql-editor { flex: 1 1 200px; min-width: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--background); font: inherit; font-family: var(--font-code); }
 .dt-sql-editor:has(.cm-content:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .dt-sql-editor .cm-editor.cm-focused, .dt-sql-editor .cm-content:focus-visible { outline: none; }
 .dt-sql-editor .cm-scroller { font: inherit; line-height: 1.5; overflow: auto; scrollbar-width: none; }
