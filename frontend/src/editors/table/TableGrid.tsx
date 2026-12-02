@@ -5,7 +5,7 @@ import type { EditorState, Text } from '@codemirror/state'
 import { isolateHistory, redo, undo } from '@codemirror/commands'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { Database, MoreHorizontal, PanelLeft, PanelTop, Pencil, Search, X } from 'lucide-react'
+import { Database, MoreHorizontal, Play, PanelLeft, PanelTop, Pencil, Search, X } from 'lucide-react'
 import { Button } from '../../components/ui/button'
 import { checkTableSize, columnName, deleteRow, editCell, editColumn, insertRow, insertRowAbove, parseDelimited } from './delimited'
 import type { Delimiter, Edit, ParsedTable } from './delimited'
@@ -367,13 +367,14 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
     finish(); setRange(undefined); setFeedback(undefined); setRun({ sql }); resetTop()
   }
   const exitSql = () => { switchMode(false); closeBar('sql') }
-  const status = outcome && 'message' in outcome
-    ? `第 ${[...(run?.sql.slice(0, outcome.offset) ?? '')].length + 1} 个字符附近：${outcome.message}`
+  // 可见文字只保留计数，完整说明放在 title／读屏标签中。
+  const [status, statusShort] = outcome && 'message' in outcome
+    ? [`第 ${[...(run?.sql.slice(0, outcome.offset) ?? '')].length + 1} 个字符附近：${outcome.message}`, undefined]
     : outcome && 'result' in outcome
-      ? `匹配 ${outcome.result.rows.length} / ${dataRows} 行 · ${outcome.ms} ms${result?.truncated ? ' · 仅显示前 10 万行' : ''}`
-      : pending ? '正在查询…' : '按 Enter 执行，Esc 退出 SQL'
+      ? [`匹配 ${outcome.result.rows.length} / ${dataRows} 行 · ${outcome.ms} ms${result?.truncated ? ' · 仅显示前 10 万行' : ''}`, `${outcome.result.rows.length}/${dataRows}${result?.truncated ? '+' : ''}`]
+      : pending ? ['正在查询…', '…'] : ['按 Enter 执行，Esc 退出 SQL', '']
   const statusText = status + (queryStorageUnavailable ? ' · 无法使用本机查询历史' : '')
-  const statusLine = <div className="dt-sql-status" role={outcome && 'message' in outcome ? 'alert' : 'status'} title={statusText}>{statusText}</div>
+  const statusLine = <div className="dt-sql-status" role={outcome && 'message' in outcome ? 'alert' : 'status'} title={statusText} aria-label={statusShort === undefined ? undefined : statusText}>{statusShort ?? statusText}</div>
   return <section className="dt-editor" aria-label="表格编辑器" onKeyDownCapture={event => {
     if (event.key.toLowerCase() !== 'f' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || disabled
       || composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || sqlEditor.current?.compositionStarted) return
@@ -408,7 +409,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
         <div className="dt-sql-input-row">
           <SqlEditor editorRef={sqlEditor} draft={draftSql} data={sqlData} onRun={submit} onExit={exitSql} />
           {statusLine}
-          <Button type="submit">执行</Button>
+          <Button type="submit" size="icon" className="dt-sql-run" aria-label="执行" title="执行查询（Enter）"><Play size={14} fill="currentColor" /></Button>
           <Button type="button" size="icon" aria-label="退出 SQL" title="退出 SQL 并恢复普通视图（Esc）" onClick={exitSql}><X size={14} /></Button>
         </div>
       </form>}
