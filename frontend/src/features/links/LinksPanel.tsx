@@ -1,3 +1,4 @@
+import { searchSummary } from '../search/summary'
 import { useQuery } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button } from '../../components/ui/button'
@@ -13,20 +14,20 @@ function LinkList({ title, data, error, retry, empty, locate, broken }: { title:
     {error ? <p role="alert">{error.message} <Button onClick={retry}>重试</Button></p> : !data || data.status.indexing ? <p role="status">正在检查链接…</p> : null}
     {data?.status.warning && <p role="status">{data.status.warning}</p>}
     {data && !data.status.indexing && !data.status.warning && !data.entries.length && <p>{empty}</p>}
-    <ul>{data?.entries.map(entry => <li key={`${entry.source}:${entry.start}`}><button className="link-row" onClick={() => locate(entry)} title={entry.excerpt}><strong>{broken ? entry.raw : entry.source}</strong><small>{broken ? `${entry.source} · ` : ''}第 {entry.line} 行 · {entry.excerpt}</small></button></li>)}</ul>
+    <ul>{data?.entries.map(entry => <li key={`${entry.source}:${entry.start}`}><button className="link-row" onClick={() => locate(entry)} title={entry.excerpt}><strong>{broken ? entry.raw : entry.source}</strong><small>{broken ? `${entry.source} · ` : ''}第 {entry.line} 行 · {searchSummary(entry.excerpt, '', true).text}</small></button></li>)}</ul>
     {data?.truncated && <p>仅显示前 50 项。</p>}
   </section>
 }
 
-export function LinksPanel({ path, locate, onReport, onClose }: { path: string; locate: Locate; onReport: () => void; onClose: () => void }) {
+export function LinksPanel({ path, locate, onReport }: { path: string; locate: Locate; onReport: () => void }) {
   const backlinks = useQuery({ queryKey: ['links', 'backlinks', path], queryFn: ({ signal }) => api.backlinks(path, signal), enabled: !!path, refetchInterval: refreshWhileIndexing })
   const broken = useQuery({ queryKey: ['links', 'broken', path], queryFn: ({ signal }) => api.brokenLinks(path, signal), enabled: !!path, refetchInterval: refreshWhileIndexing })
-  return <aside className="document-navigation links-panel" aria-label="链接面板"><header><span className="navigation-title">链接</span><Button aria-label="关闭链接面板" onClick={onClose}>关闭</Button></header>
+  return <>
     <div className="links-list">
       {path ? <><LinkList title="反向引用" data={backlinks.data} error={backlinks.error} retry={() => void backlinks.refetch()} empty="没有反向引用。" locate={locate} />
       <LinkList title="本文件中的失效链接" data={broken.data} error={broken.error} retry={() => void broken.refetch()} empty="没有失效链接。" locate={locate} broken /></> : <p>打开文件查看相关链接。</p>}
     </div><Button className="links-report-trigger" onClick={onReport}>工作区链接检查</Button>
-  </aside>
+  </>
 }
 
 export function LinkReport({ close, locate, open }: { close: () => void; locate: Locate; open: (path: string) => void }) {

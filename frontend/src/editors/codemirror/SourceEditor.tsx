@@ -2,6 +2,7 @@ import { clearSourceChangeMarks, sourceChangeMarks } from '../changes/source'
 import { entryMime, hasEntryTransfer, readEntryTransfer } from '../../features/explorer/entry-transfer'
 import { markdownLinkAt } from './links'
 import { SourceNavigation } from '../navigation/SourceNavigation'
+import { createPortal } from 'react-dom'
 import { TableGrid } from '../table/TableGrid'
 import { literalRange } from '../../features/search/location'
 import type { SearchTarget, SearchLocated } from '../../features/search/location'
@@ -66,7 +67,7 @@ function tableNavigationKeys(options: { canEdit: () => boolean; onBoundary: () =
 
 export type EditorFeedback = { workspaceId: string; positionKey?: string; onWordCount?: (id: string, generation: number, count: WordCount) => void }
 
-export default function SourceEditor({ session, sessions, onBlocked, bridge, searchTarget, onSearchLocated, navigationOpen, formatbarVisible = true, workspaceId, positionKey, onWordCount }: EditorFeedback & { navigationOpen?: boolean; formatbarVisible?: boolean; session: Session; sessions: WorkspaceSessions; onBlocked?: (message: string) => void; bridge?: EditorBridge; searchTarget?: SearchTarget; onSearchLocated?: SearchLocated }) {
+export default function SourceEditor({ session, sessions, onBlocked, bridge, searchTarget, onSearchLocated, navigationTarget, formatbarVisible = true, workspaceId, positionKey, onWordCount }: EditorFeedback & { navigationTarget?: HTMLElement | null; formatbarVisible?: boolean; session: Session; sessions: WorkspaceSessions; onBlocked?: (message: string) => void; bridge?: EditorBridge; searchTarget?: SearchTarget; onSearchLocated?: SearchLocated }) {
   const [navigationView, setNavigationView] = useState<EditorView | null>(null)
   const editorView = useRef<EditorView | null>(null)
   const restoreFrame = useRef<number | null>(null)
@@ -333,8 +334,9 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
     }
     onSearchLocated?.(searchTarget, !!range)
   }, [searchTarget, onSearchLocated, session, session.locked, sessions])
-  return <div className="editor-with-navigation"><div className="editor-content-column">{isMarkdown && formatbarVisible && <div id={`formatbar-${session.id}`} className="editor-formatbar" role="toolbar" aria-label="Markdown 格式">{formats.map(({ label, icon: Icon, run }) => <Button key={label} size="icon" aria-label={label} title={label} disabled={session.locked || session.composing} onMouseDown={event => event.preventDefault()} onClick={() => { if (editorView.current) run(editorView.current) }}><Icon size={15} /></Button>)}<TableControls view={navigationView} disabled={!!(session.locked || session.composing || session.compositionInterrupted)} onBlocked={onBlocked} /></div>}
+  return <div className="editor-content-column">{isMarkdown && formatbarVisible && <div id={`formatbar-${session.id}`} className="editor-formatbar" role="toolbar" aria-label="Markdown 格式">{formats.map(({ label, icon: Icon, run }) => <Button key={label} size="icon" aria-label={label} title={label} disabled={session.locked || session.composing} onMouseDown={event => event.preventDefault()} onClick={() => { if (editorView.current) run(editorView.current) }}><Icon size={15} /></Button>)}<TableControls view={navigationView} disabled={!!(session.locked || session.composing || session.compositionInterrupted)} onBlocked={onBlocked} /></div>}
     <div hidden={showTable} className={`source-host ${isMarkdown ? 'markdown-host' : ''} ${isMarkdown && session.mode === 'rich' ? 'live-preview-host' : ''}`} data-mode={isMarkdown ? session.mode : 'source'} ref={host} />
     {showTable && navigationView && <TableGrid view={navigationView} raw={rawTableSource} path={session.path} workspaceId={workspaceId} queryKey={positionKey && `folio.table-query.v1:${JSON.stringify([positionKey, session.path])}`} disabled={session.locked || !!session.compositionInterrupted} imeActive={!!session.composing} onComposition={tableComposition} onSource={() => sessions.setMode(session.path, 'source')} onBlocked={onBlocked} />}
-  </div>{!showTable && navigationOpen && navigationView && <SourceNavigation view={navigationView} markdown={isMarkdown} />}</div>
+    {!showTable && navigationTarget && navigationView && createPortal(<SourceNavigation view={navigationView} markdown={isMarkdown} />, navigationTarget)}
+  </div>
 }

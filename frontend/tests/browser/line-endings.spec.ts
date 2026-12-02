@@ -21,7 +21,7 @@ async function login(page: Page) {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
 }
 async function assertDisk(page: Page, name: string, expected: string) {
   await expect(page.locator('.save-status')).toHaveText('已保存')

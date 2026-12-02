@@ -10,7 +10,7 @@ for (const mode of ['实时预览', '源码']) {
     await page.goto('/')
     await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
     await page.getByRole('button', { name: '进入工作区' }).click()
-    await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
     const me = await (await page.request.get('/api/v1/auth/me')).json(), headers = { 'X-CSRF-Token': me.csrfToken }
     const id = `${mode}-${Date.now()}`, folder = `笔记目录-${id}`, note = `${folder}/记录.md`, target = `目标 中文-${id}.json`, image = `图 [1]-${id}.png`
     expect((await page.request.post('/api/v1/directories', { headers, data: { path: folder } })).ok()).toBe(true)

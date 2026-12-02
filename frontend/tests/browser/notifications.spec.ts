@@ -5,7 +5,7 @@ async function login(page: Page) {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^(账号|更多操作)$/ })).toBeVisible()
 }
 
 // 直接调用公共入口，验证复用能力；本文件使用 Vite 测试服务，不代表生产包验收。

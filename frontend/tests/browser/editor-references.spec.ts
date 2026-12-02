@@ -7,7 +7,7 @@ for (const mode of ['实时预览', '源码']) {
     await page.goto('/')
     await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
     await page.getByRole('button', { name: '进入工作区' }).click()
-    await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
     const me = await (await page.request.get('/api/v1/auth/me')).json()
     const headers = { 'X-CSRF-Token': me.csrfToken }, folder = `引用-${mode}-${Date.now()}`
     expect((await page.request.post('/api/v1/directories', { headers, data: { path: folder } })).ok()).toBe(true)
@@ -64,7 +64,7 @@ test('图片上传失败保留原件，重试后补回原笔记', async ({ page 
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '新建笔记', exact: true }).first().click()
   const name = `失败重试-${Date.now()}.md`
   await page.getByLabel('名称', { exact: true }).fill(name)

@@ -7,7 +7,7 @@ test('个性化即时应用、持久保存、移动布局与编辑器实例保�
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   const path = `个性化-${Date.now()}.md`, content = '# 个性化\n\n正文保持原样。\n'
   expect((await page.request.post('/api/v1/files', { headers: { 'X-CSRF-Token': principal.csrfToken }, data: { path, content } })).status()).toBe(201)
@@ -20,17 +20,17 @@ test('个性化即时应用、持久保存、移动布局与编辑器实例保�
   const rich = page.getByRole('textbox', { name: 'Markdown 编辑器', exact: true, includeHidden: true })
   await expect(rich).toBeVisible()
   await rich.evaluate(el => el.setAttribute('data-instance', 'original'))
-  const settings = page.getByRole('button', { name: '个性化', exact: true })
+  const settings = page.getByRole('button', { name: /^(账号|更多操作)$/ })
   const openSettings = async () => {
     if (page.viewportSize()!.width < 768) {
       await expect(page.getByRole('button', { name: '更多操作', exact: true, includeHidden: true })).toBeAttached()
       const close = page.getByRole('button', { name: '关闭文件列表', exact: true })
       if (await close.isVisible()) await close.click()
-      await page.getByRole('button', { name: '更多操作', exact: true }).click()
-      await page.getByRole('menuitem', { name: '个性化', exact: true }).click()
-    } else await settings.click()
+    }
+    await settings.click()
+    await page.getByRole('menuitem', { name: '个性化…', exact: true }).click()
   }
-  await settings.click()
+  await openSettings()
   const dialog = page.getByRole('dialog', { name: '个性化', exact: true })
   await expect(dialog.getByRole('radio', { name: '中 1200 px' })).toBeChecked()
   for (const [label, width] of [['窄', 800], ['中', 1200], ['宽', 1600]] as const) {
@@ -49,7 +49,7 @@ test('个性化即时应用、持久保存、移动布局与编辑器实例保�
   await expect(settings).toBeFocused()
   expect((await (await page.request.get(`/api/v1/files/content?path=${encodeURIComponent(path)}`)).json()).content).toBe(content)
   await page.reload()
-  await settings.click()
+  await openSettings()
   await expect(dialog.getByRole('radio', { name: '宽 1600 px' })).toBeChecked()
   await expect(dialog.getByRole('radio', { name: '大 18 px' })).toBeChecked()
   await dialog.getByRole('button', { name: '完成' }).click()

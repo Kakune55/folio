@@ -9,7 +9,7 @@ async function setup(page: Page, files: Record<string, string>) {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const { csrfToken } = await (await page.request.get('/api/v1/auth/me')).json()
   for (const [path, content] of Object.entries(files)) {
     expect((await page.request.post('/api/v1/files', { headers: { 'X-CSRF-Token': csrfToken }, data: { path, content } })).status()).toBe(201)
@@ -40,8 +40,8 @@ test('反向引用打开对应文件并定位，失效链接定位到原文', as
     '未使用.txt': '未引用的附件',
   })
   await row(page, '发布计划.md').click()
-  await page.getByRole('button', { name: '链接面板', exact: true }).click()
-  const panel = page.getByRole('complementary', { name: '链接面板' })
+  await page.getByTitle('链接', { exact: true }).click()
+  const panel = page.getByRole('tabpanel', { name: '链接', exact: true })
   const backlink = panel.getByRole('button', { name: /协作说明\.md.*第 3 行/ })
   const broken = panel.getByRole('button', { name: /未发布记录\.md.*第 7 行/ })
   await expect(backlink).toBeVisible(); await expect(broken).toBeVisible()

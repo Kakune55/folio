@@ -6,7 +6,7 @@ import type { EditorFeedback } from './codemirror/SourceEditor'
 const SourceEditor = lazy(() => import('./codemirror/SourceEditor'))
 const AttachmentViewer = lazy(() => import('../viewers/AttachmentViewer'))
 
-export function DocumentEditor({ session, sessions, onBlocked, bridge, searchTarget, onSearchLocated, navigationOpen, formatbarVisible = true, workspaceId, positionKey, onWordCount }: EditorFeedback & { navigationOpen?: boolean; formatbarVisible?: boolean; session: Session; sessions: WorkspaceSessions; onBlocked: (message: string) => void; bridge?: EditorBridge; searchTarget?: SearchTarget; onSearchLocated?: SearchLocated }) {
+export function DocumentEditor({ session, sessions, onBlocked, bridge, searchTarget, onSearchLocated, navigationTarget, formatbarVisible = true, workspaceId, positionKey, onWordCount }: EditorFeedback & { navigationTarget?: HTMLElement | null; formatbarVisible?: boolean; session: Session; sessions: WorkspaceSessions; onBlocked: (message: string) => void; bridge?: EditorBridge; searchTarget?: SearchTarget; onSearchLocated?: SearchLocated }) {
   if (session.metadata && ['image', 'pdf', 'binary'].includes(session.viewer)) return <AttachmentViewer metadata={session.metadata} />
-  return <SourceEditor navigationOpen={navigationOpen} formatbarVisible={formatbarVisible} session={session} sessions={sessions} onBlocked={onBlocked} bridge={bridge} searchTarget={searchTarget} onSearchLocated={onSearchLocated} workspaceId={workspaceId} positionKey={positionKey} onWordCount={onWordCount} />
+  return <SourceEditor navigationTarget={navigationTarget} formatbarVisible={formatbarVisible} session={session} sessions={sessions} onBlocked={onBlocked} bridge={bridge} searchTarget={searchTarget} onSearchLocated={onSearchLocated} workspaceId={workspaceId} positionKey={positionKey} onWordCount={onWordCount} />
 }

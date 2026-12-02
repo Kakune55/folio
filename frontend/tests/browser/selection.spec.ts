@@ -6,7 +6,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('/')
     await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
     await page.getByRole('button', { name: '进入工作区' }).click()
-    await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
     const principal = await (await page.request.get('/api/v1/auth/me')).json()
     const name = `选区-${theme}-${Date.now()}.txt`
     const content = '第一行用于验证拖选文字\n第二行被完整选中\n第三行验证选择终点\n第四行保留原文\n'

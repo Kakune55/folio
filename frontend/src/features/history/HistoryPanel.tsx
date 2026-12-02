@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownToLine, History, X } from 'lucide-react'
+import { ArrowDownToLine } from 'lucide-react'
 import { DiffView } from '../../components/diff/DiffView'
 import { Button } from '../../components/ui/button'
 import { countWords } from '../../editors/codemirror/word-count'
@@ -20,7 +20,7 @@ function timeLabel(value: string) {
   return relative.format(-Math.floor(seconds / 86400), 'day')
 }
 
-export function HistoryPanel({ session, onClose, onRestore }: { session: Session; onClose: () => void; onRestore: (id: string) => Promise<void> }) {
+export function HistoryPanel({ session, onRestore }: { session: Session; onRestore: (id: string) => Promise<void> }) {
   const [offset, setOffset] = useState(0)
   const [selected, setSelected] = useState('')
   const [restoring, setRestoring] = useState(false)
@@ -32,8 +32,7 @@ export function HistoryPanel({ session, onClose, onRestore }: { session: Session
   const words = useMemo(() => countWords(original), [original])
   const blocked = session.dirty ? '有未保存修改，请先保存或放弃修改。' : session.external ? '磁盘版本已变化，请先加载最新版本。' : session.composing || session.compositionInterrupted || session.locked || session.pendingUploads || session.state !== 'saved' ? '请等待保存、上传或文件操作完成。' : ''
   const changePage = (next: number) => { setSelected(''); setFailure(''); setOffset(next) }
-  return <aside className="document-navigation history-panel" aria-label="版本历史">
-    <header><span className="navigation-title"><History size={15} /> 版本历史</span><Button size="icon" title="关闭历史" aria-label="关闭历史" onClick={onClose}><X size={16} /></Button></header>
+  return <>
     {list.isPending && <p className="history-message" role="status">正在读取历史…</p>}
     {list.isError && <p className="history-message" role="alert">{list.error.message} <Button onClick={() => void list.refetch()}>重试</Button></p>}
     {list.data && !list.data.total && <p className="history-message">暂无历史</p>}
@@ -56,5 +55,5 @@ export function HistoryPanel({ session, onClose, onRestore }: { session: Session
       </>}
       {failure && <p className="form-error" role="alert">{failure}</p>}
     </section>}
-  </aside>
+  </>
 }

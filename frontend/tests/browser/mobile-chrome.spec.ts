@@ -74,7 +74,9 @@ test('手机阅读优先两行顶栏，320/390/768/1280 明暗布局无溢出', 
       } else {
         await expect(page.locator('.document-toolbar')).toBeVisible()
         await expect(page.locator('.editor-formatbar')).toBeVisible()
-        for (const name of ['打开回收站', '上传附件', '个性化', '查看快捷键', '退出登录', '保存当前文件', '下载']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
+        await expect(page.locator('.topbar-actions button')).toHaveCount(4)
+        expect(await page.locator('.topbar-actions button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))).toEqual(['搜索 Ctrl P', '上传附件', '打开回收站', '账号'])
+        for (const name of ['保存当前文件', '下载', '分享', '大纲', '链接', '历史']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
         await expect(page.getByRole('button', { name: '更多操作', exact: true })).toHaveCount(0)
       }
     }
@@ -92,10 +94,13 @@ test('手机更多菜单完整路径可读可滚动，键盘及 Dialog 焦点不
   await more.focus(); await page.keyboard.press('Enter')
   const menu = page.getByRole('menu')
   await expect(menu).toBeVisible()
-  const label = menu.locator('.workbench-menu-label')
+  await expect(menu.locator('.workbench-menu-label').first()).toHaveText('admin')
+  const label = menu.getByText(path, { exact: true })
   await expect(label).toHaveText(path)
   expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-  for (const name of ['打开回收站', '上传附件', '个性化', '快捷键', '分享管理', '创建分享', '保存当前文件', '下载']) await expect(menu.getByRole('menuitem', { name, exact: true })).toBeAttached()
+  for (const name of ['打开回收站', '上传附件', '个性化…', '快捷键…', '分享管理', '用户设置…', '系统设置', '分享', '保存当前文件', '下载']) await expect(menu.getByRole('menuitem', { name, exact: true })).toBeAttached()
+  for (const name of ['大纲', '链接', '历史']) await expect(menu.getByRole('menuitemcheckbox', { name, exact: true })).toBeAttached()
+  await expect(menu.getByRole('menuitemradio', { name: '跟随系统', exact: true })).toBeChecked()
   expect(await menu.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
   for (const theme of ['light', 'dark']) {
     await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme)
@@ -105,7 +110,7 @@ test('手机更多菜单完整路径可读可滚动，键盘及 Dialog 焦点不
   await expect(menu.getByRole('menuitem', { name: '退出登录', exact: true })).toBeFocused()
   await expect(menu.getByRole('menuitem', { name: '退出登录', exact: true })).toBeInViewport()
   await page.keyboard.press('Escape'); await expect(more).toBeFocused()
-  for (const [item, title] of [['个性化', '个性化'], ['快捷键', '工作区快捷键']] as const) {
+  for (const [item, title] of [['个性化…', '个性化'], ['快捷键…', '工作区快捷键']] as const) {
     await more.click(); await page.getByRole('menuitem', { name: item, exact: true }).click()
     const dialog = page.getByRole('dialog', { name: title, exact: true })
     await expect(dialog).toBeVisible()

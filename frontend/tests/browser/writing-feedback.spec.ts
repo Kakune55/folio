@@ -4,7 +4,7 @@ test('切换和刷新恢复续写位置，版本变化时忽略旧位置，底�
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const { csrfToken } = await (await page.request.get('/api/v1/auth/me')).json()
   const name = `续写-${Date.now()}.md`, other = `另一篇-${Date.now()}.txt`
   const content = `${'写作\n'.repeat(120)}你好 Folio！`

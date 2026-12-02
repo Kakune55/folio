@@ -6,7 +6,7 @@ async function openTable(page: Page, name: string, content: string) {
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^(账号|更多操作)$/ })).toBeVisible()
   const { csrfToken } = await (await page.request.get('/api/v1/auth/me')).json()
   expect((await page.request.post('/api/v1/files', { headers: { 'X-CSRF-Token': csrfToken }, data: { path: name, content } })).status()).toBe(201)
   await page.getByRole('button', { name: '刷新文件列表' }).click()
