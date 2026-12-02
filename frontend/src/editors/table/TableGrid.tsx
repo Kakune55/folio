@@ -5,7 +5,7 @@ import type { EditorState, Text } from '@codemirror/state'
 import { isolateHistory, redo, undo } from '@codemirror/commands'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { MoreHorizontal, PanelLeft, PanelTop, Pencil, Search, X } from 'lucide-react'
+import { Database, MoreHorizontal, PanelLeft, PanelTop, Pencil, Search, X } from 'lucide-react'
 import { Button } from '../../components/ui/button'
 import { checkTableSize, columnName, deleteRow, editCell, editColumn, insertRow, insertRowAbove, parseDelimited } from './delimited'
 import type { Delimiter, Edit, ParsedTable } from './delimited'
@@ -28,6 +28,7 @@ type Props = {
 }
 const rowHeight = 40
 type ActiveCell = Position & { slot?: number; derived?: boolean }
+type QueryBar = 'search' | 'sql'
 const noRows: number[] = []
 const freezeKey = 'folio.table-freeze-first-column.v1'
 const arrowSteps: Record<string, Position | undefined> = { ArrowUp: { row: -1, col: 0 }, ArrowDown: { row: 1, col: 0 }, ArrowLeft: { row: 0, col: -1 }, ArrowRight: { row: 0, col: 1 } }
@@ -68,7 +69,7 @@ export function TableGrid(props: Props) {
 function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposition, onBlocked }: Props & { table: ParsedTable; doc: Text }) {
   const [query, setQuery] = useState(''), [hide, setHide] = useState(false)
   const [filters, setFilters] = useState<Record<number, string>>({}), [filterCol, setFilterCol] = useState(0)
-  const [sort, setSort] = useState<Sort>(), [hasHeader, setHasHeader] = useState(true), [searchOpen, setSearchOpen] = useState(false)
+  const [sort, setSort] = useState<Sort>(), [hasHeader, setHasHeader] = useState(true), [queryBar, setQueryBar] = useState<QueryBar>()
   const [sqlMode, setSqlMode] = useState(false), [initialSql] = useState(() => loadSql(queryKey))
   const draftSql = useRef(initialSql.sql), sqlEditor = useRef<EditorView>(null)
   const [queryStorageUnavailable, setQueryStorageUnavailable] = useState(initialSql.unavailable)
@@ -99,6 +100,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   const normalOrder = useMemo(() => run ? projected?.rows ?? noRows : visibleRows(table, sqlMode ? '' : query, !sqlMode && hide, sqlMode ? {} : filters, sqlMode ? undefined : sort, hasHeader, columnTypes), [run, projected, table, sqlMode, query, hide, filters, sort, hasHeader, columnTypes])
   const order = editing?.order ?? normalOrder
   const scroll = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null), search = useRef<HTMLInputElement>(null)
+  const searchToggle = useRef<HTMLButtonElement>(null), sqlToggle = useRef<HTMLButtonElement>(null)
   const composing = useRef(false)
   const [top, setTop] = useState(0), [height, setHeight] = useState(480)
   useLayoutEffect(() => {
@@ -123,7 +125,6 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   const isHead = (row: number) => hasHeader && row === 0
   const dataRows = table.rows.length - (hasHeader ? 1 : 0)
   const filtering = !sqlMode && (!!query || Object.values(filters).some(Boolean))
-  const closeSearch = () => { setSearchOpen(false); scroll.current?.focus({ preventScroll: true }) }
   const selectedIndex = useMemo(() => layout.rows.indexOf(selected.row), [layout.rows, selected.row])
   const activeRow = (!selected.derived && selectedIndex >= 0 ? layout.rows[selectedIndex] : layout.rows[0]) ?? 0
   const activeCol = cols.includes(selected.col) ? selected.col : cols[0]
@@ -322,7 +323,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
       {cell && <Item disabled={disabled} onSelect={() => begin(row, col)}>编辑单元格</Item>}
       {cell && <Item onSelect={() => copy(cell.value)}>复制单元格</Item>}
       {record && <Item onSelect={() => copy(doc.sliceString(record.from, record.to))}>复制整行原文</Item>}
-      {cell && cell.value && <Item disabled={sqlMode} onSelect={() => { setFilters({ ...filters, [col]: cell.value }); setFilterCol(col); setSearchOpen(true); resetTop() }}>筛选此值</Item>}
+      {cell && cell.value && <Item disabled={sqlMode} onSelect={() => { setFilters({ ...filters, [col]: cell.value }); setFilterCol(col); openSearch(); resetTop() }}>筛选此值</Item>}
       <Separator />
       <Item disabled={sqlMode} onSelect={() => setSort({ col, direction: 1 })}>按此列升序</Item>
       <Item disabled={sqlMode} onSelect={() => setSort({ col, direction: -1 })}>按此列降序</Item>
@@ -345,6 +346,17 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
   const switchMode = (sql: boolean) => {
     finish(); setRange(undefined); setFeedback(undefined); setSqlMode(sql); if (!sql) setRun(undefined); resetTop()
   }
+  const closeBar = (bar: QueryBar) => {
+    const toggle = bar === 'sql' ? sqlToggle : searchToggle
+    setQueryBar(undefined)
+    toggle.current?.focus({ preventScroll: true })
+  }
+  const openSearch = () => {
+    if (sqlMode) switchMode(false)
+    if (queryBar === 'search') search.current?.focus({ preventScroll: true })
+    else setQueryBar('search')
+  }
+  const openSql = () => { if (!sqlMode) switchMode(true); setQueryBar('sql') }
   const submit = (sql: string) => {
     if (!sql.trim()) { setRun(undefined); resetTop(); return }
     if (queryKey) {
@@ -353,7 +365,7 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
     }
     finish(); setRange(undefined); setFeedback(undefined); setRun({ sql }); resetTop()
   }
-  const exitSql = () => { switchMode(false); closeSearch() }
+  const exitSql = () => { switchMode(false); closeBar('sql') }
   const status = outcome && 'message' in outcome
     ? `第 ${[...(run?.sql.slice(0, outcome.offset) ?? '')].length + 1} 个字符附近：${outcome.message}`
     : outcome && 'result' in outcome
@@ -361,38 +373,45 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
       : pending ? '正在查询…' : '按 Enter 执行，Esc 退出 SQL'
   const statusText = status + (queryStorageUnavailable ? ' · 无法使用本机查询历史' : '')
   const statusLine = <div className="dt-sql-status" role={outcome && 'message' in outcome ? 'alert' : 'status'} title={statusText}>{statusText}</div>
-  return <section className="dt-editor" aria-label="表格编辑器" onKeyDown={event => {
-    if (event.key === 'Escape' && sqlMode && !editing && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); exitSql(); return }
+  return <section className="dt-editor" aria-label="表格编辑器" onKeyDownCapture={event => {
+    if (event.key.toLowerCase() !== 'f' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || disabled
+      || composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || sqlEditor.current?.compositionStarted) return
+    event.preventDefault(); event.stopPropagation(); openSearch()
+  }} onKeyDown={event => {
+    if (event.key === 'Escape' && (queryBar || sqlMode) && !editing && !event.defaultPrevented && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+      event.preventDefault(); event.stopPropagation(); if (sqlMode) exitSql(); else closeBar('search'); return
+    }
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || !(event.metaKey || event.ctrlKey) || event.altKey || composing.current || disabled) return
     const key = event.key.toLowerCase()
-    if (key === 'f') { event.preventDefault(); if (searchOpen) (sqlEditor.current ?? search.current)?.focus(); else setSearchOpen(true); return }
     if ((key === 'z' || key === 'y') && historyAvailable && !view.state.readOnly) { event.preventDefault(); finish(); setRange(undefined); setFeedback(undefined); scroll.current?.focus({ preventScroll: true }); (key === 'y' || event.shiftKey ? redo : undo)(view) }
   }}>
-    <div className="dt-tools dt-actions" aria-label="表格工具"><span>{derived ? '只读查询结果' : <>第 {activeRow + 1} 行 · {columnName(activeCol)} 列 · {filtering ? `${order.length} / ${dataRows}` : run ? order.length : dataRows} 行</>}</span>
-      <Button size="icon" aria-label="首行为表头" title={hasHeader ? '首行作为表头（点击改为 A、B、C 列名）' : '列名为 A、B、C（点击将首行作为表头）'} aria-pressed={hasHeader} onClick={() => toggleHeader(!hasHeader)}><PanelTop size={15} /></Button>
-      <Button size="icon" aria-label="冻结首列" title={freeze.frozen ? '取消冻结首列' : '冻结首列'} aria-pressed={freeze.frozen} onClick={toggleFreeze}><PanelLeft size={15} /></Button>
-      <Button size="icon" className="dt-search-toggle" aria-label="搜索与筛选" title="搜索、筛选与 SQL（Ctrl+F）" aria-expanded={searchOpen} data-active={filtering || sqlMode || undefined} onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}><Search size={15} /></Button>
-      {!noActions && <Menu.Root><Menu.Trigger asChild><Button size="icon" aria-label="行列操作" title="当前单元格的行列操作（也可在表格中右键）"><MoreHorizontal size={15} /></Button></Menu.Trigger>
-        <Menu.Portal><Menu.Content className="context-menu" align="end" sideOffset={4} onCloseAutoFocus={e => e.preventDefault()}>{actions({ row: activeRow, col: activeCol }, Menu)}</Menu.Content></Menu.Portal></Menu.Root>}
-    </div>
-    {searchOpen && <div className="dt-search" role="search" aria-label="搜索、筛选与 SQL" onKeyDown={e => {
-      if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); if (sqlMode) exitSql(); else closeSearch() }
-    }}>
-      <div className="dt-search-row dt-search-modes"><div role="group" aria-label="查询模式">
-        <Button type="button" aria-pressed={!sqlMode} onClick={() => switchMode(false)}>搜索</Button>
-        <Button type="button" aria-pressed={sqlMode} onClick={() => switchMode(true)}>SQL</Button>
-      </div><Button size="icon" aria-label="关闭搜索" onClick={closeSearch}><X size={14} /></Button></div>
-      {sqlMode ? <form className="dt-search-row dt-sql-form" onSubmit={e => { e.preventDefault(); if (!sqlEditor.current?.compositionStarted) submit(draftSql.current) }}>
-        <SqlEditor editorRef={sqlEditor} draft={draftSql} data={sqlData} onRun={submit} onExit={exitSql} />
-        <Button type="submit">执行</Button>
-      </form> : <input ref={search} autoFocus type="search" aria-label="搜索表格" placeholder="搜索表格" value={query} onChange={e => { setQuery(e.target.value); resetTop() }} />}
-      {sqlMode && statusLine}
-      <fieldset className="dt-search-row dt-column-filter" aria-label="列筛选" disabled={sqlMode}><select aria-label="筛选列" value={filter} onChange={e => setFilterCol(Number(e.target.value))}>{allCols.map(c => <option key={c} value={c}>{header(c)}{filters[c] ? '（已筛选）' : ''}</option>)}</select>
-        <input aria-label="列筛选：包含" placeholder="列中包含…" value={filters[filter] ?? ''} onChange={e => { setFilters({ ...filters, [filter]: e.target.value }); resetTop() }} /></fieldset>
-      {sqlMode ? <div className="dt-sql-hint">已暂停列筛选 · 用 ORDER BY 排序</div> : <div className="dt-search-row"><label><input type="checkbox" checked={hide} onChange={e => { setHide(e.target.checked); resetTop() }} />仅显示命中行</label><span>{order.length} 行</span>
-        {filtering && <Button variant="ghost" onClick={() => { setQuery(''); setFilters({}); setHide(false); resetTop() }}>清除</Button>}
+    <div className="dt-tools" aria-label="表格工具">
+      <span className="dt-position">{derived ? '只读查询结果' : <>第 {activeRow + 1} 行 · {columnName(activeCol)} 列 · {filtering ? `${order.length} / ${dataRows}` : run ? order.length : dataRows} 行</>}</span>
+      <div className="dt-actions">
+        <Button size="icon" aria-label="首行为表头" title={hasHeader ? '首行作为表头（点击改为 A、B、C 列名）' : '列名为 A、B、C（点击将首行作为表头）'} aria-pressed={hasHeader} onClick={() => toggleHeader(!hasHeader)}><PanelTop size={15} /></Button>
+        <Button size="icon" aria-label="冻结首列" title={freeze.frozen ? '取消冻结首列' : '冻结首列'} aria-pressed={freeze.frozen} onClick={toggleFreeze}><PanelLeft size={15} /></Button>
+        <Button ref={searchToggle} size="icon" className="dt-query-toggle" aria-label="搜索与筛选" title="搜索与筛选（Ctrl+F）" aria-pressed={queryBar === 'search'} data-active={filtering || undefined} onClick={() => queryBar === 'search' ? closeBar('search') : openSearch()}><Search size={15} /></Button>
+        <Button ref={sqlToggle} size="icon" className="dt-query-toggle" aria-label="SQL" title={queryBar === 'sql' ? '收起 SQL（保留查询结果，Esc 退出）' : '展开 SQL 查询（Esc 退出）'} aria-pressed={queryBar === 'sql'} data-active={!!run || undefined} onClick={() => queryBar === 'sql' ? closeBar('sql') : openSql()}><Database size={15} /></Button>
+        {!noActions && <Menu.Root><Menu.Trigger asChild><Button size="icon" aria-label="行列操作" title="当前单元格的行列操作（也可在表格中右键）"><MoreHorizontal size={15} /></Button></Menu.Trigger>
+          <Menu.Portal><Menu.Content className="context-menu" align="end" sideOffset={4} onCloseAutoFocus={e => e.preventDefault()}>{actions({ row: activeRow, col: activeCol }, Menu)}</Menu.Content></Menu.Portal></Menu.Root>}
+      </div>
+      {queryBar === 'search' && <div className="dt-query-bar dt-search-bar" role="search" aria-label="搜索与筛选">
+        <input className="dt-search-field" ref={search} autoFocus type="search" aria-label="搜索表格" placeholder="搜索表格" value={query} onChange={e => { setQuery(e.target.value); resetTop() }} />
+        <fieldset className="dt-column-filter" aria-label="列筛选"><select aria-label="筛选列" value={filter} onChange={e => setFilterCol(Number(e.target.value))}>{allCols.map(c => <option key={c} value={c}>{header(c)}{filters[c] ? '（已筛选）' : ''}</option>)}</select>
+          <input aria-label="列筛选：包含" placeholder="列中包含…" value={filters[filter] ?? ''} onChange={e => { setFilters({ ...filters, [filter]: e.target.value }); resetTop() }} /></fieldset>
+        <div className="dt-search-options"><label><input type="checkbox" checked={hide} onChange={e => { setHide(e.target.checked); resetTop() }} />仅显示命中行</label><span>{order.length} 行</span>
+          {filtering && <Button onClick={() => { setQuery(''); setFilters({}); setHide(false); resetTop() }}>清除</Button>}
+        </div>
       </div>}
-    </div>}
+      {queryBar === 'sql' && <form className="dt-query-bar dt-sql-form" aria-label="SQL 查询" onSubmit={e => { e.preventDefault(); if (!sqlEditor.current?.compositionStarted) submit(draftSql.current) }}>
+        <div className="dt-sql-input-row">
+          <SqlEditor editorRef={sqlEditor} draft={draftSql} data={sqlData} onRun={submit} onExit={exitSql} />
+          <Button type="submit">执行</Button>
+          <Button type="button" size="icon" aria-label="退出 SQL" title="退出 SQL 并恢复普通视图（Esc）" onClick={exitSql}><X size={14} /></Button>
+        </div>
+        {statusLine}
+      </form>}
+    </div>
     <ContextMenu.Root modal={false}><ContextMenu.Trigger asChild disabled={noActions} onContextMenu={event => {
       if (noActions) return
       const el = (event.target as Element).closest<HTMLElement>('[data-row]')
@@ -430,8 +449,8 @@ function Grid({ table, doc, view, raw, disabled, imeActive, queryKey, onComposit
     {!noActions && <ContextMenu.Portal><ContextMenu.Content className="context-menu" onCloseAutoFocus={e => e.preventDefault()}>{target && actions(target, ContextMenu)}</ContextMenu.Content></ContextMenu.Portal>}</ContextMenu.Root>
     <div className="dt-query-footer">
       <TableFormatInfo format={format} hasHeader={hasHeader} />
-      {(sqlMode && !searchOpen || feedback || summary || freeze.unavailable) && <div className="dt-footer-status">
-        {sqlMode && !searchOpen && statusLine}
+      {(sqlMode && !queryBar || feedback || summary || freeze.unavailable) && <div className="dt-footer-status">
+        {sqlMode && !queryBar && statusLine}
         {summary && <span role="status" className="dt-sql-status">{summary}</span>}
         {feedback && <span role={feedback.error ? 'alert' : 'status'} className="dt-sql-status">{feedback.text}</span>}
         {freeze.unavailable && <span role="status" className="dt-sql-status">无法记住本机冻结首列偏好</span>}
