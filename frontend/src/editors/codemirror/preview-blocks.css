@@ -1,6 +1,8 @@
 .folio-preview-image, .folio-preview-mermaid, .folio-preview-table {
   margin: 0;
-  padding: 8px 0 16px;
+  /* 块级预览不在 .cm-line 内，补上与正文行相同的左右内边距以对齐文字。 */
+  padding: 8px 16px 16px;
+  box-sizing: border-box;
   max-width: 100%;
   overflow-x: auto;
   color: var(--foreground);
@@ -26,3 +28,4 @@
 .source-host .folio-table-active .cm-line { padding: 0 8px; }
 .source-host .folio-table-active .cm-scroller { font: inherit; overflow: visible; }
 @media (max-width: 767px) { .folio-preview-table :is(th, td) { min-height: 40px; height: 40px; } }
+@media (max-width: 767px) { .folio-preview-image, .folio-preview-mermaid, .folio-preview-table { padding-inline: 4px; } }
