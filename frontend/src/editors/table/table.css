@@ -11,8 +11,12 @@
 .dt-row { position: absolute; }
 .dt-row > div, .dt-head > div { display: flex; align-items: stretch; flex: 1 1 0; min-width: 0; border: solid var(--border); border-width: 0 1px 1px 0; }
 .dt-value, .dt-missing { padding: 8px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: pre; flex: 1; min-width: 0; }
+.dt-sort { display: flex; align-items: center; gap: 4px; }
+.dt-column-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dt-column-type { flex: none; color: var(--muted-foreground); font: 400 10px var(--font-code); }
 .dt-pencil { padding: 0 8px; color: var(--muted-foreground); }
 .dt-scroll textarea { display: block; resize: none; width: 100%; padding: 6px 8px; color: inherit; background: var(--background); font: inherit; }
+.dt-number :is(.dt-value, .dt-missing, textarea) { text-align: right; font-variant-numeric: tabular-nums; }
 .dt-row [data-selected] { background: var(--selected); }.dt-editor mark { background: var(--selection); color: inherit; }
 .dt-empty { margin: 16px; }
 @media (max-width: 767px) { .dt-tools :is(input:not([type=checkbox]), select, button), .dt-tools label, .dt-pencil { min-height: 40px; }.dt-pencil { min-width: 40px; } }

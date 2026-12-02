@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import type { EditorView } from '@codemirror/view'
 import type { Text } from '@codemirror/state'
 import { redo, undo } from '@codemirror/commands'
@@ -9,6 +9,7 @@ import { MoreHorizontal, PanelTop, Pencil, Search, X } from 'lucide-react'
 import { Button } from '../../components/ui/button'
 import { checkTableSize, columnName, deleteRow, editCell, editColumn, insertRow, insertRowAbove, parseDelimited } from './delimited'
 import type { Delimiter, Edit, ParsedTable } from './delimited'
+import { inferColumnTypes } from './column-types'
 import { visibleRows, type Sort } from './row-order'
 import './table.css'
 
@@ -18,6 +19,7 @@ type Props = {
   onSource: () => void; onBlocked?: (message: string) => void
 }
 const rowHeight = 40
+const typeNames = { number: '数字', date: '日期', text: '文本' }
 type Position = { row: number; col: number }
 
 export function TableGrid(props: Props) {
@@ -40,9 +42,10 @@ function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked 
   const [filters, setFilters] = useState<Record<number, string>>({}), [filterCol, setFilterCol] = useState(0)
   const [sort, setSort] = useState<Sort>(), [hasHeader, setHasHeader] = useState(true), [searchOpen, setSearchOpen] = useState(false)
   const [selected, select] = useState<Position>({ row: 0, col: 0 }), [target, setTarget] = useState<Position>()
+  const columnTypes = useMemo(() => inferColumnTypes(table, hasHeader), [table, hasHeader])
   // 输入期间保持显示顺序，避免修改筛选／排序列时焦点跟着行移动。
   const [editing, setEditing] = useState<{ row: number; col: number; order: number[] }>()
-  const order = useMemo(() => editing?.order ?? visibleRows(table, query, hide, filters, sort, hasHeader), [editing, table, query, hide, filters, sort, hasHeader])
+  const order = useMemo(() => editing?.order ?? visibleRows(table, query, hide, filters, sort, hasHeader, columnTypes), [editing, table, query, hide, filters, sort, hasHeader, columnTypes])
   const scroll = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null), search = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
   const [top, setTop] = useState(0), [height, setHeight] = useState(480)
@@ -98,6 +101,14 @@ function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked 
     }
     begin(target, next)
   }
+  function renderSortHeader(col: number, name: ReactNode) {
+    const { type, invalidCount } = columnTypes[col], typeName = typeNames[type]
+    const description = `类型：${typeName}${invalidCount ? `。${invalidCount} 个值无法按${typeName}解析，排序时置后` : ''}`
+    return <button type="button" className="dt-value dt-sort" title={`按 ${header(col)} 排序`} aria-description={description} onClick={() => {
+      if (hasHeader) select({ row: 0, col })
+      setSort(sort?.col !== col ? { col, direction: 1 } : sort.direction === 1 ? { col, direction: -1 } : undefined)
+    }}><span className="dt-column-name">{name}</span>{type !== 'text' && <span className="dt-column-type" title={description} aria-hidden="true">{type === 'number' ? '123' : typeName}</span>}{sort?.col === col && <span aria-hidden="true">{sort.direction === 1 ? '↑' : '↓'}</span>}</button>
+  }
   function renderCell(row: number, col: number) {
     const draft = row === draftRow, cell = table.rows[row]?.cells[col], label = `第 ${row + 1} 行 ${columnName(col)} 列`
     if (editing?.row === row && editing.col === col && (cell || draft)) return <textarea ref={input} rows={1} aria-label={`编辑${label}`} value={cell?.value ?? ''} readOnly={disabled}
@@ -121,9 +132,7 @@ function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked 
       }} />
     const content = cell?.value ?? '', match = query ? content.toLowerCase().indexOf(query.toLowerCase()) : -1
     const text = match < 0 ? content : <>{content.slice(0, match)}<mark>{content.slice(match, match + query.length)}</mark>{content.slice(match + query.length)}</>
-    if (isHead(row)) return <><button type="button" className="dt-value" title={`按${header(col)}排序`} onClick={() => {
-      select({ row, col }); setSort(sort?.col !== col ? { col, direction: 1 } : sort.direction === 1 ? { col, direction: -1 } : undefined)
-    }}>{text || header(col)} {sort?.col === col && (sort.direction === 1 ? '↑' : '↓')}</button>{cell && <button className="dt-pencil" aria-label={`编辑${label}`} onClick={() => begin(row, col)} disabled={disabled}><Pencil size={14} /></button>}</>
+    if (isHead(row)) return <>{renderSortHeader(col, text || header(col))}{cell && <button className="dt-pencil" aria-label={`编辑${label}`} onClick={() => begin(row, col)} disabled={disabled}><Pencil size={14} /></button>}</>
     if (draft) return <button className="dt-value" aria-label={`新增行 ${columnName(col)} 列`} title="输入以新增一行" onClick={() => begin(row, col)} />
     if (!cell) return <span className="dt-missing" title="原文中没有此单元格">—</span>
     return <button className="dt-value" aria-label={`${label}：${content}`} title={content} disabled={disabled} onClick={() => begin(row, col)}>{text}</button>
@@ -186,8 +195,8 @@ function Grid({ table, doc, view, disabled, imeActive, onComposition, onBlocked 
     }}>
     <div className="dt-scroll" aria-label="表格滚动区域" tabIndex={0} ref={scroll} onScroll={e => setTop(e.currentTarget.scrollTop)}>
       <div role="table" aria-label="分隔文本" aria-rowcount={visibleCount + 1} aria-colcount={table.columns} style={{ height: (visibleCount + 1) * rowHeight, minWidth: table.columns * 160 + 44 }}>
-        <div role="row" className="dt-head"><div className="dt-rownum" aria-hidden="true">{hasHeader ? 1 : ''}</div>{cols.map(c => <div role="columnheader" data-row={hasHeader ? 0 : -1} data-col={c} aria-sort={sort?.col === c ? sort.direction === 1 ? 'ascending' : 'descending' : 'none'} key={c}>{hasHeader ? renderCell(0, c) : <button type="button" className="dt-value" title={`按 ${columnName(c)} 列排序`} onClick={() => setSort(sort?.col !== c ? { col: c, direction: 1 } : sort.direction === 1 ? { col: c, direction: -1 } : undefined)}>{columnName(c)} {sort?.col === c && (sort.direction === 1 ? '↑' : '↓')}</button>}</div>)}</div>
-        {indexes.map(i => { const row = order[i] ?? draftRow, draft = row === draftRow; return <div className="dt-row" role="row" aria-rowindex={i + 2} key={row} style={{ top: (i + 1) * rowHeight }}><div role="rowheader" className="dt-rownum" data-row={draft ? undefined : row} title={draft ? '输入以新增一行' : '原文行号'}>{draft ? '+' : row + 1}</div>{cols.map(c => <div role="cell" key={c} data-row={draft ? undefined : row} data-col={c} data-selected={selected.row === row && activeCol === c || undefined}>{renderCell(row, c)}</div>)}</div> })}
+        <div role="row" className="dt-head"><div className="dt-rownum" aria-hidden="true">{hasHeader ? 1 : ''}</div>{cols.map(c => <div role="columnheader" data-row={hasHeader ? 0 : -1} data-col={c} aria-sort={sort?.col === c ? sort.direction === 1 ? 'ascending' : 'descending' : 'none'} key={c}>{hasHeader ? renderCell(0, c) : renderSortHeader(c, columnName(c))}</div>)}</div>
+        {indexes.map(i => { const row = order[i] ?? draftRow, draft = row === draftRow; return <div className="dt-row" role="row" aria-rowindex={i + 2} key={row} style={{ top: (i + 1) * rowHeight }}><div role="rowheader" className="dt-rownum" data-row={draft ? undefined : row} title={draft ? '输入以新增一行' : '原文行号'}>{draft ? '+' : row + 1}</div>{cols.map(c => <div role="cell" key={c} className={columnTypes[c].type === 'number' ? 'dt-number' : undefined} data-row={draft ? undefined : row} data-col={c} data-selected={selected.row === row && activeCol === c || undefined}>{renderCell(row, c)}</div>)}</div> })}
       </div>
       {!order.length && <p className="dt-empty">没有可显示的数据行。</p>}
     </div></ContextMenu.Trigger>
