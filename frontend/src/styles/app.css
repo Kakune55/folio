@@ -950,3 +950,4 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .conflict-heading .button { flex-shrink: 0; }
 .conflict-dialog .diff-view { margin-top: 4px; }
 .conflict-path { margin: 0; overflow-wrap: anywhere; font-family: var(--font-code); font-size: 12px; color: var(--muted-foreground); }
+.save-as-dialog .directory-picker-browser { height: auto; min-height: 96px; max-height: 240px; }
