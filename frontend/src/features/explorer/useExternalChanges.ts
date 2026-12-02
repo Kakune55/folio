@@ -35,6 +35,7 @@ export function useExternalChanges(workspaceId: string) {
           const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)])
           void client.invalidateQueries({ queryKey: ['tree'] })
           void client.invalidateQueries({ queryKey: ['trash'] })
+          void client.invalidateQueries({ queryKey: ['links'] })
           let busy = false
           for (const session of workspace.list()) {
             if (!all && !affected.some(path => session.path === path || session.path.startsWith(`${path}/`))) continue

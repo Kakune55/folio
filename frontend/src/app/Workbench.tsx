@@ -40,6 +40,8 @@ import { FileIcon } from '../features/explorer/FileIcon'
 import { Explorer } from '../features/explorer/Explorer'
 import { TrashDialog } from '../features/explorer/TrashDialog'
 import { useEntryOperations } from '../features/explorer/useEntryOperations'
+import { LinkReport, LinksPanel } from '../features/links/LinksPanel'
+import type { LinkEntry } from '../services/api'
 import type { Session } from '../sessions/workspace'
 import { DocumentEditor } from '../editors/registry'
 import { imageMarkdown, relativeFileLink, resolveFileLink } from '../editors/bridge'
@@ -86,6 +88,8 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
   const [directory, setDirectory] = useState('')
   const [trashOpen, setTrashOpen] = useState(false)
   const [navigationOpen, setNavigationOpen] = useState(false)
+  const [linksOpen, setLinksOpen] = useState(false)
+  const [linkReportOpen, setLinkReportOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [closingTabs, setClosingTabs] = useState(false)
   const closingTabsRef = useRef(false)
@@ -118,7 +122,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
   const onSearchLocated = useCallback<SearchLocated>((target, found) => {
     if (target.id !== searchSequence.current) return
     setSearchTarget(undefined)
-    if (!found && target.contentMatch) notify.info('当前正文中未找到该关键词，文件可能已修改；Markdown 标记中的命中可切换源码后重搜。')
+    if (!found && target.contentMatch) notify.info(target.location ? '索引位置与当前正文不符，未定位到链接。请保存或重建索引后重试。' : '当前正文中未找到该关键词，文件可能已修改；Markdown 标记中的命中可切换源码后重搜。')
   }, [])
   const ThemeIcon = theme === 'system' ? Monitor : theme === 'light' ? Sun : Moon
   const themeLabel = theme === 'system' ? '跟随系统' : theme === 'light' ? '浅色' : '深色'
@@ -152,6 +156,16 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
     } catch (error) { if (sequence === requestSequence.current) notify.error(error instanceof Error ? error.message : '文件打开失败') }
     finally { if (sequence === requestSequence.current) setLoading(false) }
   }, [open, setNotice, setLoading, setSidebar])
+
+  const locateLink = (entry: LinkEntry) => {
+    const id = ++searchSequence.current
+    if (mobile) setLinksOpen(false)
+    void openFile(entry.source).then(() => {
+      if (id === searchSequence.current && useUI.getState().activePath === entry.source) {
+        setSearchTarget({ id, path: entry.source, query: entry.raw, contentMatch: true, location: { line: entry.line, column: entry.column } })
+      }
+    })
+  }
 
   useEffect(() => {
     if (!focusPath || activePath !== focusPath || loading || searchOpen) return
@@ -369,9 +383,10 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
     <header className="topbar"><div className="brand"><span className="brand-mark">f</span><span>Folio</span><span className="workspace-name">个人工作区</span></div>
       <input ref={uploadInput} className="visually-hidden" tabIndex={-1} aria-hidden="true" type="file" multiple aria-label="上传附件文件" onChange={(event) => void uploadAttachments(Array.from(event.target.files ?? []))} />
       <input ref={cameraInput} className="visually-hidden" tabIndex={-1} aria-hidden="true" type="file" accept="image/*" capture="environment" aria-label="拍照上传文件" onChange={(event) => void uploadAttachments(Array.from(event.target.files ?? []).map((file) => new File([file], `photo-${crypto.randomUUID().slice(0, 12)}-${file.name}`, { type: file.type, lastModified: file.lastModified })))} />
-      <div className="topbar-actions"><Button className="quick-open-trigger" aria-label={mobile ? '搜索' : '搜索 Ctrl P'} aria-keyshortcuts="Control+p Meta+p Control+Shift+f Meta+Shift+f" title="搜索（Ctrl/Cmd+P）" onClick={() => setSearchOpen(true)}><Search size={16} /><span>搜索</span><kbd aria-hidden="true">Ctrl P</kbd></Button>{!mobile ? <><Button size="icon" aria-label="打开回收站" title="回收站" onClick={() => setTrashOpen(true)}><Trash2 size={17} /></Button><Button size="icon" aria-label="上传附件" title={`上传到：${directory || '工作区根目录'}`} disabled={uploading} onClick={() => uploadInput.current?.click()}><Upload size={17} /></Button><Button size="icon" aria-label={`主题：${themeLabel}`} title={`主题：${themeLabel}`} onClick={() => setTheme(theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system')}><ThemeIcon size={17} /></Button>
+      <div className="topbar-actions"><Button className="quick-open-trigger" aria-label={mobile ? '搜索' : '搜索 Ctrl P'} aria-keyshortcuts="Control+p Meta+p Control+Shift+f Meta+Shift+f" title="搜索（Ctrl/Cmd+P）" onClick={() => setSearchOpen(true)}><Search size={16} /><span>搜索</span><kbd aria-hidden="true">Ctrl P</kbd></Button>{!mobile ? <><Button size="icon" aria-label="打开回收站" title="回收站" onClick={() => setTrashOpen(true)}><Trash2 size={17} /></Button><Button size="icon" aria-label="上传附件" title={`上传到：${directory || '工作区根目录'}`} disabled={uploading} onClick={() => uploadInput.current?.click()}><Upload size={17} /></Button><Button size="icon" aria-label={`主题：${themeLabel}`} title={`主题：${themeLabel}`} onClick={() => setTheme(theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system')}><ThemeIcon size={17} /></Button><Button size="icon" aria-label="链接面板" title="链接面板" aria-pressed={linksOpen} onClick={() => setLinksOpen(value => !value)}><Link2 size={17} /></Button>
         <Button size="icon" aria-label={navigationOpen ? '收起大纲与缩略图' : '展开大纲与缩略图'} title="大纲 / 文本缩略图" aria-pressed={navigationOpen} onClick={() => setNavigationOpen((value) => !value)}><PanelRight size={17} /></Button><Button size="icon" aria-label="分享管理" title="分享管理" onClick={() => navigate('/shares', { state: { path: current?.path } })}><Share2 size={17} /></Button><Button size="icon" aria-label="个性化" title="个性化" onClick={() => setAppearanceOpen(true)}><SlidersHorizontal size={17} /></Button><Button size="icon" aria-label="查看快捷键" title="快捷键" onClick={() => setShortcutsOpen(true)}><Keyboard size={17} /></Button><Button size="icon" aria-label="退出登录" title="保存全部文件并退出登录" disabled={uploading} onClick={() => void handleLogout()}><LogOut size={17} /></Button></> : <Menu.Root modal={false}>
         <Menu.Trigger asChild><Button size="icon" aria-label="更多操作" title="更多操作"><MoreHorizontal size={19} /></Button></Menu.Trigger><Menu.Portal><Menu.Content className="context-menu workbench-more-menu" align="end" sideOffset={5}>
+          <Menu.Item onSelect={() => { setSidebar(false); setLinksOpen(value => !value) }}><Link2 size={16} />链接面板</Menu.Item>
           {current && <><Menu.Label className="workbench-menu-label">{current.path}</Menu.Label>{isEditableViewer(current.viewer) && <><Menu.Item disabled={current.composing || current.locked || current.state === 'saving' || (!current.dirty && !current.external)} onSelect={() => void handleSave(current.path)}><Save size={16} />保存当前文件</Menu.Item><Menu.Item onSelect={() => downloadDraft(current.path, current.source)}><ArrowDownToLine size={16} />下载当前草稿</Menu.Item></>}{!isEditableViewer(current.viewer) && <Menu.Item asChild><a href={fileURL(current.path)} download><ArrowDownToLine size={16} />下载文件</a></Menu.Item>}<Menu.Item disabled={current.locked} onSelect={() => setSharingPath(current.path)}><Link2 size={16} />创建分享</Menu.Item><Menu.Separator /></>}
           <Menu.Item disabled={uploading} onSelect={() => uploadInput.current?.click()}><Upload size={16} />上传附件</Menu.Item><Menu.Item aria-label="打开回收站" onSelect={() => setTrashOpen(true)}><Trash2 size={16} />回收站</Menu.Item><Menu.Item onSelect={() => setTheme(theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system')}><ThemeIcon size={16} />主题：{themeLabel}</Menu.Item><Menu.CheckboxItem checked={navigationOpen} onCheckedChange={value => setNavigationOpen(value)}><PanelRight size={16} />大纲与缩略图<Menu.ItemIndicator className="workbench-menu-indicator"><Check size={14} /></Menu.ItemIndicator></Menu.CheckboxItem><Menu.Item onSelect={() => setAppearanceOpen(true)}><SlidersHorizontal size={16} />个性化</Menu.Item><Menu.Item onSelect={() => setShortcutsOpen(true)}><Keyboard size={16} />快捷键</Menu.Item><Menu.Item onSelect={() => navigate('/shares', { state: { path: current?.path } })}><Share2 size={16} />分享管理</Menu.Item><Menu.Separator /><Menu.Item disabled={uploading} onSelect={() => void handleLogout()}><LogOut size={16} />退出登录</Menu.Item>
         </Menu.Content></Menu.Portal></Menu.Root>}</div>
@@ -411,7 +426,8 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
       {external.warning && <div className="notice" role="status"><Info size={16} /><span>{external.warning}</span><Button disabled={external.checking} onClick={() => void external.check()}>重新检查</Button></div>}
       {current?.external && !current.dirty && <div className="notice" role="status"><Info size={16} /><span>{current.external === 'missing' ? '磁盘文件已被移走或删除，当前显示缓存内容。可下载草稿或另存副本。' : '磁盘文件已发生变化，当前显示旧版本。重新加载会重置撤销历史。'}</span>{current.external === 'changed' && <Button variant="outline" onClick={() => void reloadCurrent()}>加载磁盘版本</Button>}{isEditableViewer(current.viewer) && <Button onClick={() => void loadComparison()}>比较并另存</Button>}</div>}
       {current && ['error', 'conflict'].includes(current.state) && <div className="notice save-error" role="alert"><Info size={16} /><span>{current.error}</span>{current.state === 'conflict' ? <Button variant="outline" onClick={() => void loadComparison()}>比较版本</Button> : <Button variant="outline" onClick={() => void handleSave(current.path)}>重试保存</Button>}</div>}
-      {loading ? <div className="editor-loading" role="status">正在读取文件…</div> : current ? <div className="editor-scroll" inert={current.locked} key={current.id + current.path + current.generation + editorAttempt}><EditorBoundary retry={() => { workspace.setMode(current.path, 'source'); setEditorAttempt((value) => value + 1) }}><Suspense fallback={<div className="editor-loading">正在加载编辑器…</div>}><DocumentEditor formatbarVisible={!mobile || formatsOpen} navigationOpen={navigationOpen} session={current} sessions={workspace} onBlocked={onBlocked} bridge={bridge} searchTarget={searchTarget} onSearchLocated={onSearchLocated} workspaceId={workspaceId} positionKey={readingPositionKey(workspaceId, principal.id)} onWordCount={onWordCount} /></Suspense></EditorBoundary></div> : <div className="empty-workspace"><FileText size={28} strokeWidth={1.3} /><h1>为想法留一个位置</h1><p>从左侧打开文件，或写下第一篇笔记。</p><Button variant="outline" onClick={() => startCreate('file')}><FilePlus2 size={15} />新建笔记</Button></div>}
+      <div className="document-editor-row">{loading ? <div className="editor-loading" role="status">正在读取文件…</div> : current ? <div className="editor-scroll" inert={current.locked} key={current.id + current.path + current.generation + editorAttempt}><EditorBoundary retry={() => { workspace.setMode(current.path, 'source'); setEditorAttempt((value) => value + 1) }}><Suspense fallback={<div className="editor-loading">正在加载编辑器…</div>}><DocumentEditor formatbarVisible={!mobile || formatsOpen} navigationOpen={navigationOpen && !linksOpen} session={current} sessions={workspace} onBlocked={onBlocked} bridge={bridge} searchTarget={searchTarget} onSearchLocated={onSearchLocated} workspaceId={workspaceId} positionKey={readingPositionKey(workspaceId, principal.id)} onWordCount={onWordCount} /></Suspense></EditorBoundary></div> : <div className="empty-workspace"><FileText size={28} strokeWidth={1.3} /><h1>为想法留一个位置</h1><p>从左侧打开文件，或写下第一篇笔记。</p><Button variant="outline" onClick={() => startCreate('file')}><FilePlus2 size={15} />新建笔记</Button></div>}
+      {linksOpen && <LinksPanel path={current?.path ?? ''} locate={locateLink} onReport={() => setLinkReportOpen(true)} onClose={() => setLinksOpen(false)} />}</div>
     </section></main></div>
     <footer className="statusbar" aria-label="编辑状态">
       <div className="statusbar-left"><span className="save-status" role="status">{current ? current.composing ? '输入法候选待确认，自动保存暂停' : current.external && !current.dirty ? '磁盘版本已变化' : current.locked ? '正在处理文件操作…' : current.pendingUploads ? '正在上传图片…' : isEditableViewer(current.viewer) ? saveLabels[current.state] : '只读预览' : ''}</span><span className="draft-cache-state" data-phase={current?.dirty ? recovery.phase : undefined}>{current?.dirty && isEditableViewer(current.viewer) ? recovery.phase === 'ready' ? '本机恢复副本已更新' : recovery.phase === 'failed' ? '本机恢复副本不可用' : '正在更新本机恢复副本…' : ''}</span></div>
@@ -420,6 +436,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
     </footer>
     <ImagePreviewDialog key={imagePreview.file?.url} image={imagePreview.owner === imageOwner ? imagePreview.file : undefined} onClose={() => setImagePreview({ owner: imageOwner })} />
     <RemoteChangeNotices notices={external.notices} onConflict={session => void loadComparison(session)} />
+    {linkReportOpen && <LinkReport close={() => setLinkReportOpen(false)} locate={locateLink} open={path => { if (mobile) setLinksOpen(false); void openFile(path) }} />}
 
     <Dialog.Root open={!!discardUpload} onOpenChange={(value) => { if (!value) setDiscardUpload(undefined) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content"><Dialog.Title>移除待上传原件？</Dialog.Title><Dialog.Description>「{discardUpload?.file.name}」移除后将不再由当前页面保留。请先确认已上传或已下载原件；此操作不会删除服务器文件。</Dialog.Description><div className="dialog-actions"><Button onClick={() => setDiscardUpload(undefined)}>取消</Button><Button variant="outline" onClick={() => { if (discardUpload) uploadQueue.remove(discardUpload.id); setDiscardUpload(undefined) }}>确认移除原件</Button></div></DialogContent></Dialog.Portal></Dialog.Root>
     <DraftRecovery manager={manager} open={recoveryOpen} onOpenChange={setRecoveryOpen} onNotice={onBlocked} onOpen={(path) => { void client.invalidateQueries({ queryKey: ['tree'] }); void openFile(path) }} />

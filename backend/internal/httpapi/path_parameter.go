@@ -10,7 +10,7 @@ func validateQueryPath(w http.ResponseWriter, r *http.Request) bool {
 	switch r.URL.Path {
 	case "/api/v1/files/content", "/api/v1/files/revision", "/api/v1/files/metadata",
 		"/api/v1/files/download", "/api/v1/files/preview", "/api/v1/entries/revision",
-		"/api/v1/entries", "/api/v1/search/file-status":
+		"/api/v1/entries", "/api/v1/search/file-status", "/api/v1/links/backlinks":
 		values, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
 			writeError(w, 400, "invalid_request", "查询参数编码不正确；请将工作区相对路径 URL 编码后放入 ?path=...", map[string]string{"expected": "query:path"})

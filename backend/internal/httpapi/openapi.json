@@ -1649,6 +1649,53 @@
         ]
       }
     },
+    "/links/backlinks": {
+      "get": {
+        "operationId": "listBacklinks",
+        "summary": "列出指向路径的反向引用",
+        "tags": ["搜索"],
+        "x-folio-permissions": {"search": "read"},
+        "parameters": [
+          {"name":"path","in":"query","required":true,"schema":{"type":"string"},"description":"工作区相对目标路径，允许尚不存在。"},
+          {"$ref":"#/components/parameters/LinkOffset"}, {"$ref":"#/components/parameters/LinkLimit"}
+        ],
+        "responses": {
+          "200": {"description":"已保存的索引结果，按源路径和原文字节位置排序。","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LinkPage"}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "409":{"$ref":"#/components/responses/409"}, "503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
+    "/links/broken": {
+      "get": {
+        "operationId": "listBrokenLinks",
+        "summary": "列出目标不存在的链接",
+        "description": "仅检查已保存、在正文索引限额内的 Markdown；不检查查询参数或锚点是否有效。宿主外写后可用 /search/rebuild 重建。",
+        "tags": ["搜索"],
+        "x-folio-permissions": {"search": "read"},
+        "parameters": [
+          {"name":"path","in":"query","schema":{"type":"string"},"description":"可选源文件相对路径；空或省略表示整个工作区。"},
+          {"$ref":"#/components/parameters/LinkOffset"}, {"$ref":"#/components/parameters/LinkLimit"}
+        ],
+        "responses": {
+          "200": {"description":"已保存的索引结果，按源路径和原文字节位置排序。","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LinkPage"}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "409":{"$ref":"#/components/responses/409"}, "503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
+    "/links/unreferenced": {
+      "get": {
+        "operationId": "listUnreferencedAttachments",
+        "summary": "列出未引用附件",
+        "description": "列出未被已索引 Markdown 引用的非 Markdown／表格文件；不是删除建议。",
+        "tags": ["搜索"],
+        "x-folio-permissions": {"search": "read"},
+        "parameters": [{"$ref":"#/components/parameters/LinkOffset"}, {"$ref":"#/components/parameters/LinkLimit"}],
+        "responses": {
+          "200": {"description":"按路径排序。","content":{"application/json":{"schema":{"type":"object","required":["entries","truncated","status"],"properties":{"entries":{"type":"array","items":{"type":"string"}},"truncated":{"type":"boolean"},"status":{"$ref":"#/components/schemas/SearchStatus"}}}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "409":{"$ref":"#/components/responses/409"}, "503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
     "/search/rebuild": {
       "post": {
         "operationId": "rebuildSearch",
@@ -2286,6 +2333,10 @@
     }
   },
   "components": {
+    "parameters": {
+      "LinkOffset": {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"default":0}},
+      "LinkLimit": {"name":"limit","in":"query","description":"最多返回 200 项。","schema":{"type":"integer","minimum":1,"maximum":1000,"default":200}}
+    },
     "securitySchemes": {
       "accessToken": {
         "type": "http",
@@ -2919,6 +2970,24 @@
           "revision"
         ],
         "additionalProperties": false
+      },
+      "LinkPage": {
+        "type":"object", "required":["entries","truncated","status"],
+        "properties":{
+          "entries":{"type":"array","items":{"$ref":"#/components/schemas/LinkEntry"}},
+          "truncated":{"type":"boolean","description":"还有结果；以本页条数加 offset 读取下一页。"},
+          "status":{"$ref":"#/components/schemas/SearchStatus"}
+        }
+      },
+      "LinkEntry": {
+        "type":"object", "required":["source","target","query","fragment","start","end","kind","raw","line","column","excerpt"],
+        "properties":{
+          "source":{"type":"string"}, "target":{"type":"string","description":"根相对规范路径；空表示工作区根。"},
+          "query":{"type":"string","description":"含原 ? 分隔符。"}, "fragment":{"type":"string","description":"含原 # 分隔符。"},
+          "start":{"type":"integer","description":"原文 UTF-8 零基字节偏移（含 BOM）。"}, "end":{"type":"integer","description":"目标范围尾部（不含）。"},
+          "kind":{"enum":["link","image","definition","html-link","html-image"]}, "raw":{"type":"string"},
+          "line":{"type":"integer","minimum":1}, "column":{"type":"integer","minimum":1,"description":"该行的一基 UTF-16 位置，不含 BOM。"}, "excerpt":{"type":"string"}
+        }
       },
       "SearchStatus": {
         "type": "object",

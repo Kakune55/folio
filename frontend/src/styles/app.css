@@ -80,6 +80,29 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .tab.active { background: var(--background); border-bottom-color: var(--accent); color: var(--foreground); }
 .tab:hover:not(.active) { background: var(--surface-hover); }
 .document-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.document-editor-row { display: flex; flex: 1; min-height: 0; min-width: 0; position: relative; }
+.document-editor-row > .editor-scroll { min-width: 0; }
+.document-editor-row > :is(.empty-workspace,.editor-loading) { flex: 1; }
+.document-navigation.links-panel { width: 245px; }
+.links-panel header { display: flex; align-items: center; justify-content: space-between; padding-inline: 4px; border-bottom: 1px solid var(--border); }
+.links-panel header .button, .links-report-trigger { font-size: 12px; }
+.links-panel .links-report-trigger { margin: auto 8px 8px; }
+.links-list { overflow: auto; min-height: 0; }
+.links-list section { padding: 10px 0; }
+.links-list section + section { border-top: 1px solid var(--border); }
+.links-list h3 { font-size: 12px; font-weight: 600; padding: 0 12px; margin: 4px 0; }
+.links-list p { font-size: 12px; padding: 6px 12px; color: var(--muted-foreground); margin: 0; }
+.links-list ul { list-style: none; padding: 0; margin: 0; }
+.link-row { display: block; width: 100%; text-align: left; padding: 7px 12px; cursor: pointer; font-size: 13px; overflow-wrap: anywhere; }
+.link-row:hover, .link-row:focus-visible { background: var(--surface-hover); }
+.link-row strong, .link-row small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.link-row strong { font-weight: 500; }
+.link-row small { color: var(--muted-foreground); }
+.link-report .links-list { max-height: 50vh; border-block: 1px solid var(--border); }
+@media (max-width: 767px) {
+  .document-navigation.links-panel { position: absolute; inset: 0 0 0 auto; width: min(290px, 87%); z-index: 2; }
+  .link-row { min-height: 42px; }
+}
 .document-toolbar { min-height: 50px; padding: 8px 24px; display: flex; justify-content: space-between; gap: 10px; align-items: center; }
 .breadcrumb { gap: 7px; font-size: 11px; color: var(--muted-foreground); min-width: 0; }
 .breadcrumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

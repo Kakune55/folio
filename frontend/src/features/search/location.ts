@@ -1,4 +1,4 @@
-export type SearchTarget = { id: number; path: string; query: string; contentMatch: boolean }
+export type SearchTarget = { id: number; path: string; query: string; contentMatch: boolean; location?: { line: number; column: number } }
 export type SearchLocated = (target: SearchTarget, found: boolean) => void
 
 // 对齐服务端字面匹配：仅折叠 ASCII 大小写，不改变 UTF-16 长度和编辑器位置。

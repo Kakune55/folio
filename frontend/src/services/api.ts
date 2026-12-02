@@ -43,6 +43,9 @@ export type SystemDisk = Record<'workspace' | 'appData', { bytes: number; files:
 export type TokenPermissions = { files: 'none' | 'read' | 'write'; search: 'none' | 'read' | 'write'; trash: 'none' | 'read' | 'write' }
 export type AccessToken = { id: number; name: string; prefix: string; createdAt: number; expiresAt: number; lastUsedAt: number; permissions: TokenPermissions }
 export type StorageDetails = { used: number; quota: number; categories: { key: string; bytes: number }[] }
+export type LinkEntry = { source: string; target: string; raw: string; line: number; column: number; start: number; end: number; kind: string; query: string; fragment: string; excerpt: string }
+export type LinkPage<T> = { entries: T[]; truncated: boolean; status: SearchStatus }
+
 export const api = {
   tokens: () => request<{ entries: AccessToken[] }>('/user/tokens'),
   createToken: (name: string, expiresAt: number, permissions: TokenPermissions) => request<AccessToken & { token: string }>('/user/tokens', { method: 'POST', body: JSON.stringify({ name, expiresAt, permissions }) }),
@@ -62,6 +65,9 @@ export const api = {
   search: (query: string, mode: 'names' | 'full', signal?: AbortSignal) => request<SearchResponse>(`/search?q=${encodeURIComponent(query)}&mode=${mode === 'names' ? 'names' : ''}`, { signal }),
   fileIndexStatus: (path: string, revision: string, signal?: AbortSignal) => request<FileIndexStatus>(`/search/file-status?path=${encodeURIComponent(path)}&revision=${encodeURIComponent(revision)}`, { signal }),
   searchStatus: () => request<SearchStatus>('/search/status'),
+  backlinks: (path: string, signal?: AbortSignal) => request<LinkPage<LinkEntry>>(`/links/backlinks?path=${encodeURIComponent(path)}&limit=50`, { signal }),
+  brokenLinks: (path = '', signal?: AbortSignal) => request<LinkPage<LinkEntry>>(`/links/broken?path=${encodeURIComponent(path)}&limit=50`, { signal }),
+  unreferenced: (signal?: AbortSignal) => request<LinkPage<string>>('/links/unreferenced?limit=50', { signal }),
   rebuildIndex: () => request('/search/rebuild', { method: 'POST' }),
   me: () => request<Principal>('/auth/me'),
   login: async (username: string, password: string) => { const principal = await request<Principal>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }); setCSRF(principal.csrfToken); return principal },
@@ -129,5 +135,5 @@ export async function uploadFile(file: File, directory: string, onProgress?: (pe
       }
     }
     const form = new FormData(); form.append('file', file); xhr.send(form)
-  })
+})
 }

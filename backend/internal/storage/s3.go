@@ -755,11 +755,24 @@ func (r *S3Store) ScanPath(ctx context.Context, target string, visit func(IndexE
 			return nil, err
 		}
 		var result []IndexEntry
+		directories := make(map[string]bool)
 		for _, o := range all {
 			if err = ctx.Err(); err != nil {
 				return nil, err
 			}
-			if !public(o.Name) || strings.HasSuffix(o.Name, "/") || target != "" && o.Name != target && !strings.HasPrefix(o.Name, target+"/") {
+			name := strings.TrimSuffix(o.Name, "/")
+			if !public(name) || target != "" && name != target && !strings.HasPrefix(name, target+"/") {
+				continue
+			}
+			dir := path.Dir(name)
+			if name != o.Name {
+				dir = name
+			}
+			for ; dir != "." && (target == "" || dir == target || strings.HasPrefix(dir, target+"/")) && !directories[dir]; dir = path.Dir(dir) {
+				directories[dir] = true
+				result = append(result, IndexEntry{Path: dir, Directory: true})
+			}
+			if name != o.Name {
 				continue
 			}
 			stamp := o.ETag
@@ -770,7 +783,7 @@ func (r *S3Store) ScanPath(ctx context.Context, target string, visit func(IndexE
 				}
 				stamp = digest(data)
 			}
-			result = append(result, IndexEntry{o.Name, stamp, o.Size})
+			result = append(result, IndexEntry{Path: o.Name, Stamp: stamp, Size: o.Size})
 		}
 		return result, nil
 	}()

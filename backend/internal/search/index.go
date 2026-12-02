@@ -99,7 +99,7 @@ func openDB(filename string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(2)
-	if _, err = db.Exec(`CREATE VIRTUAL TABLE IF NOT EXISTS documents USING fts5(path,body,stamp UNINDEXED,tokenize='trigram');`); err != nil {
+	if _, err = db.Exec(`CREATE VIRTUAL TABLE IF NOT EXISTS documents USING fts5(path,body,stamp UNINDEXED,tokenize='trigram');` + linkSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -294,10 +294,10 @@ func (i *Index) update(ctx context.Context, full bool, paths []string) (int, err
 	defer tx.Rollback()
 	known := map[string]string{}
 	if full {
-		_, err = tx.ExecContext(ctx, "DELETE FROM documents")
+		_, err = tx.ExecContext(ctx, "DELETE FROM documents; DELETE FROM link_paths; DELETE FROM file_links;")
 	} else {
 		var rows *sql.Rows
-		query := "SELECT path,stamp FROM documents"
+		query := "SELECT path,stamp FROM link_paths"
 		args := []any{}
 		if paths != nil {
 			conditions := make([]string, 0, len(paths))
@@ -332,6 +332,12 @@ func (i *Index) update(ctx context.Context, full bool, paths []string) (int, err
 		if exists && previous == entry.Stamp {
 			return nil
 		}
+		if err := clearLinkPath(ctx, tx, entry.Path); err != nil {
+			return err
+		}
+		if entry.Directory {
+			return indexLinks(ctx, tx, entry, "")
+		}
 		body := ""
 		if entry.Size <= bodyLimit {
 			var err error
@@ -340,7 +346,7 @@ func (i *Index) update(ctx context.Context, full bool, paths []string) (int, err
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM documents WHERE path=?", entry.Path); err != nil {
+		if err := indexLinks(ctx, tx, entry, body); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO documents(path,body,stamp) VALUES(?,?,?)", entry.Path, body, entry.Stamp)
@@ -357,7 +363,7 @@ func (i *Index) update(ctx context.Context, full bool, paths []string) (int, err
 	}
 	if err == nil {
 		for name := range known {
-			if _, err = tx.ExecContext(ctx, "DELETE FROM documents WHERE path=?", name); err != nil {
+			if err = clearLinkPath(ctx, tx, name); err != nil {
 				break
 			}
 		}

@@ -227,6 +227,7 @@ func (a *api) register(mux *http.ServeMux) {
 	a.registerAttachments(mux)
 	a.registerEntries(mux)
 	a.registerSearch(mux)
+	a.registerLinks(mux)
 	mux.HandleFunc("POST /api/v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		if a.Auth == nil {
 			writeError(w, 503, "unavailable", "认证服务不可用", nil)
@@ -334,12 +335,11 @@ func (a *api) register(mux *http.ServeMux) {
 		if !validatePathParameter(w, name, body.Path != nil, "body") {
 			return
 		}
-		if err := a.Workspace.Mkdir(name); err != nil {
+		err := a.Workspace.Mkdir(name)
+		a.indexChange(r, err, name)
+		if err != nil {
 			storageError(w, err)
 			return
-		}
-		if a.Events != nil {
-			a.Events.publish(requestSource(r), name)
 		}
 		writeJSON(w, 201, map[string]string{"path": name})
 	}))

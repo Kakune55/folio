@@ -131,13 +131,14 @@ func TestFileAPIsUpdateOnlyAffectedSearchPaths(t *testing.T) {
 	check(uploaded, 201)
 	wait("uploaded_body_token", "", 1)
 	wait("external_unnotified_token", "", 0)
+	check(call("POST", "/directories", map[string]string{"path": "empty"}, ""), 201)
+	wait("uploaded_body_token", "", 1)
 	before := index.Status().IndexedAt
 	check(call("POST", "/files", map[string]string{"path": "moved/renamed.log", "content": "must_not_replace"}, ""), 409)
-	check(call("POST", "/directories", map[string]string{"path": "empty"}, ""), 201)
 	check(call("POST", "/auth/password", map[string]string{}, ""), 400)
 	time.Sleep(100 * time.Millisecond)
 	if index.Status().IndexedAt != before {
-		t.Fatal("失败写入、空目录或账号设置不应触发索引")
+		t.Fatal("失败写入或账号设置不应触发索引")
 	}
 	// 不确定的磁盘操作结果仍需核对；恢复目标未知时执行一次全量补偿。
 	a := &api{Options: Options{Search: index}}

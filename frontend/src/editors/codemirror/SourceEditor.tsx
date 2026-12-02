@@ -314,7 +314,15 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
   useEffect(() => {
     const view = editorView.current
     if (!view || !searchTarget || searchTarget.path !== session.path || session.locked) return
-    const range = literalRange(view.state.doc.toString(), searchTarget.query)
+    const location = searchTarget.location
+    let range: { from: number; to: number } | undefined
+    if (location) {
+      if (location.line <= view.state.doc.lines) {
+        const line = view.state.doc.line(location.line)
+        const from = location.column - 1
+        if (line.text.slice(from, from + searchTarget.query.length) === searchTarget.query) range = { from: line.from + from, to: line.from + from + searchTarget.query.length }
+      }
+    } else range = literalRange(view.state.doc.toString(), searchTarget.query)
     if (range) {
       if (session.viewer === 'table' && session.mode === 'rich') sessions.setMode(session.path, 'source')
       // 显式搜索导航优先，不能再被初始化的延迟滚动恢复覆盖。
