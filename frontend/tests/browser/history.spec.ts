@@ -20,6 +20,10 @@ test('保存两次后按原文比较和恢复，未保存修改时禁止恢复',
   await page.locator('[data-entry-path]').and(page.getByRole('button', { name, exact: true })).click()
   await page.getByRole('button', { name: '源码', exact: true }).click()
   const editor = page.getByRole('textbox', { name: '源码编辑器' })
+  await page.getByRole('button', { name: '版本历史', exact: true }).click()
+  const panel = page.getByRole('complementary', { name: '版本历史' })
+  await expect(panel.getByText('暂无历史', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '版本历史', exact: true }).click()
   const save = async (content: string) => {
     await editor.fill(content)
     const saved = page.waitForResponse(response => response.url().includes('/files/content?') && response.request().method() === 'PUT')
@@ -32,7 +36,6 @@ test('保存两次后按原文比较和恢复，未保存修改时禁止恢复',
   await save(second)
   await save(third)
   await page.getByRole('button', { name: '版本历史', exact: true }).click()
-  const panel = page.getByRole('complementary', { name: '版本历史' })
   const list = panel.getByRole('list', { name: '已保存的历史版本' })
   await expect(list.getByRole('button')).toHaveCount(2)
   await list.getByRole('button').nth(1).click()

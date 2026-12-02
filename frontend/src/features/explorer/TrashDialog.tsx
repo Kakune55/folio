@@ -71,19 +71,19 @@ export function TrashDialog({ open, onOpenChange }: { open: boolean; onOpenChang
       <select aria-label="回收记录排序" value={sort} disabled={!!working} onChange={(event) => setSort(event.target.value)}><option value="newest">最近删除优先</option><option value="oldest">最早删除优先</option><option value="name">名称排序</option></select>
       <Button size="icon" aria-label="刷新回收站" title="刷新回收站" disabled={!!working || query.isFetching} onClick={() => void refresh()}><RefreshCw size={16} /></Button>
     </div>
-    <div className="trash-selection">
-      <span>{chosen.length ? `已选择 ${chosen.length} 项` : '选择文件以批量管理'}</span>
-      <Button disabled={disabled || !chosen.length || chosen.some((record) => record.state === 'damaged')} onClick={() => void run('restore', chosen)}><Undo2 size={15} />恢复所选</Button>
-      <Button className="trash-danger" disabled={disabled || !chosen.length || chosen.some((record) => record.state !== 'ready')} onClick={() => setPurgeRecords(chosen)}><Trash2 size={15} />删除所选</Button>
-    </div>
+    {chosen.length > 0 && <div className="trash-selection">
+      <span>已选择 {chosen.length} 项</span>
+      <Button disabled={disabled || chosen.some((record) => record.state === 'damaged')} onClick={() => void run('restore', chosen)}><Undo2 size={15} />恢复所选</Button>
+      <Button className="trash-danger" disabled={disabled || chosen.some((record) => record.state !== 'ready')} onClick={() => setPurgeRecords(chosen)}><Trash2 size={15} />删除所选</Button>
+    </div>}
     {query.error && <div className="trash-notice" role="alert">{query.error.message}<Button disabled={query.isFetching} onClick={() => void refresh()}>重试</Button></div>}
     {message && <div className="trash-notice" role={needsReview ? 'alert' : 'status'}><span>{message}</span>{needsReview && <small>请刷新核对文件与回收记录，再重新选择；已成功的操作不会回滚。</small>}</div>}
     <div className="trash-list" aria-busy={query.isFetching || !!working}>
       <table className="trash-table">
-        <thead><tr>
+        {(records.length > 0 || !!search) && <thead><tr>
           <th className="trash-check"><label><input type="checkbox" aria-label="全选当前列表" checked={allSelected} ref={(input) => { if (input) input.indeterminate = chosen.length > 0 && !allSelected }} disabled={disabled || !visible.length} onChange={() => setSelected(allSelected ? new Set() : new Set(visible.map((record) => record.id)))} /></label></th>
           <th scope="col">名称</th><th scope="col" className="trash-location">原位置</th><th scope="col" className="trash-date">删除时间</th><th scope="col" className="trash-state">状态</th><th scope="col" className="trash-actions">操作</th>
-        </tr></thead>
+        </tr></thead>}
         <tbody>{visible.map((record) => {
           const name = record.path.split('/').at(-1) ?? record.path
           const parent = record.path.includes('/') ? record.path.slice(0, record.path.lastIndexOf('/')) : '根目录'
@@ -99,9 +99,9 @@ export function TrashDialog({ open, onOpenChange }: { open: boolean; onOpenChang
         })}</tbody>
       </table>
       {query.isPending && <p className="trash-empty" role="status">正在读取恢复记录…</p>}
-      {!query.isPending && !query.error && !visible.length && <div className="trash-empty"><Trash2 size={28} aria-hidden="true" /><p>{records.length || search ? '已加载记录中没有匹配项' : '回收站为空'}</p><small>{records.length || search ? '试试其他名称或路径，或继续加载更多记录。' : '删除的文件与文件夹会显示在这里。'}</small></div>}
+      {!query.isPending && !query.error && !visible.length && (records.length || search ? <p className="trash-empty">没有匹配项</p> : <p className="trash-empty">回收站为空</p>)}
     </div>
-    <footer className="trash-footer"><span>{working || `共 ${query.data?.pages[0]?.total ?? 0} 项 · 已加载 ${records.length} 项${search ? ` · 匹配 ${visible.length} 项` : ''}`}</span>{query.hasNextPage && <Button variant="outline" disabled={!!working || query.isFetching} onClick={() => void query.fetchNextPage()}>{query.isFetchingNextPage ? '正在加载…' : '加载更多'}</Button>}</footer>
+    {(records.length > 0 || !!working) && <footer className="trash-footer"><span>{working || `共 ${query.data?.pages[0]?.total ?? 0} 项 · 已加载 ${records.length} 项${search ? ` · 匹配 ${visible.length} 项` : ''}`}</span>{query.hasNextPage && <Button variant="outline" disabled={!!working || query.isFetching} onClick={() => void query.fetchNextPage()}>{query.isFetchingNextPage ? '正在加载…' : '加载更多'}</Button>}</footer>}
     <Dialog.Root open={purgeRecords.length > 0} onOpenChange={(value) => { if (!value && !working) setPurgeRecords([]) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content">
       <Dialog.Title>永久删除</Dialog.Title><Dialog.Description>将永久删除以下 {purgeRecords.length} 项并释放配额，此操作无法撤销。文件夹包含的全部内容也会删除。</Dialog.Description>
       <ul className="trash-confirm-list">{purgeRecords.map((record) => <li key={record.id}>{record.path}</li>)}</ul>

@@ -30,7 +30,7 @@ import { getDraftManager } from '../sessions/drafts'
 import { DraftRecovery } from '../features/recovery/DraftRecovery'
 import { SaveAsDialog } from '../components/save-as/SaveAsDialog'
 import { copyName } from '../components/save-as/save-as'
-import { FileStatus } from '../features/search/FileStatus'
+import { FileStatus, useFileStatus } from '../features/search/FileStatus'
 import { readingPositionKey } from '../sessions/reading-position'
 import type { WordCount } from '../editors/codemirror/word-count'
 import { SearchDialog } from '../features/search/SearchDialog'
@@ -75,6 +75,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
   const route = useLocation()
   const navigate = useNavigate()
   const current = workspace.has(activePath) ? workspace.get(activePath) : undefined
+  const fileStatus = useFileStatus(current)
   const [wordCount, setWordCount] = useState<{ id: string; generation: number; count: WordCount }>()
   const onWordCount = useCallback((id: string, generation: number, count: WordCount) => setWordCount({ id, generation, count }), [])
   const imageOwner = current ? `${current.id}:${current.generation}:${current.path}:${current.mode}` : ''
@@ -87,6 +88,8 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
   if (imagePreview.owner !== imageOwner) setImagePreview({ owner: imageOwner })
   const manager = useMemo(() => getDraftManager(workspaceId, workspace), [workspaceId])
   const recovery = useSyncExternalStore(manager.subscribe, manager.snapshot)
+  const draftCacheLabel = current?.dirty && isEditableViewer(current.viewer) ? recovery.phase === 'ready' ? '本机恢复副本已更新' : recovery.phase === 'failed' ? '本机恢复副本不可用' : '正在更新本机恢复副本…' : undefined
+  const recoveryTitle = recovery.entries.length > 0 ? `浏览器恢复稿：${recovery.entries.length}` : undefined
   const [recoveryOpen, setRecoveryOpen] = useState(false)
   useEffect(() => { manager.start() }, [manager])
   const [directory, setDirectory] = useState('')
@@ -500,10 +503,10 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
       {historyOpen && current && isEditableViewer(current.viewer) && <HistoryPanel key={current.id + ':' + current.path} session={current} onClose={() => setHistoryOpen(false)} onRestore={id => restoreHistory(current, id)} />}
       {linksOpen && <LinksPanel path={current?.path ?? ''} locate={locateLink} onReport={() => setLinkReportOpen(true)} onClose={() => setLinksOpen(false)} />}</div>
     </section></main></div>
-    <footer className="statusbar" aria-label="编辑状态">
-      <div className="statusbar-left"><span className="save-status" role="status">{current ? current.composing ? '输入法候选待确认，自动保存暂停' : current.external && !current.dirty ? '磁盘版本已变化' : current.locked ? '正在处理文件操作…' : current.pendingUploads ? '正在上传图片…' : isEditableViewer(current.viewer) ? saveLabels[current.state] : '只读预览' : ''}</span><span className="draft-cache-state" data-phase={current?.dirty ? recovery.phase : undefined}>{current?.dirty && isEditableViewer(current.viewer) ? recovery.phase === 'ready' ? '本机恢复副本已更新' : recovery.phase === 'failed' ? '本机恢复副本不可用' : '正在更新本机恢复副本…' : ''}</span></div>
-      {current && <FileStatus session={current} wordCount={!loading && wordCount && wordCount.id === current.id && wordCount.generation === current.generation ? wordCount.count : undefined} onSearch={() => setSearchOpen(true)} />}
-      <Button className="draft-recovery-trigger" aria-label="查看浏览器恢复稿" title="查看浏览器中保留的未保存草稿" onClick={() => setRecoveryOpen(true)}><History size={13} /><span className="recovery-label">浏览器恢复稿</span><span className="recovery-count">{recovery.entries.length || ''}</span></Button>
+    <footer className="statusbar" aria-label="编辑状态" title={[fileStatus.title, draftCacheLabel, recoveryTitle].filter(Boolean).join('\n') || undefined}>
+      <div className="statusbar-left"><span className="save-status" role="status">{current ? current.composing ? '输入法候选待确认，自动保存暂停' : current.external && !current.dirty ? '磁盘版本已变化' : current.locked ? '正在处理文件操作…' : current.pendingUploads ? '正在上传图片…' : isEditableViewer(current.viewer) ? saveLabels[current.state] : '只读预览' : ''}</span></div>
+      {current && <FileStatus warning={fileStatus.warning} wordCount={!loading && wordCount && wordCount.id === current.id && wordCount.generation === current.generation ? wordCount.count : undefined} onSearch={() => setSearchOpen(true)} />}
+      {recoveryTitle && <Button className="draft-recovery-trigger" aria-label="查看浏览器恢复稿" onClick={() => setRecoveryOpen(true)}><History size={13} /></Button>}
     </footer>
     <ImagePreviewDialog key={imagePreview.file?.url} image={imagePreview.owner === imageOwner ? imagePreview.file : undefined} onClose={() => setImagePreview({ owner: imageOwner })} />
     <RemoteChangeNotices notices={external.notices} onConflict={session => void loadComparison(session)} />
@@ -512,8 +515,8 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
     <Dialog.Root open={!!discardUpload} onOpenChange={(value) => { if (!value) setDiscardUpload(undefined) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content"><Dialog.Title>移除待上传原件？</Dialog.Title><Dialog.Description>「{discardUpload?.file.name}」移除后将不再由当前页面保留。请先确认已上传或已下载原件；此操作不会删除服务器文件。</Dialog.Description><div className="dialog-actions"><Button onClick={() => setDiscardUpload(undefined)}>取消</Button><Button variant="outline" onClick={() => { if (discardUpload) uploadQueue.remove(discardUpload.id); setDiscardUpload(undefined) }}>确认移除原件</Button></div></DialogContent></Dialog.Portal></Dialog.Root>
     <DraftRecovery manager={manager} open={recoveryOpen} onOpenChange={setRecoveryOpen} onNotice={onBlocked} onOpen={(path) => { void client.invalidateQueries({ queryKey: ['tree'] }); void openFile(path) }} />
     {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} onOpen={(path, query, contentMatch) => { const id = ++searchSequence.current; setSearchTarget(undefined); setFocusPath(path); void client.invalidateQueries({ queryKey: ['tree'] }); void openFile(path).then(() => { if (id !== searchSequence.current) return; if (useUI.getState().activePath !== path) { setFocusPath(null); return }; if (query.trim()) setSearchTarget({ id, path, query, contentMatch }) }) }} />}
-    <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content"><Dialog.Title>工作区快捷键</Dialog.Title><Dialog.Description>编辑时可使用以下按键，也可通过工具栏和文件菜单完成操作。</Dialog.Description>
-      <dl className="shortcut-list"><div><dt>打开链接或图片引用</dt><dd>Ctrl / Cmd + 点击</dd></div><div><dt>插入图片引用</dt><dd>粘贴图片或拖入编辑器</dd></div><div><dt>保存当前文件</dt><dd>Ctrl / Cmd + S</dd></div><div><dt>搜索</dt><dd>Ctrl / Cmd + P 或 Ctrl / Cmd + Shift + F</dd></div><div><dt>上一个 / 下一个标签</dt><dd>Alt + PageUp / PageDown</dd></div><div><dt>保存并关闭当前标签</dt><dd>Ctrl / Cmd + Alt + W</dd></div><div><dt>切换文件列表</dt><dd>Ctrl / Cmd + B</dd></div><div><dt>浏览目录</dt><dd>↑ ↓ ← → / Home / End</dd></div><div><dt>重命名 / 删除确认</dt><dd>F2 / Delete</dd></div><div><dt>文件操作菜单</dt><dd>Shift + F10</dd></div></dl><p>加粗快捷键在编辑器内保留。在编辑器中先按 Escape，再按 Tab / Shift+Tab 可移出焦点；在文件标签上按 Delete 可保存并关闭。浏览器的 Ctrl / Cmd + W 和 Ctrl + Tab 仍由浏览器处理；窗口管理器也可能占用部分按键。</p><div className="dialog-actions"><Dialog.Close asChild><Button variant="outline">关闭</Button></Dialog.Close></div>
+    <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content" aria-describedby={undefined}><Dialog.Title>工作区快捷键</Dialog.Title>
+      <dl className="shortcut-list"><div><dt>打开链接或图片引用</dt><dd>Ctrl / Cmd + 点击</dd></div><div><dt>插入图片引用</dt><dd>粘贴图片或拖入编辑器</dd></div><div><dt>保存当前文件</dt><dd>Ctrl / Cmd + S</dd></div><div><dt>搜索</dt><dd>Ctrl / Cmd + P 或 Ctrl / Cmd + Shift + F</dd></div><div><dt>上一个 / 下一个标签</dt><dd>Alt + PageUp / PageDown</dd></div><div><dt>保存并关闭当前标签</dt><dd>Ctrl / Cmd + Alt + W</dd></div><div><dt>切换文件列表</dt><dd>Ctrl / Cmd + B</dd></div><div><dt>浏览目录</dt><dd>↑ ↓ ← → / Home / End</dd></div><div><dt>重命名 / 删除确认</dt><dd>F2 / Delete</dd></div><div><dt>文件操作菜单</dt><dd>Shift + F10</dd></div></dl><div className="dialog-actions"><Dialog.Close asChild><Button variant="outline">关闭</Button></Dialog.Close></div>
     </DialogContent></Dialog.Portal></Dialog.Root>
     {operations.dialogs}<TrashDialog open={trashOpen} onOpenChange={setTrashOpen} />
     <Dialog.Root open={createKind !== null} onOpenChange={(value) => { if (!value && !busy) setCreateKind(null) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content">

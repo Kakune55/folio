@@ -102,9 +102,10 @@ test('回收站按已加载范围搜索、排序和全选，批量恢复', async
   await page.getByRole('button', { name: '打开回收站' }).click()
   const trash = page.getByRole('dialog', { name: '回收站', exact: true })
   await expect(trash.getByRole('contentinfo')).toContainText('共 63 项 · 已加载 50 项')
+  await expect(trash.locator('.trash-selection')).toHaveCount(0)
   await page.screenshot({ path: 'test-results/trash-list-desktop.png' })
   await trash.getByLabel('搜索已加载的回收记录').fill('笔记-6')
-  await expect(trash.getByText('已加载记录中没有匹配项')).toBeVisible()
+  await expect(trash.getByText('没有匹配项')).toBeVisible()
   await trash.getByRole('button', { name: '加载更多', exact: true }).click()
   await expect(trash.getByRole('row')).toHaveCount(4)
   await trash.getByLabel('回收记录排序').selectOption('name')
@@ -152,7 +153,12 @@ test('回收站批量删除需确认，失败停止且刷新核对后才能继�
   await expect(trash.getByLabel('选择 目录/c.md', { exact: true })).toBeDisabled()
   await trash.getByRole('button', { name: '刷新回收站', exact: true }).click()
   await expect(trash.getByLabel('选择 目录/c.md', { exact: true })).toBeEnabled()
-  await expect(trash.getByRole('button', { name: '删除所选', exact: true })).toBeDisabled()
+  await expect(trash.locator('.trash-selection')).toHaveCount(0)
+  records = []
+  await trash.getByRole('button', { name: '刷新回收站', exact: true }).click()
+  const empty = trash.locator('.trash-empty')
+  await expect(empty).toHaveText('回收站为空')
+  await expect(empty.locator('svg, small')).toHaveCount(0)
 })
 
 test('手机回收站长路径不撑宽窗口，明暗主题均可操作', async ({ page }) => {

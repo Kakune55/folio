@@ -36,7 +36,7 @@ export function HistoryPanel({ session, onClose, onRestore }: { session: Session
     <header><span className="navigation-title"><History size={15} /> 版本历史</span><Button size="icon" title="关闭历史" aria-label="关闭历史" onClick={onClose}><X size={16} /></Button></header>
     {list.isPending && <p className="history-message" role="status">正在读取历史…</p>}
     {list.isError && <p className="history-message" role="alert">{list.error.message} <Button onClick={() => void list.refetch()}>重试</Button></p>}
-    {list.data && !list.data.total && <p className="history-message">暂无历史。保存已有文件后，旧版本会出现在这里。</p>}
+    {list.data && !list.data.total && <p className="history-message">暂无历史</p>}
     {!!list.data?.total && <><ul className="history-list" aria-label="已保存的历史版本">
       {list.data.entries.map(entry => {
         const change = words - entry.words

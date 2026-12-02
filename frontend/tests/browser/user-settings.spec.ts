@@ -20,7 +20,7 @@ test('工作区左下角显示构建版本，手机文件抽屉保留版本标�
   await expect(label).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole('button', { name: '关闭文件列表', exact: true }).click()
-  await expect(page.getByRole('button', { name: '查看浏览器恢复稿', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '查看浏览器恢复稿', exact: true })).toHaveCount(0)
 })
 
 test('MCP 指南提供当前站点地址、复制恢复与明暗手机布局', async ({ page, context }) => {

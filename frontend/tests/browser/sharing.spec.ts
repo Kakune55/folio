@@ -3,6 +3,19 @@ import AxeBuilder from '@axe-core/playwright'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
+test('分享总数为零时隐藏表格、计数和翻页', async ({ page }) => {
+  await page.route('**/api/v1/shares?**', route => route.fulfill({ json: { entries: [], total: 0 } }))
+  await page.goto('/')
+  await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
+  await page.getByRole('button', { name: '进入工作区' }).click()
+  await page.getByRole('button', { name: '分享管理', exact: true }).click()
+  await expect(page.getByText('暂无分享', { exact: true })).toBeVisible()
+  await expect(page.getByRole('table')).toHaveCount(0)
+  await expect(page.getByText('共 0 条分享')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^(上一页|下一页)$/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '创建分享', exact: true })).toBeVisible()
+})
+
 test('快照附件分享、匿名密码访问、刷新计数、独立转存及暂停继续', async ({ page, browser }) => {
  test.setTimeout(90_000)
  await page.emulateMedia({ reducedMotion: 'reduce' })

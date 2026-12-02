@@ -1,13 +1,18 @@
-import { FileIcon } from '../explorer/FileIcon'
 import { DialogContent } from '../../components/ui/dialog-content'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Search, X } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { Button } from '../../components/ui/button'
 import { literalRange } from './location'
+import { searchSummary } from './summary'
 import { api } from '../../services/api'
 import { notify } from '../../stores/notifications'
+
+function ResultSummary({ path, excerpt, query }: { path: string; excerpt: string; query: string }) {
+  const { text, matches } = searchSummary(excerpt, query, /\.(md|markdown)$/i.test(path))
+  return text && <p>{matches.map(({ from, to }, index) => <Fragment key={from}>{text.slice(matches[index - 1]?.to ?? 0, from)}<mark>{text.slice(from, to)}</mark></Fragment>)}{text.slice(matches.at(-1)?.to ?? 0)}</p>
+}
 
 export function SearchDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (path: string, query: string, contentMatch: boolean) => void }) {
   const [input, setInput] = useState('')
@@ -27,7 +32,7 @@ export function SearchDialog({ onClose, onOpen }: { onClose: () => void; onOpen:
   const filePaths = new Set(files.map((entry) => entry.path))
   const excerpts = new Map(content.map((entry) => [entry.path, entry.excerpt]))
   const bodyEntries = content.filter((entry) => !filePaths.has(entry.path))
-  const entries = [...files.map((entry) => ({ ...entry, excerpt: excerpts.get(entry.path) ?? '' })), ...bodyEntries]
+  const entries = [...files.map((entry) => ({ ...entry, excerpt: excerpts.get(entry.path) ?? entry.excerpt })), ...bodyEntries]
   const active = Math.max(0, entries.findIndex((entry) => entry.path === selected))
   const namesWaiting = changing || names.isPending
   const fullWaiting = !!input.trim() && (changing || full.isPending)
@@ -57,7 +62,7 @@ export function SearchDialog({ onClose, onOpen }: { onClose: () => void; onOpen:
   })
   const choose = (path: string) => { if (!changing) { const excerpt = excerpts.get(path) ?? ''; onClose(); onOpen(path, query, !!query.trim() && (!literalRange(path, query) || !!literalRange(excerpt, query))) } }
   return <Dialog.Root open onOpenChange={(value) => { if (!value) onClose() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content search-dialog">
-    <div className="search-heading"><Dialog.Title>搜索</Dialog.Title><Dialog.Close asChild><Button size="icon" aria-label="关闭搜索"><X size={17} /></Button></Dialog.Close></div>
+    <Dialog.Title className="visually-hidden">搜索</Dialog.Title>
     <Dialog.Description className="visually-hidden">搜索文件名、路径和已保存的文本，使用上下方向键选择，回车打开。</Dialog.Description>
     <div className="search-input"><Search size={17} /><input role="combobox" aria-label="搜索文件与内容" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list" aria-activedescendant={!changing && entries.length ? `search-result-${active}` : undefined} placeholder="搜索文件与内容…" autoFocus maxLength={200} value={input} onChange={(event) => { setInput(event.target.value); setSelected('') }} onKeyDown={(event) => {
       if (changing || !entries.length) return
@@ -68,7 +73,7 @@ export function SearchDialog({ onClose, onOpen }: { onClose: () => void; onOpen:
     <div id="search-results" className="search-results" role="listbox" aria-label="搜索结果" ref={list} aria-busy={waiting}>
       {entries.map((entry, position) => <div role="presentation" key={entry.path}>
         {(position === 0 || position === files.length) && <div className="search-group" role="presentation">{position < files.length ? '文件' : '内容'}</div>}
-        <button role="option" tabIndex={-1} id={`search-result-${position}`} aria-selected={position === active} className="search-result" onMouseMove={() => { if (selected !== entry.path) setSelected(entry.path) }} onClick={() => choose(entry.path)}><FileIcon path={entry.path} /><div><strong>{entry.name}</strong><span>{entry.path}</span>{entry.excerpt && <p>{entry.excerpt}</p>}</div></button>
+        <button role="option" tabIndex={-1} id={`search-result-${position}`} aria-selected={position === active} className="search-result" onMouseMove={() => { if (selected !== entry.path) setSelected(entry.path) }} onClick={() => choose(entry.path)}><div><strong>{entry.name}</strong><span>{entry.path}</span>{entry.excerpt && searchSummary(entry.excerpt, query, /\.(md|markdown)$/i.test(entry.path)).text !== entry.name.replace(/\.[^.]+$/, '') && <ResultSummary path={entry.path} excerpt={entry.excerpt} query={query} />}</div></button>
       </div>)}
       {namesWaiting && <p className="search-progress" role="status">正在查找文件…</p>}
       {fullWaiting && <p className="search-progress" role="status">正在查找内容…</p>}

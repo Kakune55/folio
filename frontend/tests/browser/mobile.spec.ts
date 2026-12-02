@@ -121,7 +121,7 @@ test('触屏保存失败后刷新，恢复入口和手动保存均可操作', as
   const dialog = page.getByRole('dialog', { name: '浏览器恢复稿', exact: true })
   await dialog.getByRole('button').filter({ hasText: name }).tap()
   await expect(dialog.locator('.diff-insert')).toContainText('手机未保存的最后正文')
-  await dialog.getByRole('button', { name: '打开为待确认草稿', exact: true }).tap()
+  await dialog.getByRole('button', { name: '打开', exact: true }).tap()
   await expect(dialog).not.toBeVisible()
   await expect(editor).toContainText('手机未保存的最后正文')
   await page.unroute('**/api/v1/files/content?**')
