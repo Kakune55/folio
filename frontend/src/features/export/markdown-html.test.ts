@@ -16,7 +16,7 @@ describe('Markdown 导出 HTML', () => {
     for (const fragment of [
       '<title>第一篇 笔记 &amp; HTML</title>', '<h1>第一篇 <strong>笔记</strong> &amp; <code>HTML</code></h1>',
       '<h3>小标题</h3>', '一行<br>另一行', '<ol start="3">', '<li class="task"><input type="checkbox" disabled checked>',
-      '<blockquote><p>普通引用</p>', '<blockquote class="alert alert-note"><p class="alert-title">NOTE</p>', '<strong>阅读</strong>',
+      '<blockquote><p>普通引用</p>', '<blockquote class="alert alert-note"><p class="alert-title">注意</p>', '<strong>阅读</strong>',
       '[!TIP]', '<table>', '<th align="left">左</th>', '<th align="center">中</th>', '<th align="right">右</th>',
       '<td align="left"><strong>粗</strong></td>', '<em>斜</em>', '<del>删</del> <code>码</code>',
       'href="./next.md#标题"', '金额 $20$', '<math xmlns=', 'display="block"', '<code>$y$</code>', 'tok-keyword">const',

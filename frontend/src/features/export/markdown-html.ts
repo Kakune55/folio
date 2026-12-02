@@ -4,7 +4,7 @@ import createDOMPurify from 'dompurify'
 import { decodeHTML } from 'entities'
 import { Marked, Renderer, type MarkedToken, type Token, type Tokens } from 'marked'
 import { codeLanguage } from '../../editors/codemirror/code-languages'
-import { githubAlertType } from '../../editors/codemirror/github-alerts'
+import { alertLabel, githubAlertType } from '../../editors/codemirror/github-alerts'
 import { createMathRenderer } from '../../editors/codemirror/math-preview'
 import { mathMarkdown } from '../../editors/codemirror/math-syntax'
 import { renderMermaidSVG } from '../../editors/mermaid-preview'
@@ -125,7 +125,7 @@ export async function markdownHTML(path: string, source: string, options: Option
     },
     blockquote(token) {
       const type = alerts.get(token), body = this.parser.parse(token.tokens)
-      return type ? `<blockquote class="alert alert-${type.toLowerCase()}"><p class="alert-title">${type}</p>${body}</blockquote>\n` : `<blockquote>${body}</blockquote>\n`
+      return type ? `<blockquote class="alert alert-${type.toLowerCase()}"><p class="alert-title">${alertLabel(type as Parameters<typeof alertLabel>[0])}</p>${body}</blockquote>\n` : `<blockquote>${body}</blockquote>\n`
     },
     table(token) { return `<div class="table-scroll">${Renderer.prototype.table.call(this, token)}</div>\n` },
     code(token) {

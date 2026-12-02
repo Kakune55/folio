@@ -10,6 +10,7 @@ const alerts = {
   CAUTION: { label: '危险', paths: ['M7.9 2h8.2L22 7.9v8.2L16.1 22H7.9L2 16.1V7.9Z', 'M12 8v4', 'M12 16h.01'] },
 } as const
 type AlertType = keyof typeof alerts
+export const alertLabel = (type: AlertType) => alerts[type].label
 export function githubAlertType(line: string) {
   return /^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/.exec(line)?.[1] as AlertType | undefined
 }
