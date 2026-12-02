@@ -36,7 +36,8 @@ type Options struct {
 }
 type api struct {
 	Options
-	mcpReads *mcpReadCoverage
+	mcpReads  *mcpReadCoverage
+	linkPlans moveLinkPlans
 }
 
 const cookieName = "folio_session"

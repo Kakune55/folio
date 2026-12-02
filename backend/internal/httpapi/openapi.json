@@ -1125,7 +1125,8 @@
       "patch": {
         "operationId": "moveEntry",
         "summary": "条件移动或重命名",
-        "description": "携带原文件或子树的版本，不覆盖目标；不自动改写 Markdown 引用。跨设备移动不降级为复制。成功返回移动时的 revision；仅改变条目路径不改变此版本，它不是条目身份，也不保证返回后无人修改。",
+        "description": "携带原文件或子树的版本，不覆盖目标；省略 linkPlan 时仅移动。提交同一路径和版本生成的 linkPlan 时，先移动再按预览版本逐文件条件改写，没有跨文件事务；冲突跳过。改写前的副本可在回收站不覆盖恢复。跨设备移动不降级为复制；返回的 revision 是尚未改写链接的移动时版本，不是条目身份。",
+        "x-folio-mcp": {"description":"MCP moveEntry 保持原行为，只移动，不自动改写链接。"},
         "tags": [
           "文件"
         ],
@@ -1201,7 +1202,9 @@
                   },
                   "to": {
                     "type": "string"
-                  }
+                  },
+                  "linkPlan": {"type":"string","description":"link-preview 返回的非空 id；省略则仅移动。"},
+                  "skipLinksFor": {"$ref":"#/components/schemas/SkipLinkFiles"}
                 },
                 "required": [
                   "from",
@@ -1215,6 +1218,29 @@
               }
             }
           }
+        }
+      }
+    },
+    "/entries/move/link-preview": {
+      "post": {
+        "operationId":"previewMoveLinks", "summary":"预览移动涉及的链接改写", "tags":["文件"], "x-folio-permissions":{"files":"write"},
+        "description":"不写文件。使用已索引 Markdown 找候选，再读取正文和原版本；HTML 仅识别。最多 200 个候选文件、2000 处改动及 1 MiB 原／新链接文本；超限拒绝预览。非空计划在本账号工作区内存保留至多 30 分钟；重启或每工作区超过 32 个计划可提前失效。",
+        "parameters":[{"name":"If-Match","in":"header","required":true,"schema":{"type":"string"},"description":"源文件或子树的强 ETag。"}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["from","to"],"properties":{"from":{"type":"string"},"to":{"type":"string"}},"additionalProperties":false}}}},
+        "responses":{
+          "200":{"description":"空 id 表示没有受影响的索引链接。","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MoveLinkPlan"}}}},
+          "400":{"$ref":"#/components/responses/400"},"401":{"$ref":"#/components/responses/401"},"403":{"$ref":"#/components/responses/403"},"404":{"$ref":"#/components/responses/404"},"409":{"$ref":"#/components/responses/409"},"412":{"$ref":"#/components/responses/412"},"413":{"$ref":"#/components/responses/413"},"415":{"$ref":"#/components/responses/415"},"428":{"$ref":"#/components/responses/428"},"500":{"$ref":"#/components/responses/500"},"503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
+    "/entries/move/link-retry": {
+      "post": {
+        "operationId":"retryMoveLinks", "summary":"重试已完成移动的链接改写失败项", "tags":["文件"], "x-folio-permissions":{"files":"write"},
+        "description":"不重复移动，仅按原预览版本重试 failed 项，不重试 skipped 项。状态或计划丢失时先核对磁盘和回收站，不提供强制覆盖。",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["linkPlan"],"properties":{"linkPlan":{"type":"string"},"skipLinksFor":{"$ref":"#/components/schemas/SkipLinkFiles"}},"additionalProperties":false}}}},
+        "responses":{
+          "200":{"description":"全部计划文件的最新结果。","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/LinkMoveResult"}}}}},
+          "400":{"$ref":"#/components/responses/400"},"401":{"$ref":"#/components/responses/401"},"403":{"$ref":"#/components/responses/403"},"409":{"$ref":"#/components/responses/409"}
         }
       }
     },
@@ -2962,7 +2988,8 @@
           "revision": {
             "type": "string",
             "description": "移动成功时的条目版本，与本次条件版本一致；不是持续锁定或条目身份。"
-          }
+          },
+          "links":{"type":"array","items":{"$ref":"#/components/schemas/LinkMoveResult"}}
         },
         "required": [
           "from",
@@ -2970,6 +2997,23 @@
           "revision"
         ],
         "additionalProperties": false
+      },
+      "SkipLinkFiles": {
+        "type":"array","maxItems":200,"items":{"type":"string"},"description":"调用方放入有未保存内容的原源路径；重试仍使用预览中的 source，而不是移动后的 path。"
+      },
+      "MoveLinkPlan": {
+        "type":"object","required":["id","count","files"],"properties":{
+          "id":{"type":"string"},"count":{"type":"integer","minimum":0},
+          "files":{"type":"array","items":{"type":"object","required":["source","path","changes"],"properties":{
+            "source":{"type":"string","description":"移动前源文件路径。"},"path":{"type":"string","description":"移动后源文件路径。"},
+            "changes":{"type":"array","items":{"type":"object","required":["old","new","line"],"properties":{"old":{"type":"string"},"new":{"type":"string"},"line":{"type":"integer"},"reason":{"type":"string","description":"此链接不可安全改写时的原因。"}}}}
+          }}}
+        }
+      },
+      "LinkMoveResult": {
+        "type":"object","required":["path","status"],"properties":{
+          "path":{"type":"string"},"status":{"enum":["updated","skipped","failed"]},"reason":{"type":"string"},"backupId":{"type":"string","description":"回收站中的改写前副本 ID。"},"revision":{"type":"string","description":"成功改写后的文件版本。"}
+        }
       },
       "LinkPage": {
         "type":"object", "required":["entries","truncated","status"],

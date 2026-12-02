@@ -128,7 +128,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
   const themeLabel = theme === 'system' ? '跟随系统' : theme === 'light' ? '浅色' : '深色'
 
   const operations = useEntryOperations({
-    uploading, onNotice: onBlocked,
+    uploading, onNotice: onBlocked, onRecovery: () => setTrashOpen(true),
     onRemap: (from, to) => {
       const active = useUI.getState().activePath
       if (active === from || active.startsWith(`${from}/`)) open(to + active.slice(from.length))

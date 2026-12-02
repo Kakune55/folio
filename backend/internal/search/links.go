@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"folio/internal/links"
 	"folio/internal/storage"
+	"time"
 )
 
 const linkSchema = `
@@ -52,6 +53,41 @@ type AttachmentPage struct {
 
 func (i *Index) Backlinks(ctx context.Context, target string, offset, limit int) (LinkPage, error) {
 	return i.linkPage(ctx, `target=?`, []any{target}, offset, limit)
+}
+
+// MoveSources 在已排队的索引更新结束后取候选文件，正文和版本仍由文件存储重新核对。
+func (i *Index) MoveSources(ctx context.Context, from string, limit int) ([]string, error) {
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for i.Status().Indexing {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-tick.C:
+		}
+	}
+	i.dbMu.RLock()
+	defer i.dbMu.RUnlock()
+	if i.db == nil || i.Status().Warning != "" {
+		return nil, ErrUnavailable
+	}
+	prefix := from + "/"
+	upper := from + "0" // BINARY 排序下紧接 / 的 ASCII 字符。
+	rows, err := i.db.QueryContext(ctx, `SELECT source FROM file_links WHERE target=? OR (target>=? AND target<?)
+	 UNION SELECT source FROM file_links WHERE source=? OR (source>=? AND source<?) ORDER BY source LIMIT ?`, from, prefix, upper, from, prefix, upper, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
 }
 
 func (i *Index) BrokenLinks(ctx context.Context, source string, offset, limit int) (LinkPage, error) {

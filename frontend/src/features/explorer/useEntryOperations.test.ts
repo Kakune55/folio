@@ -17,7 +17,7 @@ vi.mock('react', async (original) => ({
   useState: (initial: unknown) => {
     const index = hooks.cursor++
     if (!(index in hooks.values)) hooks.values[index] = initial
-    return [hooks.values[index], (value: unknown) => { hooks.values[index] = value }]
+    return [hooks.values[index], (value: unknown) => { hooks.values[index] = typeof value === 'function' ? value(hooks.values[index]) : value }]
   },
   useRef: (initial: unknown) => {
     const index = hooks.cursor++
@@ -30,6 +30,7 @@ vi.mock('../../services/api', async (original) => ({
   ...await original<typeof import('../../services/api')>(),
   api: {
     entryRevision: vi.fn(async (path: string) => ({ path, kind: 'file', revision: 'v1' })),
+    previewMoveLinks: vi.fn(async () => ({ id: '', count: 0, files: [] })),
     move: vi.fn(async () => {}), trash: vi.fn(async () => {}),
     metadata: vi.fn(async () => ({ viewer: 'text' })), read: vi.fn(),
   },
@@ -47,7 +48,7 @@ function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return [node, ...elements(node.props.children as ReactNode)]
 }
 function harness(uploading = false) {
-  const props = { onRemap: vi.fn(), onDelete: vi.fn(), onNotice: vi.fn(), uploading }
+  const props = { onRemap: vi.fn(), onDelete: vi.fn(), onNotice: vi.fn(), onRecovery: vi.fn(), uploading }
   // eslint-disable-next-line react-hooks/rules-of-hooks -- React 状态已替换为上方的定向测试容器。
   const render = () => { hooks.cursor = 0; return useEntryOperations(props) }
   const find = (predicate: (element: ReactElement<Record<string, unknown>>) => boolean) => elements(render().dialogs).find(predicate)!
@@ -66,7 +67,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   notify.clear()
   vi.mocked(api.entryRevision).mockImplementation(async (path) => ({ path, kind: 'file', revision: 'v1' }))
-  vi.mocked(api.move).mockResolvedValue(undefined as never)
+  vi.mocked(api.move).mockImplementation(async (from, to, revision) => ({ from, to, revision }))
   vi.mocked(api.trash).mockResolvedValue(undefined as never)
   vi.mocked(workspace.canRemap).mockReturnValue(true)
   vi.mocked(workspace.list).mockReturnValue([])
@@ -207,7 +208,7 @@ describe('批量预检与失败保护', () => {
 
   it('busy 时目标输入、替换选择、取消和重复提交都不可更改本轮操作', async () => {
     let finish!: () => void
-    vi.mocked(api.move).mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(undefined as never) }))
+    vi.mocked(api.move).mockImplementationOnce((from, to, revision) => new Promise((resolve) => { finish = () => resolve({ from, to, revision }) }))
     const h = harness(); h.render().showMove([entry('a.md'), entry('b.md')]); h.target('目标')
     const pending = h.submit()
     await vi.waitFor(() => expect(api.move).toHaveBeenCalledTimes(1))

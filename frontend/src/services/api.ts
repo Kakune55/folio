@@ -45,6 +45,8 @@ export type AccessToken = { id: number; name: string; prefix: string; createdAt:
 export type StorageDetails = { used: number; quota: number; categories: { key: string; bytes: number }[] }
 export type LinkEntry = { source: string; target: string; raw: string; line: number; column: number; start: number; end: number; kind: string; query: string; fragment: string; excerpt: string }
 export type LinkPage<T> = { entries: T[]; truncated: boolean; status: SearchStatus }
+export type MoveLinkPlan = { id: string; count: number; files: { source: string; path: string; changes: { old: string; new: string; line: number; reason?: string }[] }[] }
+export type MoveLinkResult = { path: string; status: 'updated' | 'skipped' | 'failed'; reason?: string; backupId?: string; revision?: string }
 
 export const api = {
   tokens: () => request<{ entries: AccessToken[] }>('/user/tokens'),
@@ -75,7 +77,9 @@ export const api = {
   tree: (path: string, offset = 0, workspaceId?: string) => request<TreePage>(`/workspace/tree?path=${encodeURIComponent(path)}&offset=${offset}`, workspaceId ? { headers: { 'X-Folio-Workspace': workspaceId } } : undefined),
   textRevision: (path: string, signal?: AbortSignal) => request<{ path: string; revision: string }>(`/files/revision?path=${encodeURIComponent(path)}`, { signal }),
   entryRevision: (path: string, signal?: AbortSignal) => request<EntryRevision>(`/entries/revision?path=${encodeURIComponent(path)}`, { signal }),
-  move: (from: string, to: string, revision: string) => request('/entries/move', { method: 'PATCH', headers: { 'If-Match': `"${revision}"` }, body: JSON.stringify({ from, to }) }),
+  previewMoveLinks: (from: string, to: string, revision: string) => request<MoveLinkPlan>('/entries/move/link-preview', { method: 'POST', headers: { 'If-Match': `"${revision}"` }, body: JSON.stringify({ from, to }) }),
+  move: (from: string, to: string, revision: string, linkPlan?: string, skipLinksFor?: string[]) => request<{ from: string; to: string; revision: string; links?: MoveLinkResult[] }>('/entries/move', { method: 'PATCH', headers: { 'If-Match': `"${revision}"` }, body: JSON.stringify({ from, to, linkPlan, skipLinksFor }) }),
+  retryMoveLinks: (linkPlan: string, skipLinksFor: string[]) => request<MoveLinkResult[]>('/entries/move/link-retry', { method: 'POST', body: JSON.stringify({ linkPlan, skipLinksFor }) }),
   trash: (path: string, revision: string) => request<TrashRecord>(`/entries?path=${encodeURIComponent(path)}`, { method: 'DELETE', headers: { 'If-Match': `"${revision}"` } }),
   trashList: (offset = 0) => request<TrashPage>(`/trash?offset=${offset}`),
   restore: (id: string) => request<{ path: string }>(`/trash/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
