@@ -9,6 +9,7 @@ import (
 func validateQueryPath(w http.ResponseWriter, r *http.Request) bool {
 	switch r.URL.Path {
 	case "/api/v1/files/content", "/api/v1/files/revision", "/api/v1/files/metadata",
+		"/api/v1/files/history", "/api/v1/files/history/content", "/api/v1/files/history/restore",
 		"/api/v1/files/download", "/api/v1/files/preview", "/api/v1/entries/revision",
 		"/api/v1/entries", "/api/v1/search/file-status", "/api/v1/links/backlinks":
 		values, err := url.ParseQuery(r.URL.RawQuery)

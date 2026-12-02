@@ -39,14 +39,15 @@ function AccountPanel({ principal }: { principal: Principal }) {
     </form>
   </div></section>
 }
-const categories: Record<string, string> = { documents: '文档', images: '图片', media: '音视频', other: '其他文件', trash: '回收站', shares: '分享快照', index: '搜索索引' }
+const categories: Record<string, string> = { documents: '文档', images: '图片', media: '音视频', other: '其他文件', trash: '回收站', shares: '分享快照', index: '搜索索引', history: '历史快照（独立计算）' }
 function StoragePanel() {
   const details = useQuery({ queryKey: ['storage-details'], queryFn: api.storageDetails, retry: false, staleTime: 0 })
   const value = details.data
+  const quotaCategories = value?.categories.filter(c => c.key !== 'history') ?? []
   return <section className="setting-panel" aria-labelledby="storage-heading"><div className="setting-panel-heading"><h2 id="storage-heading">存储</h2><Button aria-label="刷新存储统计" disabled={details.isFetching} onClick={() => void details.refetch()}><RefreshCw size={16} />刷新</Button></div><div className="setting-panel-content">
     {details.isPending && <p role="status">正在统计存储用量…</p>}{details.error && <p role="alert" className="form-error">统计失败：{details.error.message} <Button onClick={() => void details.refetch()}>重试</Button></p>}
     {value && <><div className="storage-total"><strong>{formatBytes(value.used)}</strong><span>已使用，共 {formatBytes(value.quota)}</span></div>{value.used >= value.quota && <p className="form-error">{value.used > value.quota ? '已超出配额' : '配额已用满'}</p>}
-      <div className="storage-composition" role="img" aria-label={`存储构成：${value.categories.map(c => `${categories[c.key]} ${formatBytes(c.bytes)}`).join('，')}，可用 ${formatBytes(Math.max(0, value.quota - value.used))}`}>{value.categories.filter(c => c.bytes > 0).map(c => <span key={c.key} className={`storage-color-${c.key}`} style={{ width: `${c.bytes / Math.max(value.quota, value.used, 1) * 100}%` }} />)}</div>
+      <div className="storage-composition" role="img" aria-label={`存储构成（计入配额）：${quotaCategories.map(c => `${categories[c.key]} ${formatBytes(c.bytes)}`).join('，')}，可用 ${formatBytes(Math.max(0, value.quota - value.used))}`}>{quotaCategories.filter(c => c.bytes > 0).map(c => <span key={c.key} className={`storage-color-${c.key}`} style={{ width: `${c.bytes / Math.max(value.quota, value.used, 1) * 100}%` }} />)}</div>
       <p className="setting-description">可用 {formatBytes(Math.max(0, value.quota - value.used))}{details.isFetching ? ' · 正在更新…' : ''}</p>
       <ul className="storage-categories">{value.categories.map(c => <li key={c.key}><span><i className={`storage-color-${c.key}`} />{categories[c.key]}</span><strong>{formatBytes(c.bytes)}</strong></li>)}</ul>
     </>}

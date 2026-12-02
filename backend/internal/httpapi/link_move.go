@@ -326,7 +326,7 @@ func (a *api) applyLinkFile(r *http.Request, file *moveLinkFile) {
 		}
 	}
 	file.expected = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(updated)))
-	rev, err := a.Workspace.Write(file.Path, updated, current.Revision, false)
+	rev, err := a.Workspace.Write(file.Path, updated, current.Revision, false, storage.HistoryLinks)
 	a.indexChange(r, err, file.Path)
 	if err != nil {
 		fail(err)

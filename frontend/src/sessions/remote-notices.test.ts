@@ -64,7 +64,7 @@ it('回滚以最新检测版本条件写入初始正文，并恢复干净显示'
   remote('连续修改\n', 'v3'); await notices.check(session)
   const write = vi.spyOn(api, 'write').mockResolvedValue({ revision: 'v1' })
   await notices.rollback(notices.list()[0])
-  expect(write).toHaveBeenCalledWith('甲.txt', '原文\n', 'v3')
+  expect(write).toHaveBeenCalledWith('甲.txt', '原文\n', 'v3', 'restore')
   expect(session).toMatchObject({ source: '原文\n', revision: 'v1', dirty: false, state: 'saved', locked: false })
   expect(notices.list()).toHaveLength(0)
   expect(session.externalUpdate).toBeUndefined()
@@ -96,7 +96,7 @@ it('读取下一轮时接受上一轮，不复活已经确认的旧回滚基准'
   expect(notices.list()[0].before).toBe('已确认版本\n')
   const write = vi.spyOn(api, 'write').mockResolvedValue({ revision: 'v2' })
   await notices.rollback(notices.list()[0])
-  expect(write).toHaveBeenCalledWith('甲.txt', '已确认版本\n', 'v3')
+  expect(write).toHaveBeenCalledWith('甲.txt', '已确认版本\n', 'v3', 'restore')
 })
 
 it('远程读取期间输入不被覆盖，回滚保留本地草稿并暂停保存', async () => {

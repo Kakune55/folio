@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"folio/internal/search"
 	"folio/internal/storage"
-	"folio/internal/trash"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -29,17 +28,12 @@ func (s *concurrentLinkWorkspace) SaveLinkBackup(name, body, revision string) (s
 }
 
 func TestLinkMoveSkipsConcurrentVersionAndRecovers(t *testing.T) {
-	s, err := storage.Open(t.TempDir())
+	e := newMCPTestEnv(t, "")
+	entry, err := e.handler.get(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	repo, err := trash.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer repo.Close()
-	s.SetTrash(repo)
+	s := entry.store
 	const original = "[原文](./target.md#标题)\r\n"
 	var revision string
 	for _, name := range []string{"target.md", "first.md", "second.md", "third.md", "draft.md"} {
@@ -106,6 +100,13 @@ func TestLinkMoveSkipsConcurrentVersionAndRecovers(t *testing.T) {
 		}
 	}
 	assert("first.md", "[原文](./moved.md#标题)\r\n")
+	history, total, err := s.HistoryList("first.md", 0, 10)
+	if err != nil || total != 1 || len(history) != 1 || history[0].Source != storage.HistoryLinks {
+		t.Fatal(history, total, err)
+	}
+	if old, err := s.ReadHistory("first.md", history[0].ID); err != nil || old.Content != original {
+		t.Fatal(old, err)
+	}
 	assert("second.md", "并发正文")
 	assert("third.md", original)
 	assert("draft.md", original)

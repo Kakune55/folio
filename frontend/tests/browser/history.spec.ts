@@ -1,0 +1,69 @@
+import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+test('保存两次后按原文比较和恢复，未保存修改时禁止恢复', async ({ page }) => {
+  const name = '版本历史演示.md'
+  const first = '# 发布计划\n\n- 保留上线前核对\n- 待定的通知安排\n\n负责人：编辑组\n'
+  const second = first.replace('- 待定的通知安排', '- 发布后发送更新摘要')
+  const third = second.replace('- 发布后发送更新摘要', '- 发布后发送更新摘要\n- 补充已验证的回滚步骤')
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => localStorage.setItem('folio.theme', 'dark'))
+  await page.goto('/')
+  await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
+  await page.getByRole('button', { name: '进入工作区' }).click()
+  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  const { csrfToken } = await (await page.request.get('/api/v1/auth/me')).json()
+  expect((await page.request.post('/api/v1/files', { headers: { 'X-CSRF-Token': csrfToken }, data: { path: name, content: first } })).status()).toBe(201)
+  await page.getByRole('button', { name: '刷新文件列表' }).click()
+  await page.locator('[data-entry-path]').and(page.getByRole('button', { name, exact: true })).click()
+  await page.getByRole('button', { name: '源码', exact: true }).click()
+  const editor = page.getByRole('textbox', { name: '源码编辑器' })
+  const save = async (content: string) => {
+    await editor.fill(content)
+    const saved = page.waitForResponse(response => response.url().includes('/files/content?') && response.request().method() === 'PUT')
+    await page.getByRole('button', { name: '保存当前文件', exact: true }).click()
+    const response = await saved
+    expect(response.status()).toBe(200)
+    expect(response.request().headers()['x-folio-save-source']).toBe('manual')
+    await expect(page.locator('.save-status')).toHaveText('已保存')
+  }
+  await save(second)
+  await save(third)
+  await page.getByRole('button', { name: '版本历史', exact: true }).click()
+  const panel = page.getByRole('complementary', { name: '版本历史' })
+  const list = panel.getByRole('list', { name: '已保存的历史版本' })
+  await expect(list.getByRole('button')).toHaveCount(2)
+  await list.getByRole('button').nth(1).click()
+  const diff = panel.getByRole('region', { name: '版本行差异' })
+  await expect(diff.locator('.diff-delete')).toContainText('待定的通知安排')
+  await expect(diff.locator('.diff-insert').filter({ hasText: '发布后发送更新摘要' })).toBeVisible()
+  await expect(diff.locator('.diff-insert').filter({ hasText: '补充已验证的回滚步骤' })).toBeVisible()
+  if (process.env.FOLIO_HISTORY_SCREENSHOTS) {
+    await page.screenshot({ path: '/tmp/history-dark.png' })
+    await page.getByRole('button', { name: '主题：深色' }).click()
+    await page.getByRole('button', { name: '主题：跟随系统' }).click()
+    await expect(page.getByRole('button', { name: '主题：浅色' })).toBeVisible()
+    await page.screenshot({ path: '/tmp/history-light.png' })
+  }
+
+  const draft = '暂不保存的草稿'
+  await page.route('**/api/v1/files/content?**', async route => {
+    if (route.request().method() === 'PUT') await route.abort()
+    else await route.continue()
+  })
+  await editor.fill(draft)
+  const restore = panel.getByRole('button', { name: '恢复此版本' })
+  await expect(restore).toBeDisabled()
+  await expect(panel.getByText('有未保存修改，请先保存或放弃修改。')).toBeVisible()
+  await editor.press('Control+z')
+  await expect(restore).toBeEnabled()
+  await page.unroute('**/api/v1/files/content?**')
+  await restore.click()
+  await expect(page.getByText('已恢复历史版本，编辑器撤销历史已清空。')).toBeVisible()
+  await expect(editor).toContainText('待定的通知安排')
+  await expect(list.getByRole('button')).toHaveCount(3)
+  await expect(list.getByRole('button').first()).toContainText('恢复')
+  const directory = (await readFile('../artifacts/browser-workspace-path', 'utf8')).trim()
+  expect(await readFile(join(directory, name), 'utf8')).toBe(first)
+})

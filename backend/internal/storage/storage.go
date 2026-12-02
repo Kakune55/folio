@@ -39,6 +39,7 @@ type Store struct {
 	mu         sync.Mutex
 	limits     Limits
 	trash      *trash.Repository
+	history    *versionHistory
 	uploads    map[string]int
 }
 type Entry struct {
@@ -317,18 +318,25 @@ func (s *Store) Mkdir(name string) error {
 	}
 	return fileio.SyncRoot(parent)
 }
-func (s *Store) Write(name string, source string, revision string, create bool) (string, error) {
+func (s *Store) Write(name string, source string, revision string, create bool, provenance ...HistorySource) (string, error) {
 	if err := ValidPath(name, false); err != nil {
 		return "", err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.write(name, source, revision, create, historySource(provenance))
+}
+
+func (s *Store) write(name, source, revision string, create bool, provenance HistorySource) (string, error) {
 	if !utf8.ValidString(source) || strings.IndexByte(source, 0) >= 0 {
 		return "", fail("unsupported_file_type")
 	}
 	if !create && revision == "" {
 		return "", fail("precondition_required")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.history.ready(); err != nil {
+		return "", err
+	}
 	if int64(len(source)) > s.limits.Text {
 		return "", fail("too_large")
 	}
@@ -339,6 +347,7 @@ func (s *Store) Write(name string, source string, revision string, create bool) 
 	defer parent.Close()
 	oldSize := int64(0)
 	mode := uint32(0o644)
+	var old []byte
 	if !create {
 		current, err := s.open(name, os.O_RDONLY, 0)
 		if err != nil {
@@ -354,6 +363,13 @@ func (s *Store) Write(name string, source string, revision string, create bool) 
 		}
 		oldSize = info.Size()
 		mode = uint32(info.Mode().Perm())
+		if s.history != nil {
+			if historyEligible(name, data, s.limits) {
+				old = data
+			} else if provenance == HistoryRestore {
+				return "", fail("unsupported_file_type")
+			}
+		}
 	}
 	if err := s.checkQuota(int64(len(source)) - oldSize); err != nil {
 		return "", err
@@ -380,6 +396,22 @@ func (s *Store) Write(name string, source string, revision string, create bool) 
 	if err = file.Close(); err != nil {
 		return "", err
 	}
+	next := digest([]byte(source))
+	var action *historyAction
+	if create {
+		action, err = s.history.newLocal(parent, base, name)
+	} else {
+		action, err = s.history.stage(name, old, revision, next, provenance)
+	}
+	if err != nil {
+		return "", err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			s.history.cancel(action)
+		}
+	}()
 	// 落盘临时文件后，紧邻替换前重新检查当前内容；拒绝外部改动。
 	if !create {
 		current, err := s.open(name, os.O_RDONLY, 0)
@@ -414,8 +446,9 @@ func (s *Store) Write(name string, source string, revision string, create bool) 
 	if err != nil {
 		return "", mapError(err)
 	}
+	committed = true
 	if err = fileio.SyncRoot(parent); err != nil {
 		return "", fail("durability_uncertain")
 	}
-	return digest([]byte(source)), nil
+	return next, s.history.complete(action)
 }

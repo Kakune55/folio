@@ -93,6 +93,9 @@ func (s *Store) ImportBundle(directory string, files []BundleFile) (string, erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.history.ready(); err != nil {
+		return "", err
+	}
 	var total int64
 	for _, f := range files {
 		if ValidPath(f.Path, false) != nil {
@@ -173,13 +176,18 @@ func (s *Store) ImportBundle(directory string, files []BundleFile) (string, erro
 	if e1 != nil || e2 != nil || !os.SameFile(a, b) {
 		return "", fail("file_changed")
 	}
+	action, err := s.history.newLocal(parent, base, directory)
+	if err != nil {
+		return "", err
+	}
 	if err = fileio.Rename(parent, temp, parent, base); err != nil {
+		s.history.cancel(action)
 		return "", mapError(err)
 	}
 	if err = fileio.SyncRoot(parent); err != nil {
 		return directory, fail("durability_uncertain")
 	}
-	return directory, nil
+	return directory, s.history.complete(action)
 }
 func joinClose(err error, file *os.File) error {
 	e := file.Close()

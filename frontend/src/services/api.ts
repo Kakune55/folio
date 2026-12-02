@@ -19,6 +19,9 @@ export type SearchResult = { path: string; name: string; excerpt: string }
 export type SearchResponse = { entries: SearchResult[]; truncated: boolean; limit: number; status: SearchStatus }
 export type Principal = { id: number; admin: boolean; username: string; csrfToken: string; workspaceId: string }
 export type FileContent = { path: string; content: string; revision: string; size: number; encoding: string; mtime: string; kind: string }
+export type SaveSource = 'manual' | 'auto' | 'restore'
+export type HistoryEntry = { id: string; fileId: string; path: string; revision: string; size: number; savedAt: string; source: SaveSource | 'api' | 'links'; authorId: number; words: number }
+export type HistoryPage = { entries: HistoryEntry[]; total: number; offset: number; limit: number }
 export type Entry = { name: string; path: string; kind: 'directory' | 'file'; size: number }
 export type TreePage = { entries: Entry[]; total: number; offset: number; limit: number }
 let csrf = ''
@@ -85,7 +88,10 @@ export const api = {
   restore: (id: string) => request<{ path: string }>(`/trash/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   metadata: (path: string, signal?: AbortSignal) => request<FileMetadata>(`/files/metadata?path=${encodeURIComponent(path)}`, { signal }),
   read: (path: string, signal?: AbortSignal) => request<FileContent>(`/files/content?path=${encodeURIComponent(path)}`, { signal }),
-  write: (path: string, content: string, revision: string) => request<{ revision: string }>(`/files/content?path=${encodeURIComponent(path)}`, { method: 'PUT', headers: { 'If-Match': `"${revision}"` }, body: JSON.stringify({ content, encoding: 'utf-8' }) }),
+  write: (path: string, content: string, revision: string, source: SaveSource = 'manual') => request<{ revision: string }>(`/files/content?path=${encodeURIComponent(path)}`, { method: 'PUT', headers: { 'If-Match': `"${revision}"`, 'X-Folio-Save-Source': source }, body: JSON.stringify({ content, encoding: 'utf-8' }) }),
+  history: (path: string, offset: number, signal?: AbortSignal) => request<HistoryPage>(`/files/history?path=${encodeURIComponent(path)}&offset=${offset}&limit=15`, { signal }),
+  historyContent: (path: string, id: string, signal?: AbortSignal) => request<HistoryEntry & { content: string }>(`/files/history/content?path=${encodeURIComponent(path)}&id=${encodeURIComponent(id)}`, { signal }),
+  restoreHistory: (path: string, id: string, revision: string) => request<{ revision: string }>(`/files/history/restore?path=${encodeURIComponent(path)}&id=${encodeURIComponent(id)}`, { method: 'POST', headers: { 'If-Match': `"${revision}"` } }),
   create: (path: string, content = '') => request<{ path: string; revision: string }>('/files', { method: 'POST', headers: { 'If-None-Match': '*' }, body: JSON.stringify({ path, content, encoding: 'utf-8' }) }),
   createCopy: async (path: string, content: string) => {
     const copyPath = path.replace(/(\.[^/.]+)?$/, `.本地-${crypto.randomUUID().slice(0, 12)}$1`)

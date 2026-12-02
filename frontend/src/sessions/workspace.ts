@@ -17,7 +17,7 @@ export type Session = {
   sourceView?: ReadingPosition & { generation: number }
 }
 type FileInput = { path: string; source: string; mode: EditorMode; revision?: string; viewer?: ViewerKind; metadata?: FileMetadata }
-type SaveTransport = (path: string, source: string, revision: string) => Promise<{ revision: string }>
+type SaveTransport = (path: string, source: string, revision: string, trigger: 'manual' | 'auto') => Promise<{ revision: string }>
 
 // 正文只驻留在编辑会话中；全局状态仅管理导航和界面偏好。
 export class WorkspaceSessions {
@@ -79,9 +79,9 @@ export class WorkspaceSessions {
     const previous = this.timers.get(session.path); if (previous) clearTimeout(previous)
     this.timers.delete(session.path)
     if (this.suspended || session.composing || session.compositionInterrupted || session.external || session.locked || !this.transport || !session.dirty || ['conflict', 'error', 'saving'].includes(session.state)) return
-    this.timers.set(session.path, setTimeout(() => { this.timers.delete(session.path); void this.save(session.path) }, delay))
+    this.timers.set(session.path, setTimeout(() => { this.timers.delete(session.path); void this.save(session.path, false, 'auto') }, delay))
   }
-  save(path: string, duringOperation = false): Promise<boolean> {
+  save(path: string, duringOperation = false, trigger: 'manual' | 'auto' = 'manual'): Promise<boolean> {
     const session = this.get(path)
     if (this.suspended || session.composing || session.compositionInterrupted || (session.locked && !duringOperation)) return Promise.resolve(false)
     const pending = this.pending.get(path); if (pending) return pending
@@ -90,7 +90,7 @@ export class WorkspaceSessions {
     if (session.state === 'conflict' || session.external) return Promise.resolve(false)
     const source = session.source
     session.state = 'saving'; session.error = ''; this.emit()
-    const operation = this.transport(path, source, session.revision).then((response) => {
+    const operation = this.transport(path, source, session.revision, trigger).then((response) => {
       session.revision = response.revision; session.original = source; session.dirty = session.source !== source
       session.state = session.compositionInterrupted ? 'error' : session.dirty ? 'dirty' : 'saved'; this.emit(); return true
     }).catch((error: unknown) => {

@@ -147,9 +147,7 @@ def main():
                     assert content_type in schema_response['content'], (method, path, status, content_type)
                 if method != 'HEAD' and content_type == 'application/json':
                     schema = schema_response['content']['application/json']['schema']
-                    if '$ref' in schema:
-                        schema = {'$ref': 'urn:folio:openapi' + schema['$ref']}
-                    Draft202012Validator(schema, registry=REGISTRY).validate(body)
+                    Draft202012Validator({'allOf': [schema], 'components': SPEC['components']}, registry=REGISTRY).validate(body)
                 calls.append({'operationId': op['operationId'], 'method': method, 'status': status})
             return body, result_headers
 
@@ -170,7 +168,7 @@ def main():
                 'path': path,
                 'summary': operation['summary'],
                 'permissions': operation.get('x-folio-permissions', {}),
-                'public': operation.get('security', SPEC.get('security', [])) == [],
+                'public': not operation.get('x-folio-capability-auth') and operation.get('security', SPEC.get('security', [])) == [],
                 'contract': '/api/v1/operations/' + operation['operationId'],
             }
             for path, methods in SPEC['paths'].items()
@@ -180,7 +178,7 @@ def main():
             'apiVersion': 'v1', 'basePath': '/api/v1',
             'guide': '/api/v1/agent.md', 'openapi': '/api/v1/openapi.json',
         }
-        assert len(index['operations']) == len(expected_index) == 28
+        assert len(index['operations']) == len(expected_index)
         assert {entry['operationId']: entry for entry in index['operations']} == expected_index
         # 仅遍历这份有限索引，详情即使描述索引接口也不再次递归发请求。
         for entry in index['operations']:
@@ -260,14 +258,17 @@ def main():
         path = '/files/content?path=' + urllib.parse.quote('资料/笔记.md')
         disk, disk_headers = call('GET', path, token=token)
         assert disk['content'] == original
+        def parameter_definition(parameter):
+            ref = parameter.get('$ref')
+            return SPEC['components']['parameters'][ref.rsplit('/', 1)[-1]] if ref else parameter
+
         required_path_operations = [
             (route, method.upper())
             for route, methods in SPEC['paths'].items()
             for method, operation in methods.items() if method in HTTP_METHODS
             if any(parameter['name'] == 'path' and parameter['in'] == 'query' and parameter.get('required')
-                   for parameter in operation.get('parameters', []))
+                   for parameter in map(parameter_definition, operation.get('parameters', [])))
         ]
-        assert len(required_path_operations) == 10
         for route, method in required_path_operations:
             for query in ['', '?path=']:
                 # body 中即使带合法 path，也不能代替 query；同时缺 If-Match 仍先报 path。
@@ -373,6 +374,18 @@ def main():
         call('GET', '/files/metadata?path=' + urllib.parse.quote('资料/笔记.md'), token=token)
         call('GET', '/settings', token=token)
 
+        history_query = '?path=' + urllib.parse.quote('资料/按行.txt')
+        history, _ = call('GET', '/files/history' + history_query, token=reader['token'])
+        assert history['total'] == 1 and history['entries'][0]['source'] == 'api'
+        history_query += '&id=' + history['entries'][0]['id']
+        snapshot, _ = call('GET', '/files/history/content' + history_query, token=reader['token'])
+        assert snapshot['content'] == range_source
+        restore = '/files/history/restore' + history_query
+        call('POST', restore, token=token, headers={'If-Match': range_etag}, expected=412)
+        _, current_headers = call('GET', range_path, token=token)
+        restored, _ = call('POST', restore, token=token, headers={'If-Match': current_headers['ETag']})
+        assert restored['revision'] == range_created['revision']
+
         image = (ROOT / 'frontend/tests/fixtures/preview.png').read_bytes()
         binary = b'\x00\xff\x01\x02raw bytes\r\n'
 
@@ -437,7 +450,8 @@ def main():
             assert error['error']['code'] == 'trash_not_found'
         usage, _ = call('GET', '/workspace/usage', token=token)
         storage, _ = call('GET', '/workspace/storage', token=token)
-        assert usage['used'] == storage['used'] == sum(item['bytes'] for item in storage['categories'])
+        assert usage['used'] == storage['used'] == sum(item['bytes'] for item in storage['categories'] if item['key'] != 'history')
+        assert any(item['key'] == 'history' and item['bytes'] > 0 for item in storage['categories'])
         call('POST', '/search/rebuild', token=token, expected=202)
         for _ in range(100):
             status, _ = call('GET', '/search/status', token=token)

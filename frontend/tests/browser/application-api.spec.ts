@@ -32,7 +32,7 @@ test('应用 API 文档、筛选、错误重试与往返保留草稿', async ({ 
   await page.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('#getApplication')).toBeVisible()
   await expect(page.locator('.settings-header-links')).toHaveText('用户设置admin')
-  await expect(page.locator('.api-operation')).toHaveCount(28)
+  await expect(page.locator('.api-operation')).toHaveCount(37)
   const mutations: string[] = []
   page.on('request', request => { if (request.url().includes('/api/v1/') && !['GET', 'HEAD'].includes(request.method())) mutations.push(request.url()) })
   const filter = page.getByLabel('筛选接口', { exact: true })

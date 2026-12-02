@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -37,6 +38,7 @@ type S3Backend struct {
 	opts       S3Options
 	mu         sync.Mutex
 	users      map[int64]*S3Store
+	db         *sql.DB
 }
 type s3Object struct {
 	Name, ETag string
@@ -128,6 +130,9 @@ func (b *S3Backend) OpenUser(id int64) (Workspace, error) {
 	}
 	if err = r.recover(); err != nil {
 		return nil, fmt.Errorf("S3 未完成操作恢复失败，原件保留；下次访问可重试：%w", err)
+	}
+	if b.db != nil {
+		r.attachHistory(b.db, id)
 	}
 	b.users[id] = r
 	return r, nil
@@ -325,6 +330,7 @@ type S3Store struct {
 	limits           Limits
 	quota            func() (int64, error)
 	indexUsage       func() (int64, error)
+	history          *versionHistory
 	blocked          bool
 }
 
@@ -536,7 +542,7 @@ func (r *S3Store) Usage() (Usage, error) {
 	}
 	return r.usageLocked()
 }
-func (r *S3Store) write(name string, data []byte, revision string, create bool) (string, error) {
+func (r *S3Store) write(name string, data []byte, revision string, create bool, source HistorySource) (string, error) {
 	nodes, err := r.tree()
 	if err != nil {
 		return "", err
@@ -546,6 +552,7 @@ func (r *S3Store) write(name string, data []byte, revision string, create bool) 
 	}
 	expected := ""
 	oldSize := int64(0)
+	var previous []byte
 	if create {
 		if _, ok := nodes[name]; ok {
 			return "", fail("target_exists")
@@ -563,17 +570,36 @@ func (r *S3Store) write(name string, data []byte, revision string, create bool) 
 		}
 		expected = o.ETag
 		oldSize = o.Size
+		if r.history != nil {
+			if historyEligible(name, old, r.limits) {
+				previous = old
+			} else if source == HistoryRestore {
+				return "", fail("unsupported_file_type")
+			}
+		}
 	}
 	if err = r.checkQuota(int64(len(data)) - oldSize); err != nil {
 		return "", err
 	}
-	_, err = r.put(name, data, expected)
+	next := digest(data)
+	var action *historyAction
+	if create {
+		action, err = r.history.relocate("new", "", name)
+	} else {
+		action, err = r.history.stage(name, previous, revision, next, source)
+	}
 	if err != nil {
 		return "", err
 	}
-	return digest(data), nil
+	if _, err = r.put(name, data, expected); err != nil {
+		if !isCode(err, "durability_uncertain") {
+			r.history.cancel(action)
+		}
+		return "", err
+	}
+	return next, r.history.complete(action)
 }
-func (r *S3Store) Write(name, source, revision string, create bool) (string, error) {
+func (r *S3Store) Write(name, source, revision string, create bool, provenance ...HistorySource) (string, error) {
 	if err := ValidPath(name, false); err != nil {
 		return "", err
 	}
@@ -583,13 +609,13 @@ func (r *S3Store) Write(name, source, revision string, create bool) (string, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ready(); err != nil {
+	if err := r.historyReady(); err != nil {
 		return "", err
 	}
 	if int64(len(data)) > r.limits.Text {
 		return "", fail("too_large")
 	}
-	return r.write(name, data, revision, create)
+	return r.write(name, data, revision, create, historySource(provenance))
 }
 
 // 有界内存快照是第一版的明确取舍，不对外暴露本地临时文件或 S3 句柄。
@@ -665,7 +691,7 @@ func (r *S3Store) UploadConditional(dir, name string, reader io.Reader, imageOnl
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ready(); err != nil {
+	if err := r.historyReady(); err != nil {
 		return nil, "", err
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, r.limits.Attachment+1))
@@ -688,7 +714,7 @@ func (r *S3Store) UploadConditional(dir, name string, reader io.Reader, imageOnl
 	if imageOnly && m.Viewer != "image" {
 		return nil, "", fail("preview_unavailable")
 	}
-	rev, err := r.write(full, data, revision, create)
+	rev, err := r.write(full, data, revision, create, HistoryAPI)
 	return m, rev, err
 }
 func (r *S3Store) revision(nodes map[string]s3Object, name string) (string, string, error) {
@@ -1029,7 +1055,7 @@ func (r *S3Store) ImportBundle(dir string, files []BundleFile) (string, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ready(); err != nil {
+	if err := r.historyReady(); err != nil {
 		return "", err
 	}
 	nodes, err := r.tree()
@@ -1042,10 +1068,14 @@ func (r *S3Store) ImportBundle(dir string, files []BundleFile) (string, error) {
 	if err = r.parent(nodes, dir); err != nil {
 		return "", err
 	}
+	action, err := r.history.relocate("new", "", dir)
+	if err != nil {
+		return "", err
+	}
 	if err = r.publish(dir, files); err != nil {
 		return "", err
 	}
-	return dir, nil
+	return dir, r.history.complete(action)
 }
 func (r *S3Store) StorageDetails(ctx context.Context) (StorageBreakdown, error) {
 	r.mu.Lock()
@@ -1068,6 +1098,8 @@ func (r *S3Store) StorageDetails(ctx context.Context) (StorageBreakdown, error) 
 		}
 		key := "other"
 		switch {
+		case strings.HasPrefix(o.Name, historyPrefix):
+			key = "history"
 		case strings.HasPrefix(o.Name, ".folio/shares/"):
 			key = "shares"
 		case strings.HasPrefix(o.Name, ".folio/trash/") && (strings.Contains(o.Name, "/payload/") || strings.HasSuffix(o.Name, "/payload")):
@@ -1093,9 +1125,11 @@ func (r *S3Store) StorageDetails(ctx context.Context) (StorageBreakdown, error) 
 		}
 		v["index"] = n
 	}
-	for _, key := range []string{"documents", "images", "media", "other", "trash", "shares", "index"} {
+	for _, key := range storageCategories {
 		out.Categories = append(out.Categories, StorageCategory{key, v[key]})
-		out.Used += v[key]
+		if key != "history" {
+			out.Used += v[key]
+		}
 	}
 	if r.quota != nil {
 		out.Quota, err = r.quota()

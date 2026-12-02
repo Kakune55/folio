@@ -573,7 +573,7 @@
         },
         "summary": "条件更新已有正文",
         "x-folio-example-curl": "# PUT 是全文完整替换，不是 append；先读取 ETag，FOLIO_ETAG 的值须包含完整的一对双引号。\ncurl --fail-with-body -X PUT \"${FOLIO_URL}/api/v1/files/content?path=demo.md\" -H \"Authorization: Bearer ${FOLIO_ACCESS_TOKEN}\" -H \"If-Match: ${FOLIO_ETAG}\" -H 'Content-Type: application/json' --data '{\"content\":\"# 替换后的完整正文\\n\"}'",
-        "description": "必须先读取并携带版本；412 停止盲重试，保留候选正文后读取比较。超时或 durability_uncertain 可能已经提交，先核对结果。不得无意丢失 BOM、换行或未修改的 Markdown 内容。 content 必须显式为字符串，空字符串合法；缺失或 null 返回 400 invalid_request，且不改正文。",
+        "description": "必须先读取并携带版本；412 停止盲重试，保留候选正文后读取比较。超时或 durability_uncertain 可能已经提交，先核对结果。若返回 503 history_unavailable，旧正文未被覆盖，可以检查存储后重试。不得无意丢失 BOM、换行或未修改的 Markdown 内容。 content 必须显式为字符串，空字符串合法；缺失或 null 返回 400 invalid_request，且不改正文。",
         "tags": [
           "文件"
         ],
@@ -800,6 +800,39 @@
               }
             }
           }
+        }
+      }
+    },
+    "/files/history": {
+      "get": {
+        "operationId": "listFileHistory", "summary": "列出可编辑文件的历史版本", "tags": ["文件"], "x-folio-permissions": {"files":"read"},
+        "description": "仅列出当前路径所属文件的历史，按快照创建顺序倒序；回收中的文件不公开。来源和作者描述覆盖旧版本的那次操作，不是旧正文的作者。",
+        "parameters": [{"$ref":"#/components/parameters/HistoryPath"},{"$ref":"#/components/parameters/LinkOffset"},{"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":1000,"default":200}}],
+        "responses": {
+          "200": {"description":"分页结果","content":{"application/json":{"schema":{"type":"object","required":["entries","total","offset","limit"],"properties":{"entries":{"type":"array","items":{"$ref":"#/components/schemas/HistoryEntry"}},"total":{"type":"integer","minimum":0},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1}}}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "404":{"$ref":"#/components/responses/404"}, "409":{"$ref":"#/components/responses/409"}, "413":{"$ref":"#/components/responses/413"}, "415":{"$ref":"#/components/responses/415"}, "503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
+    "/files/history/content": {
+      "get": {
+        "operationId": "readFileHistory", "summary": "读取指定历史快照的完整正文", "tags": ["文件"], "x-folio-permissions": {"files":"read"},
+        "description": "快照必须属于 path 所指的文件。返回保留 BOM 和原换行的 UTF-8 文本，且记录中的 revision 不是当前文件的 If-Match。",
+        "parameters": [{"$ref":"#/components/parameters/HistoryPath"},{"$ref":"#/components/parameters/HistoryID"}],
+        "responses": {
+          "200": {"description":"快照元数据及原文","content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/HistoryEntry"},{"type":"object","required":["content"],"properties":{"content":{"type":"string"}}}]}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "404":{"$ref":"#/components/responses/404"}, "409":{"$ref":"#/components/responses/409"}, "413":{"$ref":"#/components/responses/413"}, "415":{"$ref":"#/components/responses/415"}, "422":{"$ref":"#/components/responses/422"}, "503":{"$ref":"#/components/responses/503"}
+        }
+      }
+    },
+    "/files/history/restore": {
+      "post": {
+        "operationId": "restoreFileHistory", "summary": "按当前文件版本条件恢复历史正文", "tags": ["文件"], "x-folio-permissions": {"files":"write"},
+        "description": "必须使用当前文件的强 ETag，不能用快照 ETag 代替。按普通条件写入发布快照字节，被覆盖的当前正文成为新快照。快照存储失败返回 503 history_unavailable 并且不覆盖正文；若返回 500 durability_uncertain，先读取核对再决定是否重试。",
+        "parameters": [{"$ref":"#/components/parameters/HistoryPath"},{"$ref":"#/components/parameters/HistoryID"},{"name":"If-Match","in":"header","required":true,"schema":{"type":"string"}}],
+        "responses": {
+          "200": {"description":"恢复成功","headers":{"ETag":{"schema":{"type":"string"}}},"content":{"application/json":{"schema":{"$ref":"#/components/schemas/WriteResult"}}}},
+          "400":{"$ref":"#/components/responses/400"}, "401":{"$ref":"#/components/responses/401"}, "403":{"$ref":"#/components/responses/403"}, "404":{"$ref":"#/components/responses/404"}, "409":{"$ref":"#/components/responses/409"}, "412":{"$ref":"#/components/responses/412"}, "413":{"$ref":"#/components/responses/413"}, "415":{"$ref":"#/components/responses/415"}, "422":{"$ref":"#/components/responses/422"}, "428":{"$ref":"#/components/responses/428"}, "500":{"$ref":"#/components/responses/500"}, "503":{"$ref":"#/components/responses/503"}
         }
       }
     },
@@ -2360,6 +2393,8 @@
   },
   "components": {
     "parameters": {
+      "HistoryPath": {"name":"path","in":"query","required":true,"schema":{"type":"string","minLength":1}},
+      "HistoryID": {"name":"id","in":"query","required":true,"schema":{"type":"string","pattern":"^[a-f0-9]{32}$"}},
       "LinkOffset": {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"default":0}},
       "LinkLimit": {"name":"limit","in":"query","description":"最多返回 200 项。","schema":{"type":"integer","minimum":1,"maximum":1000,"default":200}}
     },
@@ -2372,6 +2407,10 @@
       }
     },
     "schemas": {
+      "HistoryEntry": {
+        "type":"object", "required":["id","fileId","path","revision","size","savedAt","source","authorId","words"],
+        "properties": {"id":{"type":"string"},"fileId":{"type":"string","description":"稳定文件身份"},"path":{"type":"string","description":"文件当前路径"},"revision":{"type":"string"},"size":{"type":"integer","minimum":0},"savedAt":{"type":"string","format":"date-time"},"source":{"enum":["manual","auto","api","links","restore"]},"authorId":{"type":"integer"},"words":{"type":"integer","minimum":0}}
+      },
       "MCPToolError": {
         "description": "仅描述工具执行失败：CallToolResult.isError=true，structuredContent 与 TextContent 中的 JSON 均为此对象。error.status 是映射状态，不是 MCP 传输 HTTP 状态。SDK 参数／Schema 校验错误仍使用 SDK 原有形式，不强制包装为此对象。除各工具附加错误外仍执行现有认证、权限、路径、类型、配额及条件写校验；不向 REST 公共响应新增 MCP 专属错误码。",
         "type": "object",
@@ -2728,7 +2767,7 @@
         "properties": {
           "used": {
             "type": "integer",
-            "description": "已保存文件、回收载荷、分享快照的逻辑字节数",
+            "description": "计入配额的逻辑用量；不含历史快照",
             "minimum": 0
           },
           "quota": {
@@ -2750,7 +2789,8 @@
                     "other",
                     "trash",
                     "shares",
-                    "index"
+                    "index",
+                    "history"
                   ]
                 },
                 "bytes": {
