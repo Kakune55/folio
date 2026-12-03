@@ -1,0 +1,133 @@
+/* 节日装饰：只在工作台边缘与空白页，不进正文；全部不接收指针事件。 */
+:root[data-festival='christmas'] { --fx-1: #d23b35; --fx-2: #2f8a55; --fx-3: #f2c14e; --fx-4: #4f8fd6; --fx-wire: #4d5c50; --fx-accent: #c2362f; }
+:root[data-festival='spring'] { --fx-1: #d8342a; --fx-2: #f0b93a; --fx-3: #e2503a; --fx-4: #f0b93a; --fx-wire: #9c3b30; --fx-accent: #c9302a; }
+:root[data-festival='midautumn'] { --fx-1: #f6cf5a; --fx-2: #e99a3c; --fx-3: #f2b544; --fx-4: #e57f3d; --fx-wire: #9a8457; --fx-accent: #c98a1f; }
+:root[data-festival='halloween'] { --fx-1: #ee7a2c; --fx-2: #7e57c2; --fx-3: #f3a03c; --fx-4: #4d2f72; --fx-wire: #6f6479; --fx-accent: #d86a1e; }
+:root[data-festival='newyear'] { --fx-1: #4f86e8; --fx-2: #f0b93a; --fx-3: #e2577f; --fx-4: #3fb58a; --fx-wire: #8b93a3; --fx-accent: #3f74d6; }
+:root[data-festival][data-theme='dark'] { --fx-wire: #77808f; }
+:root[data-festival='halloween'][data-theme='dark'] { --fx-4: #b79be6; }
+:root[data-festival] .brand-mark { color: var(--fx-accent); transition: color var(--motion-slow); }
+
+.fx-tone-0 { --tone: var(--fx-1); } .fx-tone-1 { --tone: var(--fx-2); } .fx-tone-2 { --tone: var(--fx-3); } .fx-tone-3 { --tone: var(--fx-4); }
+
+/* ---------- 顶栏挂饰 ---------- */
+.topbar { position: relative; }
+.topbar > :not(.festive-garland) { position: relative; z-index: 1; }
+.festive-garland { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+.festive-wire { position: absolute; inset: 0 0 auto; width: 100%; height: 44px; overflow: visible; }
+.festive-wire path { fill: none; stroke: var(--fx-wire); stroke-width: 1.2; opacity: .75; }
+.festive-item { position: absolute; width: 0; transform-origin: 0 0; }
+.festive-item > svg { position: absolute; left: 0; top: 0; translate: -50% 0; overflow: visible; }
+
+.fx-bulb { width: 11px; height: 18px; }
+.fx-socket { fill: #6b6f63; }
+.fx-glass { fill: var(--tone); filter: drop-shadow(0 0 3px var(--tone)) drop-shadow(0 0 7px color-mix(in srgb, var(--tone) 70%, transparent)); animation: fx-twinkle 2.6s ease-in-out infinite; animation-delay: inherit; }
+.fx-shine { fill: #fff; opacity: .55; }
+.festive-christmas .festive-item:nth-child(odd) .fx-glass { animation-duration: 3.4s; }
+
+.fx-lantern-svg { width: 20px; height: 31px; }
+.festive-spring .festive-item, .festive-midautumn .festive-item { animation: fx-sway 3.8s ease-in-out infinite; }
+.fx-cord { stroke: var(--fx-wire); stroke-width: 1.2; }
+.fx-gold { fill: var(--fx-2); }
+.fx-body { fill: var(--fx-1); filter: drop-shadow(0 0 5px color-mix(in srgb, var(--fx-1) 65%, transparent)); }
+.festive-midautumn .fx-body { fill: var(--fx-3); }
+.fx-rib { fill: none; stroke: color-mix(in srgb, #000 22%, var(--fx-1)); stroke-width: .9; }
+.festive-midautumn .fx-rib { stroke: color-mix(in srgb, #000 18%, var(--fx-3)); }
+.fx-tassel { fill: none; stroke: var(--fx-2); stroke-width: 1.2; stroke-linecap: round; }
+
+.fx-bat-svg { width: 26px; height: 13px; }
+.festive-halloween .festive-item { animation: fx-hover 2.4s ease-in-out infinite; }
+.fx-bat-body { fill: #2b2333; transform-origin: center; animation: fx-flap .9s ease-in-out infinite; }
+:root[data-theme='dark'] .fx-bat-body { fill: #a891d4; }
+.fx-eye { fill: #f3a03c; }
+
+.fx-pennant { width: 15px; height: 19px; }
+.festive-newyear .festive-item { animation: fx-sway 3.2s ease-in-out infinite; }
+.fx-flag { fill: var(--tone); }
+.fx-flag-stripe { stroke: #fff; stroke-opacity: .55; stroke-width: 1.4; }
+.fx-flag-dot { fill: #fff; opacity: .7; }
+
+/* ---------- 侧栏小挂件 ---------- */
+.festive-charm { width: 44px; height: 44px; margin: 0 0 10px 2px; }
+.festive-charm svg { width: 100%; height: 100%; overflow: visible; }
+.fx-leaf { fill: var(--fx-2); } .fx-vein { stroke: color-mix(in srgb, #000 25%, var(--fx-2)); stroke-width: 1; fill: none; }
+.fx-berry { fill: var(--fx-1); }
+.fx-paper { fill: var(--fx-1); } .fx-fu { fill: var(--fx-2); font: 700 15px var(--font-ui); }
+.fx-moon { fill: var(--fx-1); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--fx-1) 70%, transparent)); }
+.fx-crater { fill: color-mix(in srgb, #000 10%, var(--fx-1)); }
+.fx-branch { fill: none; stroke: #8a6a4a; stroke-width: 2; stroke-linecap: round; }
+.fx-osmanthus { fill: var(--fx-4); }
+.fx-stem { fill: none; stroke: #5a7a3a; stroke-width: 3; stroke-linecap: round; }
+.fx-lobe-dark { fill: #c9561c; } .fx-lobe { fill: #e8742a; } .fx-lobe-light { fill: #f2913a; }
+.fx-groove { fill: none; stroke: #b84f17; stroke-width: 1.6; stroke-linecap: round; opacity: .55; }
+.fx-stem { fill: #6b7a3a; } .fx-vine-leaf { fill: #7f9442; } .fx-vine { fill: none; stroke: #7f9442; stroke-width: 2; stroke-linecap: round; }
+.fx-carve { fill: #3b2414; }
+.fx-carve.fx-flicker, :root[data-theme='dark'] .fx-carve { fill: #ffcf5a; filter: drop-shadow(0 0 3px #ffb02e) drop-shadow(0 0 8px #ff8a1e); }
+.fx-ray { stroke: var(--tone, var(--fx-1)); stroke-width: 2; stroke-linecap: round; }
+.fx-core { fill: var(--tone, var(--fx-2)); }
+.fx-spark { fill: var(--fx-3); } .fx-spark-b { fill: var(--fx-2); }
+.festive-charm.festive-christmas svg, .festive-charm.festive-spring svg, .festive-charm.festive-midautumn svg { transform-origin: 50% 0; animation: fx-sway 4.4s ease-in-out infinite; }
+.festive-charm.festive-halloween svg { animation: fx-bob 3s ease-in-out infinite; }
+.festive-charm.festive-newyear .fx-burst { transform-origin: 24px 24px; animation: fx-pop 2.4s ease-out infinite; }
+
+/* ---------- 空白工作区 ---------- */
+.empty-workspace { position: relative; overflow: hidden; }
+.empty-workspace > :not(.festive-scene) { position: relative; z-index: 1; }
+:root[data-festival] .empty-workspace > svg { display: none; }
+.festive-scene { position: absolute; inset: 0; pointer-events: none; }
+.festive-illustration { position: absolute; left: 50%; top: calc(50% - 250px); width: 170px; translate: -50% 0; }
+.festive-illustration svg { width: 100%; height: auto; overflow: visible; }
+
+.fx-tree { fill: var(--fx-2); }
+.fx-trunk { fill: #7a5338; }
+.fx-star { fill: var(--fx-3); filter: drop-shadow(0 0 6px var(--fx-3)); animation: fx-twinkle 2.2s ease-in-out infinite; }
+.fx-tinsel { fill: none; stroke: var(--fx-3); stroke-width: 1.6; stroke-dasharray: 1 5; stroke-linecap: round; }
+.fx-orn { fill: var(--tone); filter: drop-shadow(0 0 4px var(--tone)); animation: fx-twinkle 2.8s ease-in-out infinite; }
+.fx-beam { stroke: var(--fx-wire); stroke-width: 2; stroke-linecap: round; }
+.fx-swing { animation: fx-sway 4.2s ease-in-out infinite; }
+.festive-spring .fx-body { filter: drop-shadow(0 0 14px color-mix(in srgb, var(--fx-1) 55%, transparent)); }
+.fx-glyph { fill: var(--fx-2); font: 700 28px var(--font-ui); }
+.fx-halo { fill: color-mix(in srgb, var(--fx-1) 22%, transparent); animation: fx-breathe 5s ease-in-out infinite; transform-origin: 96px 74px; }
+.fx-rabbit { fill: color-mix(in srgb, #000 16%, var(--fx-1)); }
+.fx-flicker { animation: fx-flicker 3.2s steps(1) infinite; }
+.fx-fly { animation: fx-fly 7s ease-in-out infinite; }
+.fx-firework { animation: fx-pop 3.6s ease-out infinite; }
+
+.fx-particle { position: absolute; top: -16px; opacity: 0; animation-name: fx-fall; animation-timing-function: linear; animation-iteration-count: infinite; }
+.fx-flake { background: radial-gradient(circle, #fff 30%, #dfe8f2 60%, transparent 70%); border-radius: 50%; }
+:root:not([data-theme='dark']) .fx-flake { background: radial-gradient(circle, #c6d3e2 35%, #dde6f0 60%, transparent 72%); }
+.fx-petal { background: var(--tone); border-radius: 60% 0 60% 0; }
+.fx-osmanthus.fx-particle { background: var(--fx-4); border-radius: 50% 50% 50% 0; width: 5px !important; height: 5px !important; }
+.fx-leaf.fx-particle { background: var(--tone); border-radius: 0 70% 0 70%; }
+.fx-confetti { background: var(--tone); border-radius: 1px; height: 4px !important; }
+
+/* 编辑区角落与一阵飘落 */
+.festive-corner { position: absolute; bottom: 18px; width: 96px; opacity: .85; pointer-events: none; z-index: 1; }
+.festive-corner svg { width: 100%; height: auto; overflow: visible; }
+.fx-mini-pumpkin { width: 18px; height: 18px; }
+.festive-shower { position: fixed; inset: 0; z-index: 60; pointer-events: none; overflow: hidden; transition: opacity .6s var(--ease-out); }
+.festive-shower.leaving { opacity: 0; }
+.festive-shower .fx-particle { animation-name: fx-shower; animation-iteration-count: 1; animation-fill-mode: both; animation-timing-function: cubic-bezier(.3, .1, .6, 1); }
+@keyframes fx-shower { 0% { transform: translate(0, 0) rotate(0); opacity: 0; } 10% { opacity: .9; } 85% { opacity: .9; } 100% { transform: translate(var(--drift), 105vh) rotate(400deg); opacity: 0; } }
+
+@keyframes fx-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+@keyframes fx-sway { 0%, 100% { rotate: -5deg; } 50% { rotate: 5deg; } }
+@keyframes fx-hover { 0%, 100% { translate: 0 0; } 50% { translate: 0 -3px; } }
+@keyframes fx-bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -2px; } }
+@keyframes fx-flap { 0%, 100% { scale: 1 1; } 50% { scale: .82 .7; } }
+@keyframes fx-pop { 0% { scale: .3; opacity: 0; } 15% { opacity: 1; } 60% { scale: 1; opacity: .9; } 100% { scale: 1.12; opacity: 0; } }
+@keyframes fx-breathe { 0%, 100% { scale: 1; opacity: .8; } 50% { scale: 1.06; opacity: 1; } }
+@keyframes fx-flicker { 0%, 100% { opacity: 1; } 47% { opacity: 1; } 48% { opacity: .55; } 50% { opacity: 1; } 82% { opacity: .75; } 84% { opacity: 1; } }
+@keyframes fx-fly { 0%, 100% { translate: 0 0; } 50% { translate: -40px 14px; } }
+@keyframes fx-fall { 0% { transform: translate(0, 0) rotate(0); opacity: 0; } 8% { opacity: .8; } 92% { opacity: .8; } 100% { transform: translate(var(--drift), 110vh) rotate(320deg); opacity: 0; } }
+
+@media (max-width: 767px) {
+  .festive-garland { left: -88px; right: auto; width: 682px; }
+  .festive-item:nth-of-type(n+6), .festive-wire path:nth-of-type(n+6) { display: none; }
+  .festive-illustration { width: 130px; top: calc(50% - 210px); }
+  .festive-corner { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .festive-garland *, .festive-charm *, .festive-scene * { animation: none !important; }
+  .fx-particle, .festive-shower { display: none; }
+}
