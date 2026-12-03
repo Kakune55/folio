@@ -185,8 +185,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dialog-content { --dialog-position: translate(-50%, -50%); position: fixed; top: 50%; left: 50%; transform: var(--dialog-position); width: min(460px, calc(100vw - 32px)); max-height: 85dvh; overflow: auto; padding: 28px; background: var(--background); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 50px #0003; z-index: 31; font-size: 13px; line-height: 1.8; }
 .dialog-overlay.dialog-nested { z-index: 32; }
 .dialog-content.dialog-nested { z-index: 33; }
-.storage-traffic { margin-top: 28px; }
-.storage-traffic > h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
 .dialog-overlay[data-state='open'] { animation: motion-fade-in var(--motion-base) var(--ease-out) both; }
 .dialog-overlay[data-state='closed'] { animation: motion-fade-out var(--motion-fast) var(--ease-in) both; }
 .dialog-content[data-state='open'] { animation: motion-dialog-in var(--motion-base) var(--ease-out) both; }
@@ -826,7 +824,8 @@ button.diff-number:hover { color: var(--foreground); text-decoration: underline;
  .token-guide-actions .button { height: 40px; }
  .setting-panel > h2, .setting-panel-heading { height: 48px; padding: 0 16px; }
  .user-settings .settings-nav nav { display: flex; }
- .user-settings .settings-nav nav button { flex: 1; justify-content: center; }
+ .user-settings .settings-nav nav button { flex: 1 0 auto; justify-content: center; gap: 5px; padding-inline: 8px; white-space: nowrap; }
+ .user-settings .settings-nav nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
  .user-settings .access-token-list li { flex-wrap: wrap; gap: 10px; }
  .user-settings .access-token-info { flex-basis: calc(100% - 40px); }
  .user-settings .token-delete { margin-left: auto; }

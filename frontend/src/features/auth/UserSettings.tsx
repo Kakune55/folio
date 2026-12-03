@@ -1,8 +1,9 @@
+import { formatTrafficReset } from '../../services/traffic'
 import { SettingsHeader } from './SettingsHeader'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, UserRound, HardDrive, ShieldCheck, AppWindow, Copy, Trash2, RefreshCw, Search, X } from 'lucide-react'
+import { KeyRound, UserRound, HardDrive, ArrowDownUp, ShieldCheck, AppWindow, Copy, Trash2, RefreshCw, Search, X } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { DialogContent, DialogExitSnapshot } from '../../components/ui/dialog-content'
 import { Button } from '../../components/ui/button'
@@ -12,14 +13,17 @@ import { formatBytes } from '../../services/format'
 import { notify } from '../../stores/notifications'
 import type { createImageTrust } from '../../stores/image-trust'
 
-const sections = [{ key: 'account', name: '账号', icon: UserRound }, { key: 'storage', name: '存储', icon: HardDrive }, { key: 'privacy', name: '隐私', icon: ShieldCheck }, { key: 'applications', name: '应用', icon: AppWindow }]
+const sections = [{ key: 'account', name: '账号', icon: UserRound }, { key: 'storage', name: '存储', icon: HardDrive }, { key: 'traffic', name: '流量', icon: ArrowDownUp }, { key: 'privacy', name: '隐私', icon: ShieldCheck }, { key: 'applications', name: '应用', icon: AppWindow }]
 export function UserSettings({ principal, imageTrust }: { principal: Principal; imageTrust: ReturnType<typeof createImageTrust> }) {
   const [params, setParams] = useSearchParams()
-  const page = sections.some(s => s.key === params.get('tab')) ? params.get('tab') : 'account'
+  const usage = useQuery({ queryKey: ['usage', principal.workspaceId], queryFn: api.usage, retry: false })
+  const traffic = usage.data?.traffic?.quota ? usage.data.traffic : undefined
+  const visible = sections.filter(s => s.key !== 'traffic' || traffic)
+  const page = params.get('tab') === 'traffic' && usage.isPending ? 'traffic' : visible.some(s => s.key === params.get('tab')) ? params.get('tab') : 'account'
   return <main className="settings-page user-settings">
     <SettingsHeader principal={principal} page="user" />
-    <div className="settings-layout"><aside className="settings-nav"><h1>用户设置</h1><nav aria-label="用户设置">{sections.map(({ key, name, icon: Icon }) => <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => setParams({ tab: key })}><Icon size={17} />{name}</button>)}</nav></aside>
-      <div className="user-settings-body">{page === 'account' ? <AccountPanel principal={principal} /> : page === 'storage' ? <StoragePanel workspaceId={principal.workspaceId} /> : page === 'privacy' ? <PrivacyPanel imageTrust={imageTrust} /> : <ApplicationsPanel />}</div>
+    <div className="settings-layout"><aside className="settings-nav"><h1>用户设置</h1><nav aria-label="用户设置">{visible.map(({ key, name, icon: Icon }) => <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => setParams({ tab: key })}><Icon size={17} />{name}</button>)}</nav></aside>
+      <div className="user-settings-body">{page === 'account' ? <AccountPanel principal={principal} /> : page === 'storage' ? <StoragePanel workspaceId={principal.workspaceId} /> : page === 'traffic' ? traffic && <TrafficPanel traffic={traffic} refresh={() => void usage.refetch()} busy={usage.isFetching} /> : page === 'privacy' ? <PrivacyPanel imageTrust={imageTrust} /> : <ApplicationsPanel />}</div>
     </div>
   </main>
 }
@@ -54,18 +58,18 @@ function StoragePanel({ workspaceId }: { workspaceId: string }) {
       <p className="setting-description">可用 {formatBytes(Math.max(0, value.quota - value.used))}{details.isFetching ? ' · 正在更新…' : ''}</p>
       <ul className="storage-categories">{value.categories.map(c => <li key={c.key}><span><i className={`storage-color-${c.key}`} />{categories[c.key]}</span><strong>{formatBytes(c.bytes)}</strong></li>)}</ul>
     </>}
-    {!!usage.data?.traffic?.quota && <TrafficStorage traffic={usage.data.traffic} />}
   </div></section>
 }
 
 const trafficCategories = [ ['notes', '笔记', 'documents'], ['attachments', '附件', 'images'], ['shares', '分享', 'shares'], ['exports', '导出', 'other'], ['api', 'API', 'index'] ] as const
-function TrafficStorage({ traffic }: { traffic: TrafficUsage }) {
-  const percent = Math.min(100, traffic.used / traffic.quota * 100)
-  return <section className="storage-traffic" aria-labelledby="traffic-heading"><h3 id="traffic-heading">本周流量</h3>
+function TrafficPanel({ traffic, refresh, busy }: { traffic: TrafficUsage; refresh: () => void; busy: boolean }) {
+  const total = Math.max(traffic.quota, traffic.used, 1)
+  return <section className="setting-panel" aria-labelledby="traffic-heading"><div className="setting-panel-heading"><h2 id="traffic-heading">本周流量</h2><Button aria-label="刷新流量统计" disabled={busy} onClick={refresh}><RefreshCw size={16} />刷新</Button></div><div className="setting-panel-content">
     <div className="storage-total"><strong>{formatBytes(traffic.used)}</strong><span>已使用，共 {formatBytes(traffic.quota)}</span></div>
-    <div className="storage-composition" role="progressbar" aria-label="本周流量使用率" aria-valuenow={Math.round(percent * 10) / 10}><span className="storage-color-documents" style={{ width: `${percent}%` }} /></div>
+    <div className="storage-composition" role="progressbar" aria-label="本周流量使用率" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.min(100, traffic.used / traffic.quota * 100) * 10) / 10}>{trafficCategories.filter(([key]) => traffic.categories[key] > 0).map(([key, , color]) => <span key={key} className={`storage-color-${color}`} style={{ width: `${traffic.categories[key] / total * 100}%` }} />)}</div>
+    <p className="setting-description">可用 {formatBytes(Math.max(0, traffic.quota - traffic.used))} · 于 {formatTrafficReset(traffic.resetAt)} 后重置</p>
     <ul className="storage-categories">{trafficCategories.map(([key, label, color]) => <li key={key}><span><i className={`storage-color-${color}`} />{label}</span><strong>{formatBytes(traffic.categories[key])}</strong></li>)}</ul>
-  </section>
+  </div></section>
 }
 function PrivacyPanel({ imageTrust }: { imageTrust: ReturnType<typeof createImageTrust> }) {
   const hosts = useSyncExternalStore(imageTrust.subscribe, imageTrust.snapshot)
