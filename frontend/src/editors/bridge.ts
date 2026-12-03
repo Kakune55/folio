@@ -1,10 +1,12 @@
 import type { Entry } from '../services/api'
+import type { createDocumentImageLoads } from '../stores/image-trust'
 export type FileReference = { url: string; alt: string; image: boolean }
 export type EditorBridge = {
   reference: (entry: Entry) => FileReference | undefined
   upload: (file: File) => Promise<string>
   imageURL: (url: string) => string
-  previewImage?: (url: string, label: string) => void
+  externalImages?: ReturnType<typeof createDocumentImageLoads>
+  previewImage?: (url: string, label: string, loadedExternal?: URL) => void
   openLink: (url: string) => void
   beginUpload: () => boolean
   endUpload: () => void

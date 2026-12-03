@@ -10,7 +10,17 @@ import { annotationExportError, exportAnnotatedImage, pointerToImage } from './i
 import { useImageMarkup } from './useImageMarkup'
 import { ImageAnnotationLayer, ImageMarkupControls } from './ImageMarkupControls'
 
-export type ImagePreviewFile = { url: string; downloadURL: string; label: string }
+export type ImagePreviewFile = { url: string; downloadURL: string; label: string; external?: boolean }
+
+function canvasCanRead(image: HTMLImageElement) {
+  // 检查实际响应（含重定向）；不重新请求，也不改变图片的 CORS 模式。
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 1
+  const context = canvas.getContext('2d')
+  if (!context) return false
+  try { context.drawImage(image, 0, 0, 1, 1); context.getImageData(0, 0, 1, 1); return true }
+  catch { return false }
+}
 
 export function ImagePreviewDialog({ image, onClose }: { image?: ImagePreviewFile; onClose: () => void }) {
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -22,6 +32,7 @@ export function ImagePreviewDialog({ image, onClose }: { image?: ImagePreviewFil
   const [attempt, setAttempt] = useState(0)
   const markup = useImageMarkup()
   const [exporting, setExporting] = useState(false), [exportError, setExportError] = useState('')
+  const [externalCanExport, setExternalCanExport] = useState(false)
   const sourceImage = useRef<HTMLImageElement>(null), tools = useRef<HTMLDivElement>(null), alive = useRef(true)
   const stage = useRef<HTMLDivElement>(null), header = useRef<HTMLDivElement>(null), toolbar = useRef<HTMLDivElement>(null)
   const pointers = useRef(new Map<number, { x: number; y: number }>())
@@ -29,6 +40,7 @@ export function ImagePreviewDialog({ image, onClose }: { image?: ImagePreviewFil
   const panGesture = useRef(true), drawing = useRef(false)
   const annotationError = size ? annotationExportError(size) : undefined
   const canMark = phase === 'ready' && !annotationError
+  const showExport = !image?.external || externalCanExport
   const activeTool = canMark ? markup.tool : 'pan'
   const fit = size ? fitImage(size, viewport) : { scale: 1, x: 0, y: 0 }
   const minScale = Math.min(0.01, fit.scale)
@@ -89,7 +101,7 @@ export function ImagePreviewDialog({ image, onClose }: { image?: ImagePreviewFil
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
   }
   const exportImage = async () => {
-    if (!sourceImage.current || !canMark || exporting || markup.isDrawing()) return
+    if (!sourceImage.current || !canMark || !showExport || exporting || markup.isDrawing()) return
     const marks = markup.snapshot()
     if (!marks.length) return
     setExporting(true); setExportError('')
@@ -174,8 +186,8 @@ export function ImagePreviewDialog({ image, onClose }: { image?: ImagePreviewFil
         {phase === 'loading' && <p role="status">正在加载图片…</p>}
         {phase === 'error' && <div className="image-preview-error"><p role="alert">图片无法加载，可能是登录过期、文件已变更或格式不受支持。原文未修改，可重试或下载原图。{markup.annotations.length > 0 && '重新加载会清空本次临时标注。'}</p><Button variant="outline" onClick={() => { markup.reset(); drawing.current = false; setExportError(''); setPhase('loading'); setSize(undefined); setMode('fit'); setTransform({ scale: 1, x: 0, y: 0 }); setAttempt(value => value + 1) }}>重试加载图片</Button></div>}
         <div className="image-preview-surface" style={{ width: size?.width, height: size?.height, transform: `translate(-50%, -50%) translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})` }}>
-          <img key={attempt} ref={sourceImage} src={image.url} alt={image.label || '工作区图片'} hidden={phase !== 'ready'} draggable={false} onDragStart={event => event.preventDefault()}
-            onLoad={event => { if (!event.currentTarget.isConnected) return; const dimensions = { width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }; setSize(dimensions); if (annotationExportError(dimensions)) markup.selectTool('pan'); setPhase('ready') }}
+          <img key={attempt} ref={sourceImage} referrerPolicy={image.external ? 'no-referrer' : undefined} loading={image.external ? 'lazy' : undefined} decoding={image.external ? 'async' : undefined} src={image.url} alt={image.label || '工作区图片'} hidden={phase === 'error' || (!image.external && phase !== 'ready')} draggable={false} onDragStart={event => event.preventDefault()}
+            onLoad={event => { if (!event.currentTarget.isConnected) return; const dimensions = { width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }; if (image.external) setExternalCanExport(canvasCanRead(event.currentTarget)); setSize(dimensions); if (annotationExportError(dimensions)) markup.selectTool('pan'); setPhase('ready') }}
             onError={event => { if (event.currentTarget.isConnected) { markup.cancel(); drawing.current = false; pointers.current.clear(); setDragging(false); setSize(undefined); setPhase('error') } }} />
           {size && canMark && <ImageAnnotationLayer size={size} marks={markup.rendered} draft={markup.draft} />}
         </div>
@@ -188,8 +200,8 @@ export function ImagePreviewDialog({ image, onClose }: { image?: ImagePreviewFil
           <Button size="icon" aria-label="放大图片" disabled={phase !== 'ready' || transform.scale >= 8} onClick={() => zoom(1.25)}><Plus size={17} /></Button>
           <Button aria-pressed={mode === 'fit'} disabled={phase !== 'ready'} onClick={() => reset()}>适应窗口</Button>
           <Button aria-pressed={mode === 'original'} disabled={phase !== 'ready'} onClick={() => reset(true)}>原始尺寸</Button>
-          <a className="button" href={image.downloadURL} download><ArrowDownToLine size={15} />下载原图</a>
-          <Button variant="primary" className="image-export-button" disabled={!canMark || !markup.annotations.length || exporting} onClick={() => { void exportImage() }}><ArrowDownToLine size={15} />{exporting ? '正在导出' : '导出标注'}</Button>
+          <a className="button" href={image.downloadURL} referrerPolicy={image.external ? 'no-referrer' : undefined} download><ArrowDownToLine size={15} />下载原图</a>
+          {showExport && <Button variant="primary" className="image-export-button" disabled={!canMark || !markup.annotations.length || exporting} onClick={() => { void exportImage() }}><ArrowDownToLine size={15} />{exporting ? '正在导出' : '导出标注'}</Button>}
           <span className="image-preview-dimensions">{size ? `${size.width} × ${size.height} 像素` : ''}</span>
         </div>
         {(annotationError || markup.error || exportError) && <p className="image-markup-error" role="alert">{exportError || markup.error || annotationError}</p>}

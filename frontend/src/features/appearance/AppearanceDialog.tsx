@@ -1,11 +1,14 @@
 import * as Dialog from '@radix-ui/react-dialog'
+import { useSyncExternalStore } from 'react'
 import { X } from 'lucide-react'
 import { DialogContent } from '../../components/ui/dialog-content'
 import { Button } from '../../components/ui/button'
 import { useAppearance } from '../../stores/appearance'
+import type { createImageTrust } from '../../stores/image-trust'
 
-export function AppearanceDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function AppearanceDialog({ open, onOpenChange, imageTrust }: { open: boolean; onOpenChange: (open: boolean) => void; imageTrust: ReturnType<typeof createImageTrust> }) {
   const { width, fontSize, comfortScroll, update, reset, storageError } = useAppearance()
+  const hosts = useSyncExternalStore(imageTrust.subscribe, imageTrust.snapshot)
   return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal>
     <Dialog.Overlay className="dialog-overlay" />
     <DialogContent className="dialog-content appearance-dialog" aria-describedby={undefined}>
@@ -28,6 +31,9 @@ export function AppearanceDialog({ open, onOpenChange }: { open: boolean; onOpen
           <span>{label}<small>{hint}</small></span>
         </label>)}</div>
       </fieldset>
+      {hosts.length > 0 && <fieldset><legend>已信任的图片域名</legend>
+        <ul className="appearance-image-hosts">{hosts.map(host => <li key={host}><span>{host}</span><Button size="icon" aria-label={`移除 ${host}`} onClick={() => imageTrust.remove(host)}><X size={16} /></Button></li>)}</ul>
+      </fieldset>}
       {storageError && <p className="form-error" role="alert">{storageError}</p>}
       <div className="appearance-footer"><Button variant="outline" onClick={reset}>恢复默认</Button><Dialog.Close asChild><Button variant="outline">完成</Button></Dialog.Close></div>
       <Dialog.Close asChild><Button className="dialog-close" size="icon" aria-label="关闭个性化"><X size={16} /></Button></Dialog.Close>

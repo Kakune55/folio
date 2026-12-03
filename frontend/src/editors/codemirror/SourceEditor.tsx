@@ -1,6 +1,6 @@
 import { clearSourceChangeMarks, sourceChangeMarks } from '../changes/source'
 import { entryMime, hasEntryTransfer, readEntryTransfer } from '../../features/explorer/entry-transfer'
-import { markdownLinkAt } from './links'
+import { markdownLinkGestures } from './link-gestures'
 import { SourceNavigation } from '../navigation/SourceNavigation'
 import { createPortal } from 'react-dom'
 import { TableGrid } from '../table/TableGrid'
@@ -185,6 +185,7 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
       extensions: [sourceChangeMarks(session.externalUpdate, session.externalUpdate ? session.source : undefined), lineNumbers(), highlightSpecialChars(), drawSelection(), dropCursor(), history(), bracketMatching(),
         lineEndings.extension, codeTheme, isMarkdown ? [tableNavigationKeys({ canEdit: canEditWidget, onBlocked, onBoundary: () => host.current?.parentElement?.querySelector<HTMLButtonElement>('[data-table-trigger]')?.focus() }), keymap.of(markdownFormatKeymap)] : [], keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]), language.of([]), EditorView.lineWrapping,
         preview.current.of(rendering()),
+        isMarkdown && bridge ? markdownLinkGestures(bridge.openLink) : [],
         comfort.current.of(comfortScrolling(useAppearance.getState().comfortScroll)),
         editable.current.of([EditorState.readOnly.of(session.locked), EditorView.editable.of(!session.locked)]),
         EditorState.transactionFilter.of(transaction => {
@@ -199,13 +200,7 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
           compositionstart: () => { if (canEdit()) sessions.setComposing(path, true) },
           compositionend: (_event, view) => finishComposition(view),
           blur: (_event, view) => { if (session.composing) finishComposition(view) },
-          mousedown: (event, view) => {
-            if (!bridge || event.button !== 0 || !(event.ctrlKey || event.metaKey)) return false
-            const position = view.posAtCoords({ x: event.clientX, y: event.clientY })
-            const href = position === null ? undefined : markdownLinkAt(view.state.doc.toString(), position)
-            if (!href) return false
-            event.preventDefault(); bridge.openLink(href); return true
-          }, dragover: (event) => {
+          dragover: (event) => {
             if (!bridge || !hasEntryTransfer(event.dataTransfer)) return false
             event.preventDefault(); event.dataTransfer!.dropEffect = 'copy'; return true
           }, paste: (event, view) => {

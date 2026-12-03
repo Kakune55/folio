@@ -3,6 +3,7 @@ import { ShareDialog } from '../features/sharing/ShareDialog'
 import { DiffView } from '../components/diff/DiffView'
 import { AppearanceDialog } from '../features/appearance/AppearanceDialog'
 import { useAppearance } from '../stores/appearance'
+import { createDocumentImageLoads, createImageTrust } from '../stores/image-trust'
 import type { CSSProperties } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTabRestore } from '../features/tabs/useTabRestore'
@@ -80,6 +81,8 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
   const { width, fontSize } = useAppearance()
   const [sharingPath, setSharingPath] = useState<string | null>(null)
   const [appearanceOpen, setAppearanceOpen] = useState(false)
+  const imageTrust = useMemo(() => createImageTrust(String(principal.id), () => notify.error('无法保存已信任的图片域名；本次修改仅在当前页面生效。')), [principal.id])
+  const documentImageLoads = useMemo(() => new WeakMap<Session, ReturnType<typeof createDocumentImageLoads>>(), [imageTrust])
   const mobile = useMobile()
   const route = useLocation()
   const navigate = useNavigate()
@@ -206,6 +209,12 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
     return () => { observer.disconnect(); cancelAnimationFrame(frame); clearTimeout(timeout) }
   }, [focusPath, activePath, loading, searchOpen])
 
+  const externalImages = useMemo(() => {
+    if (current?.viewer !== 'markdown') return
+    const loads = documentImageLoads.get(current) ?? createDocumentImageLoads(imageTrust)
+    documentImageLoads.set(current, loads)
+    return loads
+  }, [current, documentImageLoads, imageTrust])
   const bridge = useMemo<EditorBridge | undefined>(() => current?.viewer === 'markdown' ? {
     reference: (entry) => {
       if (entry.kind !== 'file') { notify.info('请拖入文件，暂不支持插入目录引用。'); return }
@@ -236,24 +245,29 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
       }
     },
     imageURL: (href) => { try { return fileURL(resolveFileLink(current.path, href), true) } catch { return '' } },
-    previewImage: (href, label) => {
+    externalImages,
+    previewImage: (href, label, loadedExternal) => {
       if (current.composing || current.compositionInterrupted) { notify.info('请先确认或取消输入法候选，再放大图片。'); return }
+      const owner = `${current.id}:${current.generation}:${current.path}:${current.mode}`
+      if (loadedExternal) {
+        if (externalImages?.allowed(loadedExternal)) setImagePreview({ owner, file: { url: loadedExternal.href, downloadURL: loadedExternal.href, label, external: true } })
+        return
+      }
       try {
         const path = resolveFileLink(current.path, href)
-        setImagePreview({ owner: `${current.id}:${current.generation}:${current.path}:${current.mode}`, file: { url: fileURL(path, true), downloadURL: fileURL(path), label } })
+        setImagePreview({ owner, file: { url: fileURL(path, true), downloadURL: fileURL(path), label } })
       } catch (error) { notify.error(error instanceof Error ? error.message : '图片地址不可用。') }
     },
     openLink: (href) => {
       try {
         if (/^https?:\/\//i.test(href)) { const url = new URL(href); window.open(url.href, '_blank', 'noopener,noreferrer'); return }
-        if (href.startsWith('#')) { notify.info('当前版本暂不支持段内锚点跳转。'); return }
         void openFile(resolveFileLink(current.path, href))
       } catch (error) { notify.error(error instanceof Error ? error.message : '此链接不受支持') }
     },
     detachedImage: (url, alt) => {
       if (!workspace.appendAttachment(current.path, imageMarkdown(url, alt))) setNotice(`图片已上传为「${alt}」，原笔记有未确认输入或正在处理，未自动插入；请从文件列表插入。`)
     },
-  } : undefined, [current, client, openFile, setNotice])
+  } : undefined, [current, client, openFile, setNotice, externalImages])
   const uploadAttachments = async (files: File[], retry?: PendingUpload[]) => {
     if (uploading || files.length === 0) return
     const entries = retry ?? files.map((file) => uploadQueue.add(file, directory))
@@ -469,7 +483,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
 
   return <div style={{ '--editor-width': `${width}px`, '--editor-font-size': `${fontSize}px` } as CSSProperties} className={`workbench ${sidebar ? '' : 'sidebar-hidden'}`} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }} onDrop={(event) => { if (event.defaultPrevented || !event.dataTransfer.files.length) return; event.preventDefault(); void uploadAttachments(Array.from(event.dataTransfer.files)) }}>
     <ShareDialog record={sharingPath !== null ? 'new' : null} initialPath={sharingPath ?? ''} fixedPath onClose={() => setSharingPath(null)} onSaved={() => setSharingPath(null)} />
-    <AppearanceDialog open={appearanceOpen} onOpenChange={setAppearanceOpen} />
+    <AppearanceDialog open={appearanceOpen} onOpenChange={setAppearanceOpen} imageTrust={imageTrust} />
     <header className="topbar"><div className="brand"><span className="brand-mark">f</span><span>Folio</span><span className="workspace-name">个人工作区</span></div>
       <input ref={uploadInput} className="visually-hidden" tabIndex={-1} aria-hidden="true" type="file" multiple aria-label="上传附件文件" onChange={(event) => void uploadAttachments(Array.from(event.target.files ?? []))} />
       <input ref={cameraInput} className="visually-hidden" tabIndex={-1} aria-hidden="true" type="file" accept="image/*" capture="environment" aria-label="拍照上传文件" onChange={(event) => void uploadAttachments(Array.from(event.target.files ?? []).map((file) => new File([file], `photo-${crypto.randomUUID().slice(0, 12)}-${file.name}`, { type: file.type, lastModified: file.lastModified })))} />

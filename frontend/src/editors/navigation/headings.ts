@@ -10,3 +10,18 @@ export function sourceHeadings(source: string) {
   } })
   return headings
 }
+
+export function headingAnchor(source: string, fragment: string) {
+  let target: string
+  try { target = decodeURIComponent(fragment).normalize('NFC').toLowerCase() }
+  catch { return undefined }
+  const used = new Set<string>()
+  for (const { from, text } of sourceHeadings(source)) {
+    const base = text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}_\s-]/gu, '').replace(/\s/g, '-')
+    if (!base) continue
+    let slug = base, n = 0
+    while (used.has(slug)) slug = `${base}-${++n}`
+    if (target === slug) return from
+    used.add(slug)
+  }
+}

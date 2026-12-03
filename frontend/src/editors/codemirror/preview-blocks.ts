@@ -7,12 +7,38 @@ import { createMermaidCache, createMermaidPreview, type MermaidCache } from '../
 import { tableAlignments, tableContext, tableSourceRows } from './tables'
 import { TableWidget, type TableCell, type TableWidgetOptions } from './table-widget'
 import { decodeMarkdownTarget } from './links'
+import { externalImageURL } from '../../stores/image-trust'
 import './preview-blocks.css'
 
 type Options = TableWidgetOptions & { bridge?: EditorBridge; revealTables?: () => boolean; mermaidCache?: MermaidCache }
 const composition = StateEffect.define<boolean>()
 const MAX_PARSE = 100000, MAX_NODES = 4000, MAX_TABLE = 20000
 const widgetLives = new WeakMap<HTMLElement, { destroy: () => void; render?: (source: string) => void }>()
+
+function externalImagePlaceholder(url: URL, loads: NonNullable<EditorBridge['externalImages']>) {
+  const row = document.createElement('div'), label = document.createElement('span')
+  row.className = 'folio-external-image'
+  label.className = 'folio-preview-status'
+  // Lucide Image，预览 widget 内不挂载 React 树。
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  for (const [key, value] of Object.entries({ width: '16', height: '16', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(key, value)
+  for (const [tag, attrs] of [['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2' }], ['circle', { cx: '9', cy: '9', r: '2' }], ['path', { d: 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21' }]] as const) {
+    const node = document.createElementNS(ns, tag)
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value)
+    svg.append(node)
+  }
+  label.append(svg, url.host)
+  row.append(label)
+  for (const [text, click] of [['加载', () => loads.load(url)], ['始终信任此域名', () => loads.trust(url)]] as const) {
+    const button = document.createElement('button')
+    button.type = 'button'; button.className = 'button button-outline'; button.textContent = text
+    button.addEventListener('mousedown', event => event.preventDefault())
+    button.addEventListener('click', click)
+    row.append(button)
+  }
+  return row
+}
 
 class ResourceWidget extends WidgetType {
   readonly kind: 'image' | 'mermaid'
@@ -51,17 +77,25 @@ class ResourceWidget extends WidgetType {
     } else {
       const status = document.createElement('span')
       status.className = 'folio-preview-status'
-      try {
-        if (!this.options.bridge) throw new Error('图片预览需要资源桥接，源码已保留。')
+      const bridge = this.options.bridge, external = externalImageURL(this.source), loads = bridge?.externalImages
+      let unsubscribe: (() => void) | undefined, disposeImage: (() => void) | undefined
+      const urlForImage = () => {
+        if (!bridge) throw new Error('图片预览需要资源桥接，源码已保留。')
+        if (external && loads?.allowed(external)) return external.href
         if (/^[a-z][a-z\d+.-]*:|^\/\//i.test(this.source.trim())) throw new Error('不支持外部图片地址，源码已保留。')
         // URL 的授权与工作区边界由 bridge 处理，绝不回退到 Markdown href。
-        const url = this.options.bridge.imageURL(this.source)
+        const url = bridge.imageURL(this.source)
         if (!url) throw new Error('图片地址不可用，源码已保留。')
+        return url
+      }
+      const renderImage = () => {
+        const url = urlForImage()
         const image = document.createElement('img'), trigger = document.createElement('button'), retry = document.createElement('button')
         trigger.type = 'button'; trigger.className = 'image-open'; trigger.disabled = true
         trigger.setAttribute('aria-label', `放大图片：${this.label || '图片'}`)
         retry.type = 'button'; retry.className = 'button button-outline'; retry.textContent = '重试图片'; retry.hidden = true
         image.alt = this.label
+        if (external) { image.referrerPolicy = 'no-referrer'; image.loading = 'lazy'; image.decoding = 'async' }
         status.setAttribute('role', 'status'); status.textContent = '正在加载图片…'
         image.onload = () => {
           if (!active) return
@@ -80,9 +114,8 @@ class ResourceWidget extends WidgetType {
           retry.hidden = true; trigger.disabled = true
           status.setAttribute('role', 'status'); status.textContent = '正在加载图片…'
           try {
-            const next = this.options.bridge?.imageURL(this.source)
-            if (!next) throw new Error('图片地址不可用，请检查源码。')
-            image.src = next
+            image.hidden = false
+            image.src = urlForImage()
           } catch (error) { fail(error instanceof Error ? error.message : '图片预览失败，请检查源码。') }
         }
         trigger.addEventListener('mousedown', event => event.preventDefault())
@@ -92,16 +125,32 @@ class ResourceWidget extends WidgetType {
           event.preventDefault()
           if (!active) return
           if (view.composing || view.compositionStarted) { this.options.onBlocked?.('请先确认或取消输入法候选，再放大图片。'); return }
-          if (event.ctrlKey || event.metaKey) this.options.bridge?.openLink(this.source)
-          else this.options.bridge?.previewImage?.(this.source, this.label)
+          if (event.ctrlKey || event.metaKey) bridge?.openLink(external?.href ?? this.source)
+          else bridge?.previewImage?.(this.source, this.label, external)
         })
-        trigger.append(image); root.append(trigger, retry); image.src = url
-        widgetLives.set(root, { destroy: () => { active = false; image.onload = null; image.onerror = null; observer.disconnect(); resize?.disconnect() } })
-      } catch (error) {
-        status.textContent = error instanceof Error ? error.message : '图片预览失败，源码已保留。'
+        trigger.append(image); root.replaceChildren(trigger, retry, status); image.src = url
+        disposeImage = () => { image.onload = null; image.onerror = null; image.removeAttribute('src') }
       }
-      root.append(status)
-      if (!widgetLives.has(root)) widgetLives.set(root, { destroy: () => { active = false; observer.disconnect(); resize?.disconnect() } })
+      if (external && loads) {
+        let allowed: boolean | undefined
+        const refresh = () => {
+          const next = loads.allowed(external)
+          if (allowed === next) return
+          allowed = next
+          disposeImage?.(); disposeImage = undefined
+          if (next) renderImage()
+          else root.replaceChildren(externalImagePlaceholder(external, loads))
+        }
+        unsubscribe = loads.subscribe(refresh)
+        refresh()
+      } else {
+        try { renderImage() }
+        catch (error) {
+          status.textContent = error instanceof Error ? error.message : '图片预览失败，源码已保留。'
+          root.append(status)
+        }
+      }
+      widgetLives.set(root, { destroy: () => { active = false; unsubscribe?.(); disposeImage?.(); observer.disconnect(); resize?.disconnect() } })
     }
     return root
   }
