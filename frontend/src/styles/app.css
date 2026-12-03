@@ -981,3 +981,15 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .document-side-panel > :not(.document-panel-resize) { min-width: 240px; }
 }
 @keyframes motion-side-open { from { width: 0; } }
+
+/* 文件列表开关固定在左上角，收起与展开时位置不变。 */
+@media (min-width: 768px) {
+  .workspace-body { position: relative; }
+  #explorer-toggle { position: absolute; z-index: 3; left: 6px; top: 4px; }
+  .explorer { padding-top: 4px; }
+  .explorer-heading:has(.explorer-tools) { justify-content: flex-end; min-height: 30px; padding-bottom: 10px; }
+  .tabs-row { padding-left: 6px; }
+  .tabs-row > #explorer-toggle + * { margin-left: 0; }
+  .sidebar-hidden .tabs-row { padding-left: 42px; transition: padding-left var(--motion-base) var(--ease-out); }
+}
+.explorer-heading:has(.explorer-tools) { justify-content: flex-end; }
