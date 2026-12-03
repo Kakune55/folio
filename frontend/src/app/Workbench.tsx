@@ -3,7 +3,8 @@ import { ShareDialog } from '../features/sharing/ShareDialog'
 import { DiffView } from '../components/diff/DiffView'
 import { AppearanceDialog } from '../features/appearance/AppearanceDialog'
 import { useAppearance } from '../stores/appearance'
-import { createDocumentImageLoads, createImageTrust } from '../stores/image-trust'
+import { createDocumentImageLoads } from '../stores/image-trust'
+import type { createImageTrust } from '../stores/image-trust'
 import type { CSSProperties } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTabRestore } from '../features/tabs/useTabRestore'
@@ -72,7 +73,7 @@ class EditorBoundary extends Component<{ children: ReactNode; retry: () => void 
   render() { return this.state.failed ? <div className="editor-error" role="alert"><p>编辑器加载失败。草稿仍保留，可下载或重试源码模式。</p><Button variant="outline" onClick={this.props.retry}>重试源码模式</Button></div> : this.props.children }
 }
 
-export default function Workbench({ onLogout, workspaceId, principal }: { onLogout: () => void; workspaceId: string; principal: Principal }) {
+export default function Workbench({ onLogout, workspaceId, principal, imageTrust }: { onLogout: () => void; workspaceId: string; principal: Principal; imageTrust: ReturnType<typeof createImageTrust> }) {
   useSyncExternalStore(workspace.subscribe, workspace.snapshot)
   const tabRestore = useTabRestore(workspaceId, principal.id)
   const { tabsRef, markNewTab, removeWithMotion } = useTabMotion()
@@ -81,7 +82,6 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
   const { width, fontSize } = useAppearance()
   const [sharingPath, setSharingPath] = useState<string | null>(null)
   const [appearanceOpen, setAppearanceOpen] = useState(false)
-  const imageTrust = useMemo(() => createImageTrust(String(principal.id), () => notify.error('无法保存已信任的图片域名；本次修改仅在当前页面生效。')), [principal.id])
   const documentImageLoads = useMemo(() => new WeakMap<Session, ReturnType<typeof createDocumentImageLoads>>(), [imageTrust])
   const mobile = useMobile()
   const route = useLocation()
@@ -483,7 +483,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
 
   return <div style={{ '--editor-width': `${width}px`, '--editor-font-size': `${fontSize}px` } as CSSProperties} className={`workbench ${sidebar ? '' : 'sidebar-hidden'}`} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }} onDrop={(event) => { if (event.defaultPrevented || !event.dataTransfer.files.length) return; event.preventDefault(); void uploadAttachments(Array.from(event.dataTransfer.files)) }}>
     <ShareDialog record={sharingPath !== null ? 'new' : null} initialPath={sharingPath ?? ''} fixedPath onClose={() => setSharingPath(null)} onSaved={() => setSharingPath(null)} />
-    <AppearanceDialog open={appearanceOpen} onOpenChange={setAppearanceOpen} imageTrust={imageTrust} />
+    <AppearanceDialog open={appearanceOpen} onOpenChange={setAppearanceOpen} />
     <header className="topbar"><div className="brand"><span className="brand-mark">f</span><span>Folio</span><span className="workspace-name">个人工作区</span></div>
       <input ref={uploadInput} className="visually-hidden" tabIndex={-1} aria-hidden="true" type="file" multiple aria-label="上传附件文件" onChange={(event) => void uploadAttachments(Array.from(event.target.files ?? []))} />
       <input ref={cameraInput} className="visually-hidden" tabIndex={-1} aria-hidden="true" type="file" accept="image/*" capture="environment" aria-label="拍照上传文件" onChange={(event) => void uploadAttachments(Array.from(event.target.files ?? []).map((file) => new File([file], `photo-${crypto.randomUUID().slice(0, 12)}-${file.name}`, { type: file.type, lastModified: file.lastModified })))} />

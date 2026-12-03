@@ -1,24 +1,25 @@
 import { SettingsHeader } from './SettingsHeader'
-import { useRef, useState } from 'react'
+import { useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, UserRound, HardDrive, AppWindow, Copy, Trash2, RefreshCw } from 'lucide-react'
+import { KeyRound, UserRound, HardDrive, ShieldCheck, AppWindow, Copy, Trash2, RefreshCw, Search, X } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { DialogContent } from '../../components/ui/dialog-content'
+import { DialogContent, DialogExitSnapshot } from '../../components/ui/dialog-content'
 import { Button } from '../../components/ui/button'
 import { api } from '../../services/api'
 import type { AccessToken, Principal, TokenPermissions } from '../../services/api'
 import { formatBytes } from '../../services/format'
 import { notify } from '../../stores/notifications'
+import type { createImageTrust } from '../../stores/image-trust'
 
-const sections = [{ key: 'account', name: '账号', icon: UserRound }, { key: 'storage', name: '存储', icon: HardDrive }, { key: 'applications', name: '应用', icon: AppWindow }]
-export function UserSettings({ principal }: { principal: Principal }) {
+const sections = [{ key: 'account', name: '账号', icon: UserRound }, { key: 'storage', name: '存储', icon: HardDrive }, { key: 'privacy', name: '隐私', icon: ShieldCheck }, { key: 'applications', name: '应用', icon: AppWindow }]
+export function UserSettings({ principal, imageTrust }: { principal: Principal; imageTrust: ReturnType<typeof createImageTrust> }) {
   const [params, setParams] = useSearchParams()
   const page = sections.some(s => s.key === params.get('tab')) ? params.get('tab') : 'account'
   return <main className="settings-page user-settings">
     <SettingsHeader principal={principal} page="user" />
     <div className="settings-layout"><aside className="settings-nav"><h1>用户设置</h1><nav aria-label="用户设置">{sections.map(({ key, name, icon: Icon }) => <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => setParams({ tab: key })}><Icon size={17} />{name}</button>)}</nav></aside>
-      <div className="user-settings-body">{page === 'account' ? <AccountPanel principal={principal} /> : page === 'storage' ? <StoragePanel /> : <ApplicationsPanel />}</div>
+      <div className="user-settings-body">{page === 'account' ? <AccountPanel principal={principal} /> : page === 'storage' ? <StoragePanel /> : page === 'privacy' ? <PrivacyPanel imageTrust={imageTrust} /> : <ApplicationsPanel />}</div>
     </div>
   </main>
 }
@@ -52,6 +53,37 @@ function StoragePanel() {
       <ul className="storage-categories">{value.categories.map(c => <li key={c.key}><span><i className={`storage-color-${c.key}`} />{categories[c.key]}</span><strong>{formatBytes(c.bytes)}</strong></li>)}</ul>
     </>}
   </div></section>
+}
+function PrivacyPanel({ imageTrust }: { imageTrust: ReturnType<typeof createImageTrust> }) {
+  const hosts = useSyncExternalStore(imageTrust.subscribe, imageTrust.snapshot)
+  const [filter, setFilter] = useState('')
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const showFilter = hosts.length >= 6
+  const visibleHosts = showFilter ? hosts.filter(host => host.includes(filter.trim().toLowerCase())) : hosts
+  return <Dialog.Root open={confirmOpen} onOpenChange={setConfirmOpen}>
+    <section className="setting-panel" aria-labelledby="privacy-heading">
+      <h2 id="privacy-heading" ref={heading} tabIndex={-1}>隐私</h2>
+      <div className="setting-panel-content privacy-panel-content">
+        <h3 id="image-hosts-heading">自动加载外部图片的域名</h3>
+        {showFilter && <div className="user-search"><Search size={17} /><input type="search" aria-label="筛选域名" placeholder="筛选域名" value={filter} onChange={event => setFilter(event.target.value)} /></div>}
+        {visibleHosts.length ? <ul className="image-host-list" aria-labelledby="image-hosts-heading">{visibleHosts.map(host => <li key={host}>
+          <code title={host}>{host}</code><Button size="icon" aria-label={`移除 ${host}`} onClick={() => imageTrust.remove(host)}><X size={16} /></Button>
+        </li>)}</ul> : <p className="muted">暂无</p>}
+        {hosts.length > 0 && <div className="dialog-actions"><Dialog.Trigger asChild><Button variant="outline" className="destructive">全部移除</Button></Dialog.Trigger></div>}
+      </div>
+    </section>
+    <Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content" onCloseAutoFocus={event => {
+      if (imageTrust.snapshot().length === 0) { event.preventDefault(); heading.current?.focus({ preventScroll: true }) }
+    }}>
+      <Dialog.Title>全部移除</Dialog.Title>
+      <DialogExitSnapshot open={confirmOpen}><Dialog.Description>将移除 {hosts.length} 个域名。</Dialog.Description></DialogExitSnapshot>
+      <div className="dialog-actions">
+        <Dialog.Close asChild><Button variant="outline">取消</Button></Dialog.Close>
+        <Dialog.Close asChild><Button variant="outline" className="destructive" onClick={imageTrust.clear}>移除</Button></Dialog.Close>
+      </div>
+    </DialogContent></Dialog.Portal>
+  </Dialog.Root>
 }
 const permissionNames = { files: '文件', search: '搜索', trash: '回收站' }
 const permissionText = { none: '无权限', read: '只读', write: '读写' }
