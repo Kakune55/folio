@@ -80,6 +80,22 @@ func TestRateLimitBytesEnvironment(t *testing.T) {
 	}
 }
 
+func TestShareChallengeEnvironment(t *testing.T) {
+	t.Setenv("FOLIO_WORKSPACE", filepath.Join(t.TempDir(), "workspace"))
+	t.Setenv("FOLIO_APP_DATA", filepath.Join(t.TempDir(), "data"))
+	for _, raw := range []string{"", "false", "true", "invalid"} {
+		t.Setenv("FOLIO_SHARE_CHALLENGE", raw)
+		cfg, err := Load()
+		if raw == "invalid" {
+			if err == nil || err.Error() != "FOLIO_SHARE_CHALLENGE 必须为 true 或 false" {
+				t.Fatalf("应拒绝无效配置，得到 %v", err)
+			}
+		} else if err != nil || cfg.ShareChallenge != (raw == "true") {
+			t.Fatalf("%q：挑战配置 = %v，错误 = %v", raw, cfg.ShareChallenge, err)
+		}
+	}
+}
+
 func TestS3ConfigurationDoesNotCreateLocalWorkspace(t *testing.T) {
 	base := t.TempDir()
 	workspace := filepath.Join(base, "unused-workspace")

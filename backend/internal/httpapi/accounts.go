@@ -39,6 +39,8 @@ type Accounts struct {
 	entries       map[int64]*accountWorkspace
 	base          http.Handler
 	downloads     *mcpDownloads
+
+	shareChallenges *shareChallenges
 }
 
 func NewAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service) (*Accounts, error) {
@@ -99,6 +101,9 @@ func NewAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service) (*Acco
 		a.Close()
 		return nil, err
 	}
+	if cfg.ShareChallenge {
+		a.shareChallenges = newShareChallenges()
+	}
 	a.downloads = newMCPDownloads(a.auth, func(id int64) (storage.Workspace, string, error) {
 		entry, err := a.get(id)
 		if err != nil {
@@ -116,7 +121,7 @@ func NewAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service) (*Acco
 	return a, nil
 }
 func (a *Accounts) options() Options {
-	return Options{MCPDownloads: a.downloads, Shares: a.shares, System: a, Auth: a.auth, SecureCookie: a.cfg.SecureCookie, Origin: a.cfg.Origin, RateLimitBytes: a.cfg.RateLimitBytes, WorkspaceFor: func(id int64) (string, error) {
+	return Options{MCPDownloads: a.downloads, Shares: a.shares, shareChallenges: a.shareChallenges, System: a, Auth: a.auth, SecureCookie: a.cfg.SecureCookie, Origin: a.cfg.Origin, RateLimitBytes: a.cfg.RateLimitBytes, WorkspaceFor: func(id int64) (string, error) {
 		entry, err := a.get(id)
 		if err != nil {
 			return "", err
@@ -202,6 +207,9 @@ func (a *Accounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.base.ServeHTTP(w, r)
 }
 func (a *Accounts) Close() error {
+	if a.shareChallenges != nil {
+		a.shareChallenges.stop()
+	}
 	shareErr := a.shares.Close()
 	a.mu.Lock()
 	defer a.mu.Unlock()

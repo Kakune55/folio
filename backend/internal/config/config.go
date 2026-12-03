@@ -21,6 +21,7 @@ type Config struct {
 	TLSCert, TLSKey                                   string
 	Addr, Workspace, AppData, InitialPassword, Origin string
 	SecureCookie, DemoMode                            bool
+	ShareChallenge                                    bool
 	Limits                                            storage.Limits
 }
 
@@ -38,6 +39,13 @@ func Load() (Config, error) {
 			return c, errors.New("FOLIO_RATE_LIMIT_BYTES 必须是正整数")
 		}
 		c.RateLimitBytes = value
+	}
+	switch os.Getenv("FOLIO_SHARE_CHALLENGE") {
+	case "true":
+		c.ShareChallenge = true
+	case "", "false":
+	default:
+		return c, errors.New("FOLIO_SHARE_CHALLENGE 必须为 true 或 false")
 	}
 	c.StorageBackend = get("FOLIO_STORAGE_BACKEND", "local")
 	if c.StorageBackend != "local" && c.StorageBackend != "s3" {

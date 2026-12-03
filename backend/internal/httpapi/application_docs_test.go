@@ -52,7 +52,8 @@ func TestOperationDocumentsMatchEmbeddedSource(t *testing.T) {
 		if !reflect.DeepEqual(permissions, entry.Permissions) {
 			t.Fatal("权限不一致", entry)
 		}
-		if entry.Public != isApplicationDocumentation("/api/v1"+entry.Path) {
+		publicShare := entry.OperationID == "getShareChallenge" || entry.OperationID == "getPublicShareInfo" || entry.OperationID == "enterPublicShare"
+		if entry.Public != (isApplicationDocumentation("/api/v1"+entry.Path) || publicShare) {
 			t.Fatal("公开接口边界不一致", entry)
 		}
 		var detail map[string]any

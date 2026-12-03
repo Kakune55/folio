@@ -33,9 +33,90 @@
     },
     {
       "name": "存储"
+    },
+    {
+      "name": "公开分享"
     }
   ],
   "paths": {
+    "/public/challenge": {
+      "get": {
+        "operationId": "getShareChallenge",
+        "summary": "获取公开分享的 ALTCHA 挑战",
+        "description": "仅在启用 FOLIO_SHARE_CHALLENGE 时可用。计算 SHA-256(salt + number 的十进制表示)，number 从 0 到 maxnumber（含）。挑战有效期为 5 分钟，重启后失效。",
+        "tags": ["公开分享"],
+        "security": [],
+        "x-folio-permissions": {},
+        "responses": {
+          "200": {
+            "description": "签名挑战",
+            "headers": {"Cache-Control": {"schema": {"type": "string", "const": "no-store"}}},
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["algorithm", "challenge", "salt", "signature", "maxnumber"],
+              "properties": {
+                "algorithm": {"type": "string", "const": "SHA-256"},
+                "challenge": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "salt": {"type": "string", "pattern": "^[0-9a-f]{32}\\?expires=[0-9]{19}$", "description": "随机十六进制盐；expires 是左侧补零至 19 位的 Unix 秒数。"},
+                "signature": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "maxnumber": {"type": "integer", "const": 100000}
+              }
+            }}}
+          },
+          "404": {"$ref": "#/components/responses/404"},
+          "500": {"$ref": "#/components/responses/500"}
+        }
+      }
+    },
+    "/public/shares/{id}": {
+      "get": {
+        "operationId": "getPublicShareInfo",
+        "summary": "查询公开分享的访问要求",
+        "tags": ["公开分享"],
+        "security": [],
+        "x-folio-permissions": {},
+        "parameters": [{"$ref": "#/components/parameters/publicShareId"}],
+        "responses": {
+          "200": {"description": "分享访问要求", "content": {"application/json": {"schema": {
+            "type": "object", "required": ["protected"], "properties": {
+              "protected": {"type": "boolean", "description": "是否需要六位数字密码。"},
+              "challenge": {"type": "boolean", "default": false, "description": "是否需要提交 ALTCHA 工作量证明，未启用时省略。"}
+            }
+          }}}},
+          "404": {"$ref": "#/components/responses/404"},
+          "410": {"description": "分享不可用", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/500"}
+        }
+      }
+    },
+    "/public/shares/{id}/enter": {
+      "post": {
+        "operationId": "enterPublicShare",
+        "summary": "进入公开分享",
+        "description": "校验来源及分享访问要求，成功后签发访客 Cookie；后续读取不再提交证明。有效 ALTCHA 证明只可提交一次，密码错误也会消耗证明。请求体上限为 1024 字节，启用挑战时提高到 4096 字节。",
+        "tags": ["公开分享"],
+        "security": [],
+        "x-folio-permissions": {},
+        "parameters": [{"$ref": "#/components/parameters/publicShareId"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object", "additionalProperties": false, "properties": {
+            "password": {"type": "string", "maxLength": 6},
+            "altcha": {"type": "string", "contentEncoding": "base64", "contentMediaType": "application/json", "description": "开启挑战时必填。解码后的 JSON 字段为 algorithm、challenge、number（整数）、salt、signature。"}
+          }
+        }}}},
+        "responses": {
+          "200": {"description": "公开分享清单", "headers": {"Set-Cookie": {"schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PublicShare"}}}},
+          "400": {"$ref": "#/components/responses/400"},
+          "403": {"description": "来源或分享访问校验失败；工作量证明缺失、无效、过期或重放时返回 challenge_failed（人机验证失败，请重试）。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"$ref": "#/components/responses/404"},
+          "410": {"description": "分享不可用", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "413": {"$ref": "#/components/responses/413"},
+          "415": {"$ref": "#/components/responses/415"},
+          "429": {"description": "分享访问受限，请稍后重试", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/500"}
+        }
+      }
+    },
     "/public/mcp-download/{ticket}": {
       "get": {
         "operationId": "redeemMCPDownload",
@@ -2393,6 +2474,7 @@
   },
   "components": {
     "parameters": {
+      "publicShareId": {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{16}|[0-9a-f]{48})$"}},
       "HistoryPath": {"name":"path","in":"query","required":true,"schema":{"type":"string","minLength":1}},
       "HistoryID": {"name":"id","in":"query","required":true,"schema":{"type":"string","pattern":"^[a-f0-9]{32}$"}},
       "LinkOffset": {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"default":0}},
@@ -2407,6 +2489,19 @@
       }
     },
     "schemas": {
+      "PublicShare": {
+        "type": "object",
+        "required": ["source", "id", "root", "title", "mode", "files", "expiresAt", "maxVisits", "visits", "disabled", "protected", "createdAt", "version"],
+        "properties": {
+          "source": {"type": "string"}, "id": {"type": "string"}, "root": {"type": "string"}, "title": {"type": "string"},
+          "mode": {"type": "string", "enum": ["snapshot", "live"]},
+          "files": {"type": "array", "items": {"type": "object", "required": ["id", "path", "revision", "size", "viewer"], "properties": {
+            "id": {"type": "string"}, "path": {"type": "string"}, "revision": {"type": "string"}, "size": {"type": "integer"}, "viewer": {"type": "string"}
+          }}},
+          "expiresAt": {"type": "integer"}, "maxVisits": {"type": "integer"}, "visits": {"type": "integer"},
+          "disabled": {"type": "boolean"}, "protected": {"type": "boolean"}, "createdAt": {"type": "integer"}, "version": {"type": "string"}
+        }
+      },
       "HistoryEntry": {
         "type":"object", "required":["id","fileId","path","revision","size","savedAt","source","authorId","words"],
         "properties": {"id":{"type":"string"},"fileId":{"type":"string","description":"稳定文件身份"},"path":{"type":"string","description":"文件当前路径"},"revision":{"type":"string"},"size":{"type":"integer","minimum":0},"savedAt":{"type":"string","format":"date-time"},"source":{"enum":["manual","auto","api","links","restore"]},"authorId":{"type":"integer"},"words":{"type":"integer","minimum":0}}

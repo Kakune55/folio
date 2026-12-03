@@ -19,6 +19,7 @@ func TestApplicationContractMatchesAuthorization(t *testing.T) {
 			OperationID string            `json:"operationId"`
 			Permissions map[string]string `json:"x-folio-permissions"`
 			Capability  bool              `json:"x-folio-capability-auth"`
+			Security    []json.RawMessage `json:"security"`
 		} `json:"paths"`
 	}
 	if err := json.Unmarshal(applicationSpecification, &spec); err != nil {
@@ -28,6 +29,10 @@ func TestApplicationContractMatchesAuthorization(t *testing.T) {
 		t.Fatal(spec.OpenAPI)
 	}
 	seen := map[string]bool{}
+	publicShares := map[string]string{
+		"GET /public/challenge": "getShareChallenge", "GET /public/shares/{id}": "getPublicShareInfo",
+		"POST /public/shares/{id}/enter": "enterPublicShare",
+	}
 	for path, methods := range spec.Paths {
 		for method, op := range methods {
 			if op.OperationID == "" || seen[op.OperationID] {
@@ -47,6 +52,14 @@ func TestApplicationContractMatchesAuthorization(t *testing.T) {
 				continue
 			}
 			key := strings.ToUpper(method) + " " + path
+			if id, public := publicShares[key]; public {
+				r := httptest.NewRequest(strings.ToUpper(method), "/api/v1"+strings.ReplaceAll(path, "{id}", "sample"), nil)
+				if op.OperationID != id || len(op.Permissions) != 0 || op.Security == nil || len(op.Security) != 0 || authorizeToken(&auth.AccessToken{Permissions: auth.TokenPermissions{Files: "write"}}, r) {
+					t.Fatal("公开分享不应改变 Bearer 权限边界", key)
+				}
+				delete(publicShares, key)
+				continue
+			}
 			permission, ok := applicationRoutes[key]
 			if !ok {
 				t.Fatal("契约暴露了未授权路由", key)
@@ -71,6 +84,9 @@ func TestApplicationContractMatchesAuthorization(t *testing.T) {
 				}
 			}
 		}
+	}
+	if len(publicShares) != 0 {
+		t.Fatal("公开分享路由缺少契约", publicShares)
 	}
 	for key := range applicationRoutes {
 		method, path, _ := strings.Cut(key, " ")

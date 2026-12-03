@@ -34,6 +34,8 @@ type Options struct {
 	Origin         string
 	RateLimitBytes int64
 	MCPDownloads   *mcpDownloads
+
+	shareChallenges *shareChallenges
 }
 type api struct {
 	Options

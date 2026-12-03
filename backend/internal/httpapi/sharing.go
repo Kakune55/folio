@@ -143,13 +143,19 @@ func (a *api) registerSharing(mux *http.ServeMux) {
 		}
 		writeJSON(w, 201, map[string]string{"path": result})
 	}))
+	if a.shareChallenges != nil {
+		mux.HandleFunc("GET /api/v1/public/challenge", a.shareChallenges.issue)
+	}
 	mux.HandleFunc("GET /api/v1/public/shares/{id}", func(w http.ResponseWriter, r *http.Request) {
 		protected, err := a.Shares.Info(r.PathValue("id"))
 		if err != nil {
 			shareError(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]bool{"protected": protected})
+		writeJSON(w, 200, struct {
+			Protected bool `json:"protected"`
+			Challenge bool `json:"challenge,omitempty"`
+		}{Protected: protected, Challenge: a.shareChallenges != nil})
 	})
 	mux.HandleFunc("POST /api/v1/public/shares/{id}/enter", func(w http.ResponseWriter, r *http.Request) {
 		if !a.allowedOrigin(r) {
@@ -158,8 +164,17 @@ func (a *api) registerSharing(mux *http.ServeMux) {
 		}
 		var input struct {
 			Password string `json:"password"`
+			ALTCHA   string `json:"altcha"`
 		}
-		if !decodeJSON(w, r, 1024, &input) {
+		limit := int64(1024)
+		if a.shareChallenges != nil {
+			limit = 4096
+		}
+		if !decodeJSON(w, r, limit, &input) {
+			return
+		}
+		if a.shareChallenges != nil && !a.shareChallenges.verify(input.ALTCHA) {
+			writeError(w, 403, "challenge_failed", "人机验证失败，请重试", nil)
 			return
 		}
 		if len(input.Password) > 6 {
