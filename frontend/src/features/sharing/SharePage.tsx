@@ -4,8 +4,10 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import { Button } from '../../components/ui/button'
+import { OfflineBanner } from '../../components/ui/offline-banner'
 import { Login } from '../auth/Login'
 import type { FileMetadata, Principal } from '../../services/api'
+import { apiFetch } from '../../services/connectivity'
 import { publicRequest, shareFileURL } from './api'
 import type { Share, ShareFile } from './api'
 import { ShareImportDialog } from './ShareImportDialog'
@@ -25,7 +27,7 @@ export default function SharePage({ id }: { id: string }) {
  const [showSource, setShowSource] = useState(false), [imageError, setImageError] = useState(false)
  const info = useQuery({ queryKey: ['public-share', id], queryFn: () => publicRequest<{ protected: boolean }>(id), retry: false })
  const principal = useQuery({ queryKey: ['share-principal'], queryFn: async () => {
-  const response = await fetch('/api/v1/auth/me', { credentials: 'same-origin' }).catch(() => {throw new Error('无法确认登录状态，请检查连接后重试。')})
+   const response = await apiFetch('/api/v1/auth/me', { credentials: 'same-origin' }).catch(() => {throw new Error('无法确认登录状态，请检查连接后重试。')})
   if (response.status === 401) return null
   if (!response.ok) throw new Error('无法确认登录状态，请重试。')
   return response.json() as Promise<Principal>
@@ -39,7 +41,8 @@ export default function SharePage({ id }: { id: string }) {
  const select = (value: string) => {setParams({ file: value });setShowSource(false);setImageError(false)}
  const enter = async (code = password) => { if (entering.current) return;entering.current = true;setBusy(true);setError('');try {setRecord(await publicRequest<Share>(`${id}/enter`, { password: code }));setPassword('')} catch(e) {setError(e instanceof Error ? e.message : '无法进入分享')} finally {entering.current = false;setBusy(false)} }
  if (login) return <><Button className="share-login-back" onClick={() => setLogin(false)}>返回分享</Button><Login expired={false} onLogin={() => window.location.reload()} /></>
- return <main className="public-share"><header className="share-page-header"><Link className="share-brand" to="/"><span className="brand-mark">f</span>Folio</Link><span>文件分享</span><div className="share-header-actions">{principal.data ? <Link className="button" to="/">我的工作区</Link> : <Button onClick={() => setLogin(true)}>登录</Button>}</div></header>
+  return <main className="public-share"><header className="share-page-header"><Link className="share-brand" to="/"><span className="brand-mark">f</span>Folio</Link><span>文件分享</span><div className="share-header-actions">{principal.data ? <Link className="button" to="/">我的工作区</Link> : <Button onClick={() => setLogin(true)}>登录</Button>}</div></header>
+   <OfflineBanner />
   {!record ? <section className="share-entry"><h1>打开分享</h1>{info.isPending ? <p role="status">正在检查分享…</p> : info.error ? <p role="alert">{info.error.message}<Button onClick={() => void info.refetch()}>重试</Button></p> : <form onSubmit={e => {e.preventDefault();void enter()}}>{info.data?.protected && <><label htmlFor="access-password">六位数字访问密码</label><SharePasswordInput value={password} onChange={value => {setPassword(value);setError('');if (value.length === 6 && value !== password) void enter(value)}} disabled={busy} invalid={!!error} /></>}{error && <p id="share-access-error" className="form-error" role="alert">{error}</p>}<Button variant="primary" type="submit" disabled={busy}>{busy ? '正在验证…' : '进入分享'}</Button></form>}</section> : <>
     <div className="share-content-heading"><div><h1>{record.title}</h1><p>{record.mode === 'snapshot' ? '分享快照' : '实时内容'} · {record.files.length} 个文件</p></div><div className="share-content-actions"><Button variant="outline" disabled={!principal.data || !file || busy || !!metadata.error} title={principal.data ? '创建独立副本，不覆盖已有文件' : '登录后可保存到自己的工作区'} onClick={() => {if (principal.data && file) setImportTarget({ file, principal: principal.data, includeAttachments: file.path === record.root })}}>保存到我的工作区</Button>{file && <a className="button button-outline" href={shareFileURL(id, file.id, 'download')} download>下载当前文件</a>}</div></div>
    {principal.error && <p role="alert">{principal.error.message}<Button onClick={() => void principal.refetch()}>重试登录状态</Button></p>}

@@ -32,3 +32,29 @@ func TestM0Routes(t *testing.T) {
 		})
 	}
 }
+
+func TestPWAStaticHeaders(t *testing.T) {
+	handler := New(fstest.MapFS{
+		"index.html":             {Data: []byte("<!doctype html><title>Folio</title>")},
+		"sw.js":                  {Data: []byte("/* Folio */")},
+		"manifest.webmanifest":   {Data: []byte(`{"name":"Folio"}`)},
+		"assets/app-HN2xA712.js": {Data: []byte("/* Folio */")},
+	}, Options{})
+	for _, tc := range []struct{ path, contentType, cache string }{
+		{"/sw.js", "application/javascript", "no-cache"},
+		{"/manifest.webmanifest", "application/manifest+json", "no-cache"},
+		{"/index.html", "text/html; charset=utf-8", "no-cache"},
+		{"/", "text/html; charset=utf-8", "no-cache"},
+		{"/user-setting", "text/html; charset=utf-8", "no-cache"},
+		{"/assets/app-HN2xA712.js", "", "public, max-age=31536000, immutable"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest("GET", tc.path, nil))
+			if response.Code != 200 || response.Header().Get("Cache-Control") != tc.cache ||
+				(tc.contentType != "" && response.Header().Get("Content-Type") != tc.contentType) {
+				t.Fatalf("非预期静态响应：%d %v", response.Code, response.Header())
+			}
+		})
+	}
+}

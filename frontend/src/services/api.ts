@@ -1,6 +1,7 @@
 import { uploadLimit, uploadSizeMessage } from './upload-limits'
 import type { UploadLimits } from './upload-limits'
 import { formatBytes } from './format'
+import { apiFetch, setNetworkFailed } from './connectivity'
 import type { ViewerKind } from './viewer'
 export type { ViewerKind } from './viewer'
 export class ApiError extends Error {
@@ -29,7 +30,7 @@ let workspaceScope = ''
 export function pinWorkspace(scope: string) { if (workspaceScope && workspaceScope !== scope) throw new Error('工作区身份已变化，请重新加载页面'); workspaceScope = scope }
 export function setCSRF(token: string) { csrf = token }
 export async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api/v1${url}`, { ...init, credentials: 'same-origin', headers: { ...(!url.startsWith('/auth/') && workspaceScope ? { 'X-Folio-Workspace': workspaceScope } : {}), ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(init.method && !['GET', 'HEAD'].includes(init.method) ? { 'X-CSRF-Token': csrf } : {}), ...init.headers } })
+  const response = await apiFetch(`/api/v1${url}`, { ...init, credentials: 'same-origin', headers: { ...(!url.startsWith('/auth/') && workspaceScope ? { 'X-Folio-Workspace': workspaceScope } : {}), ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(init.method && !['GET', 'HEAD'].includes(init.method) ? { 'X-CSRF-Token': csrf } : {}), ...init.headers } })
   if (!response.ok) {
     const problem = await response.json().catch(() => ({ error: { code: 'http_error', message: `请求失败（${response.status}）` } }))
     if (problem.error?.code === 'workspace_changed') window.dispatchEvent(new Event('folio:workspace-changed'))
@@ -130,11 +131,12 @@ export async function uploadFile(file: File, directory: string, onProgress?: (pe
     signal?.addEventListener('abort', abort, { once: true })
     const finish = () => signal?.removeEventListener('abort', abort)
     xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress?.(Math.round(event.loaded / event.total * 100)) }
-    xhr.onerror = () => { finish(); reject(new Error('未收到服务器的有效上传响应，可能是连接中断或服务提前拒绝；请检查目录确认结果后重试。')) }
+    xhr.onerror = () => { finish(); setNetworkFailed(true); reject(new Error('未收到服务器的有效上传响应，可能是连接中断或服务提前拒绝；请检查目录确认结果后重试。')) }
     xhr.ontimeout = () => { finish(); reject(new Error('上传超时，请确认目录中的文件后重试')) }
     xhr.onabort = () => { finish(); reject(new Error('上传已取消，请确认服务端是否已接收文件')) }
     xhr.onload = () => {
       finish()
+      setNetworkFailed(false)
       let body: FileMetadata & { error?: { code: string; message: string } }
       try { body = JSON.parse(xhr.responseText) } catch {
         if (xhr.status === 413) reject(new ApiError(413, 'too_large', '服务器或代理拒绝了上传：文件超过其允许的大小，请调整上传限制。'))

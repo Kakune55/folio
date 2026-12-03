@@ -78,7 +78,7 @@ export function useExternalChanges(workspaceId: string) {
         const stream = new EventSource(`/api/v1/workspace/events?workspace=${encodeURIComponent(workspaceId)}`)
         source = stream
         stream.onopen = () => { if (!disposed && source === stream) setStreamWarning('') }
-        stream.onerror = () => { if (!disposed && source === stream) setStreamWarning('实时通知已断开，正在重连；暂以 10 秒版本检查同步更新。') }
+        stream.onerror = () => { if (!disposed && source === stream && navigator.onLine) setStreamWarning('实时通知已断开，正在重连；暂以 10 秒版本检查同步更新。') }
         stream.addEventListener('resync', () => { if (source === stream) enqueue() })
         stream.addEventListener('change', event => {
           if (disposed || source !== stream) return
@@ -98,7 +98,7 @@ export function useExternalChanges(workspaceId: string) {
         stream.addEventListener('auth', () => { if (source === stream) { void api.me().catch(() => {}); enqueue() } })
       } catch { queueMicrotask(() => { if (!disposed) setStreamWarning('无法连接实时通知，暂以 10 秒版本检查同步更新。') }) }
     }
-    const offline = () => { source?.close(); source = undefined; setStreamWarning('网络已离线，实时通知暂停；恢复连接后会重新核对。') }
+    const offline = () => { source?.close(); source = undefined; setStreamWarning('') }
     const online = () => { connect(); enqueue() }
     connect()
     window.addEventListener('offline', offline); window.addEventListener('online', online)

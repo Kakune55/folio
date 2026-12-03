@@ -131,6 +131,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .notice { margin: 0 24px 8px; display: flex; align-items: center; gap: 9px; background: var(--sidebar); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 12px; line-height: 1.6; }
 .notice > svg { flex-shrink: 0; color: var(--accent); }
 .notice > span { flex: 1; }
+.notice.offline-banner { flex-shrink: 0; margin: 0; border-width: 0 0 1px; border-radius: 0; padding: 3px max(14px, env(safe-area-inset-right)) 3px max(14px, env(safe-area-inset-left)); }
+.login-page > .offline-banner { position: absolute; inset: 0 0 auto; }
+.share-login-back:has(+ .login-page > .offline-banner) { top: 42px; }
 .source-host { height: 100%; min-height: 0; min-width: 0; padding: 12px 12px 0; }
 .source-host .cm-editor { height: 100%; color: var(--foreground); background: var(--background); font-family: var(--font-code); font-size: var(--editor-font-size, 16px); }
 .source-host .cm-editor.cm-focused { outline: none; }

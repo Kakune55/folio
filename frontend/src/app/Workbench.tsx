@@ -17,6 +17,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ArrowDownToLine, BookOpen, Braces, Camera, Check, ChevronRight, CircleUser, FilePlus2, FileText, FolderPlus, History, Info, Keyboard, LogOut, Monitor, Moon, MoreHorizontal, PanelLeft, RefreshCw, Save, Search, Settings, Share2, SlidersHorizontal, Sun, Table2, Trash2, Type, Upload, Users, X } from 'lucide-react'
 import { Button } from '../components/ui/button'
+import { OfflineBanner } from '../components/ui/offline-banner'
 import { api, ApiError, downloadDraft, uploadFile, fileURL } from '../services/api'
 import { ExportMenu } from '../features/export/ExportMenu'
 import { AccountControls } from '../features/auth/AccountControls'
@@ -496,6 +497,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
         </Menu.Root>
       </div>
     </header>
+    <OfflineBanner />
     <div className="workspace-body"><ExplorerPanel mobile={mobile} open={route.pathname === '/' && sidebar && !(mobile && (createKind !== null || !!comparison || trashOpen || sharingPath !== null || appearanceOpen || shortcutsOpen || recoveryOpen || !!searchOpen || !!discardUpload || operations.dialogOpen))} onOpenChange={setSidebar}>
       <div className="explorer-heading"><span>文件</span><div className="explorer-tools">{mobile && <Button size="icon" aria-label="关闭文件列表" onClick={() => setSidebar(false)}><X size={17} /></Button>}<Button size="icon" aria-label="新建笔记" title="新建笔记" onClick={() => startCreate('file')}><FilePlus2 size={15} /></Button><Button size="icon" aria-label="新建文件夹" title="新建文件夹" onClick={() => startCreate('directory')}><FolderPlus size={15} /></Button><Button size="icon" aria-label="刷新文件列表" title="刷新文件列表" disabled={external.checking} onClick={() => void external.check()}><RefreshCw size={14} /></Button></div></div>
       {mobile && <div className="drawer-upload-row"><Button className="drawer-upload" variant="outline" disabled={uploading} onClick={() => uploadInput.current?.click()}><Upload size={16} />上传到{directory ? `「${directory}」` : '工作区'}</Button><Button size="icon" variant="outline" disabled={uploading} aria-label="拍照上传" title="拍照上传到当前目录" onClick={() => cameraInput.current?.click()}><Camera size={17} /></Button></div>}

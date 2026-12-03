@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button } from '../../components/ui/button'
+import { OfflineBanner } from '../../components/ui/offline-banner'
 import { api } from '../../services/api'
 import type { Principal } from '../../services/api'
 
@@ -8,7 +9,7 @@ export function Login({ onLogin, expired, notice = '' }: { onLogin: (principal: 
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  return <main className="login-page"><form className="login-form" onSubmit={async (event) => {
+  return <main className="login-page"><OfflineBanner /><form className="login-form" onSubmit={async (event) => {
     event.preventDefault(); setBusy(true); setError('')
     try { const principal = await api.login(username, password); setPassword(''); onLogin(principal) }
     catch (problem) { setError(problem instanceof Error ? problem.message : '登录失败') }
