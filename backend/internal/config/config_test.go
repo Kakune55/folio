@@ -90,7 +90,7 @@ func TestShareChallengeEnvironment(t *testing.T) {
 			if err == nil || err.Error() != "FOLIO_SHARE_CHALLENGE 必须为 true 或 false" {
 				t.Fatalf("应拒绝无效配置，得到 %v", err)
 			}
-		} else if err != nil || cfg.ShareChallenge != (raw == "true") {
+		} else if err != nil || cfg.ShareChallenge != (raw != "false") {
 			t.Fatalf("%q：挑战配置 = %v，错误 = %v", raw, cfg.ShareChallenge, err)
 		}
 	}

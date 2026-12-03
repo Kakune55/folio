@@ -47,9 +47,9 @@ func Load() (Config, error) {
 		c.RateLimitBytes = value
 	}
 	switch os.Getenv("FOLIO_SHARE_CHALLENGE") {
-	case "true":
+	case "", "true":
 		c.ShareChallenge = true
-	case "", "false":
+	case "false":
 	default:
 		return c, errors.New("FOLIO_SHARE_CHALLENGE 必须为 true 或 false")
 	}
