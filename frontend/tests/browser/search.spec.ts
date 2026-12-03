@@ -202,6 +202,7 @@ test('底栏仅显示异常索引状态，磁盘大小与普通索引状态移�
   await page.setViewportSize({ width: 1440, height: 900 })
   for (const state of ['too_large', 'names_only', 'pending', 'error', 'not_indexed'] as const) {
     await page.route('**/api/v1/search/file-status?**', (route) => route.fulfill({ json: { size: 6 * 1024 ** 2, bodyLimit: 5 * 1024 ** 2, state } }))
+    await expect(page.locator('.search-dialog')).toHaveCount(0)
     await page.keyboard.press('Control+p')
     await page.getByRole('dialog').getByRole('button', { name: '重建索引', exact: true }).click()
     await page.keyboard.press('Escape')

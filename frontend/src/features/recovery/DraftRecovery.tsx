@@ -87,6 +87,5 @@ export function DraftRecovery({ manager, open, onOpenChange, onOpen, onNotice }:
       <Dialog.Title>确认删除浏览器记录</Dialog.Title><Dialog.Description>删除后将无法从这条浏览器记录恢复。磁盘文件与其他页面的草稿不会删除。</Dialog.Description>
       <div className="dialog-actions"><Button disabled={busy} onClick={() => setConfirmDelete(false)}>取消删除</Button><Button className="destructive" disabled={busy} onClick={() => void remove()}>确认删除浏览器记录</Button></div>
     </DialogContent></Dialog.Portal></Dialog.Root>
-    {draft && <SaveAsDialog open={saveAsOpen} initialPath={draft.path} defaultName={copyName(draft.path, '恢复副本')} onCancel={() => setSaveAsOpen(false)} onSave={saveCopy} />}
-  </DialogContent></Dialog.Portal></Dialog.Root>
+  </DialogContent></Dialog.Portal><SaveAsDialog open={!!draft && saveAsOpen} initialPath={draft?.path ?? ''} defaultName={draft ? copyName(draft.path, '恢复副本') : ''} onCancel={() => setSaveAsOpen(false)} onSave={saveCopy} /></Dialog.Root>
 }

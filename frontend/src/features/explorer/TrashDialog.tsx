@@ -1,4 +1,4 @@
-import { DialogContent } from '../../components/ui/dialog-content'
+import { DialogContent, DialogExitSnapshot } from '../../components/ui/dialog-content'
 import { useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -108,11 +108,11 @@ export function TrashDialog({ open, onOpenChange }: { open: boolean; onOpenChang
       {!query.isPending && !query.error && !visible.length && (records.length || search ? <p className="trash-empty">没有匹配项</p> : <p className="trash-empty">回收站为空</p>)}
     </div>
     {(records.length > 0 || !!working) && <footer className="trash-footer"><span>{working || `共 ${query.data?.pages[0]?.total ?? 0} 项 · 已加载 ${records.length} 项${search ? ` · 匹配 ${visible.length} 项` : ''}`}</span>{query.hasNextPage && <Button variant="outline" disabled={!!working || query.isFetching} onClick={() => void query.fetchNextPage()}>{query.isFetchingNextPage ? '正在加载…' : '加载更多'}</Button>}</footer>}
-    <Dialog.Root open={purgeRecords.length > 0} onOpenChange={(value) => { if (!value && !working) setPurgeRecords([]) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content">
+    <Dialog.Root open={purgeRecords.length > 0} onOpenChange={(value) => { if (!value && !working) setPurgeRecords([]) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content" inert={purgeRecords.length === 0}><DialogExitSnapshot open={purgeRecords.length > 0}>
       <Dialog.Title>永久删除</Dialog.Title><Dialog.Description>将永久删除以下 {purgeRecords.length} 项并释放配额，此操作无法撤销。文件夹包含的全部内容也会删除。</Dialog.Description>
       <ul className="trash-confirm-list">{purgeRecords.map((record) => <li key={record.id}>{record.path}</li>)}</ul>
       <div className="user-form-actions"><Button autoFocus onClick={() => setPurgeRecords([])}>取消</Button><Button variant="outline" className="trash-danger" disabled={disabled} onClick={() => void run('purge', purgeRecords)}>确认永久删除</Button></div>
-    </DialogContent></Dialog.Portal></Dialog.Root>
+    </DialogExitSnapshot></DialogContent></Dialog.Portal></Dialog.Root>
     <Dialog.Close asChild><Button size="icon" className="dialog-close" aria-label="关闭回收站" disabled={!!working}><X size={17} /></Button></Dialog.Close>
   </DialogContent></Dialog.Portal></Dialog.Root>
 }

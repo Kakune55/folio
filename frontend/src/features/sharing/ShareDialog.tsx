@@ -1,15 +1,25 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button } from '../../components/ui/button'
-import { DialogContent } from '../../components/ui/dialog-content'
+import { DialogContent, DialogExitSnapshot } from '../../components/ui/dialog-content'
 import { workspace } from '../../sessions/current'
 import { shares } from './api'
 import type { Share, ShareInput, Selection } from './api'
 import { ShareAttachmentsDialog } from './ShareAttachmentsDialog'
 import { notify } from '../../stores/notifications'
 const toLocal = (unix: number) => unix ? new Date(unix * 1000 - new Date(unix * 1000).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
-export function ShareDialog({ record = 'new', initialPath = '', fixedPath = false, onClose, onSaved }: { record?: Share | 'new'; initialPath?: string; fixedPath?: boolean; onClose: () => void; onSaved: (share: Share) => void }) {
+type Props = { initialPath?: string; fixedPath?: boolean; onClose: () => void; onSaved: (share: Share) => void }
+
+export function ShareDialog({ record, ...props }: Props & { record: Share | 'new' | null }) {
+ const busy = useRef(false)
+ return <Dialog.Root open={record !== null} onOpenChange={value => { if (!value && !busy.current) props.onClose() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content share-dialog" aria-describedby={undefined} inert={record === null}>
+  <DialogExitSnapshot open={record !== null}>{record !== null && <ShareBody key={record === 'new' ? props.initialPath : record.id} record={record} {...props} busyRef={busy} />}</DialogExitSnapshot>
+ </DialogContent></Dialog.Portal></Dialog.Root>
+}
+
+function ShareBody({ record, initialPath = '', fixedPath = false, onClose, onSaved, busyRef }: Props & { record: Share | 'new'; busyRef: RefObject<boolean> }) {
  const client = useQueryClient()
  const [link, setLink] = useState(''), [copyNotice, setCopyNotice] = useState('')
  const [root, setRoot] = useState(record === 'new' ? initialPath : record.root)
@@ -23,7 +33,8 @@ export function ShareDialog({ record = 'new', initialPath = '', fixedPath = fals
  const [expiryOn, setExpiryOn] = useState(record !== 'new' && !!record.expiresAt)
  const [visitsOn, setVisitsOn] = useState(record !== 'new' && !!record.maxVisits)
  const [passwordOn, setPasswordOn] = useState(record !== 'new' && record.protected)
- const [busy, setBusy] = useState(false), [error, setError] = useState('')
+ const [busy, setWorking] = useState(false), [error, setError] = useState('')
+ const setBusy = useCallback((value: boolean) => { busyRef.current = value; setWorking(value) }, [busyRef])
  const analyze = useCallback(async () => {
   setBusy(true);setError('');setFiles(null)
   try {
@@ -33,7 +44,7 @@ export function ShareDialog({ record = 'new', initialPath = '', fixedPath = fals
    setTitle(current => current.trim() ? current : root.split('/').at(-1) ?? root)
    if (result.files.length > 1) setMode('snapshot')
   } catch (e) { setError(e instanceof Error ? e.message : '分析失败') } finally { setBusy(false) }
- }, [root])
+ }, [root, setBusy])
  const close = () => { if (!busy) onClose() }
  const save = async () => {
   setBusy(true);setError('')
@@ -53,7 +64,7 @@ export function ShareDialog({ record = 'new', initialPath = '', fixedPath = fals
   void Promise.resolve().then(() => { if (!cancelled) void analyze() })
   return () => { cancelled = true }
  }, [fixedPath, analyze])
-  return (<Dialog.Root open onOpenChange={value => { if (!value) close() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content share-dialog" aria-describedby={undefined}>
+   return <>
     <Dialog.Title>{record === 'new' ? '分享' : '管理分享'}</Dialog.Title>
     {link ? <><label htmlFor="created-share-link" className="visually-hidden">分享链接</label><div className="share-link-row"><input id="created-share-link" readOnly value={link} onFocus={e => e.target.select()} /><Button variant="outline" onClick={async () => {try {await navigator.clipboard.writeText(link);setCopyNotice('');notify.success('链接已复制。')} catch {setCopyNotice('无法自动复制，请选中链接手动复制。')}}}>复制</Button></div>{copyNotice && <p role="status">{copyNotice}</p>}<div className="dialog-actions"><Button variant="outline" onClick={close}>完成</Button></div></> : <>
     {fixedPath && <p className="share-attachment-root" title={root}>{root.split('/').at(-1)}</p>}
@@ -73,6 +84,6 @@ export function ShareDialog({ record = 'new', initialPath = '', fixedPath = fals
     {busy && <p role="status">正在处理分享文件…</p>}
       {error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><Button type="button" onClick={close} disabled={busy}>取消</Button><Button type="submit" variant="primary" disabled={busy || (record === 'new' && files === null)}>{busy ? '正在保存…' : record === 'new' ? '创建' : '保存访问设置'}</Button></div>
     </form></>}
-  {attachmentsOpen && <ShareAttachmentsDialog root={root} selected={attachmentsConfirmed || record !== 'new' ? selected : null} onClose={() => setAttachmentsOpen(false)} onConfirm={(nextFiles, nextSelected) => {setFiles(nextFiles);setSelected(nextSelected);setAttachmentsConfirmed(true);if(nextSelected.length > 1) setMode('snapshot');setTitle(current => current.trim() ? current : root.split('/').at(-1) ?? root);setError('');setAttachmentsOpen(false)}} />}
-  </DialogContent></Dialog.Portal></Dialog.Root>)
+  <ShareAttachmentsDialog open={attachmentsOpen} root={root} selected={attachmentsConfirmed || record !== 'new' ? selected : null} onClose={() => setAttachmentsOpen(false)} onConfirm={(nextFiles, nextSelected) => {setFiles(nextFiles);setSelected(nextSelected);setAttachmentsConfirmed(true);if(nextSelected.length > 1) setMode('snapshot');setTitle(current => current.trim() ? current : root.split('/').at(-1) ?? root);setError('');setAttachmentsOpen(false)}} />
+   </>
 }

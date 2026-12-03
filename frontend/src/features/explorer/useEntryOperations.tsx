@@ -1,5 +1,5 @@
 import { isEditableViewer } from '../../services/viewer'
-import { DialogContent } from '../../components/ui/dialog-content'
+import { DialogContent, DialogExitSnapshot } from '../../components/ui/dialog-content'
 import { useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useQueryClient } from '@tanstack/react-query'
@@ -20,6 +20,7 @@ class EntryTypeChangedError extends Error {}
 export function useEntryOperations({ onRemap, onDelete, onNotice, onRecovery, uploading }: { onRemap: (from: string, to: string) => void; onDelete: (path: string) => void; onNotice: (message: string) => void; onRecovery: () => void; uploading: boolean }) {
   const client = useQueryClient()
   const [operation, setOperation] = useState<Operation>()
+  const [operationType, setOperationType] = useState<Operation['type']>()
   const [target, setTarget] = useState('')
   const [targetReady, setTargetReady] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -131,6 +132,7 @@ export function useEntryOperations({ onRemap, onDelete, onNotice, onRecovery, up
     const entries = selected.filter((entry, index) => selected.findIndex((candidate) => candidate.path === entry.path) === index && !selected.some((ancestor) => ancestor.kind === 'directory' && entry.path.startsWith(`${ancestor.path}/`))).map((entry) => ({ ...entry }))
     if (!entries.length) return
     setError(''); setTargetReady(false); setTarget(entries.length === 1 ? entries[0].path.split('/').slice(0, -1).join('/') : '')
+    setOperationType(type)
     setOperation({ type, entries, total: entries.length, completed: 0, batch: entries.length > 1, blocked: false })
   }
   const destinations = operation?.type === 'move' ? operation.entries.map(entry => target ? `${target}/${entry.name}` : entry.name) : []
@@ -147,7 +149,7 @@ export function useEntryOperations({ onRemap, onDelete, onNotice, onRecovery, up
     },
     showMove: (entry: Entry | Entry[]) => show('move', entry),
     showDelete: (entry: Entry | Entry[]) => show('delete', entry),
-    dialogs: <><Dialog.Root open={!!operation && !movePrompt} onOpenChange={(value) => { if (!value && !running.current) setOperation(undefined) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className={`dialog-content ${operation?.type === 'move' ? 'entry-move-dialog' : ''}`}><Dialog.Title>{operation?.type === 'delete' ? '移到回收站？' : '移动到'}</Dialog.Title><Dialog.Description className={operation?.type === 'move' ? 'visually-hidden' : undefined}>{operation?.type === 'move' ? '选择目标文件夹，保留原名称，不覆盖已有项目。' : operation?.batch ? `共 ${operation.total} 项，已完成 ${operation.completed} 项，剩余 ${operation.entries.length} 项。以下项目将移到回收站，保留可恢复副本。逐项执行，失败立即停止，已完成项不会回滚。` : `「${operation?.entries[0]?.path ?? ''}」将移到回收站，保留可恢复副本。`}</Dialog.Description>
+    dialogs: <><Dialog.Root open={!!operation && !movePrompt} onOpenChange={(value) => { if (!value && !running.current) setOperation(undefined) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className={`dialog-content ${operationType === 'move' ? 'entry-move-dialog' : ''}`} inert={!operation || !!movePrompt}><DialogExitSnapshot open={!!operation && !movePrompt}><Dialog.Title>{operation?.type === 'delete' ? '移到回收站？' : '移动到'}</Dialog.Title><Dialog.Description className={operation?.type === 'move' ? 'visually-hidden' : undefined}>{operation?.type === 'move' ? '选择目标文件夹，保留原名称，不覆盖已有项目。' : operation?.batch ? `共 ${operation.total} 项，已完成 ${operation.completed} 项，剩余 ${operation.entries.length} 项。以下项目将移到回收站，保留可恢复副本。逐项执行，失败立即停止，已完成项不会回滚。` : `「${operation?.entries[0]?.path ?? ''}」将移到回收站，保留可恢复副本。`}</Dialog.Description>
       {operation?.type === 'move' && <p className="operation-selection" title={operation.entries.map(entry => entry.path).join('\n')}>{operation.completed ? `剩余 ${operation.entries.length} 项` : operation.entries.length === 1 ? operation.entries[0].name : `已选择 ${operation.entries.length} 项`}</p>}
       {operation?.batch && (operation.type === 'delete' || !!error) && <ul className="operation-targets" tabIndex={0} aria-label="剩余操作目标">{operation.entries.map((entry) => <li key={entry.path}>{entry.path}</li>)}</ul>}
       <form onSubmit={async (event) => {
@@ -184,9 +186,9 @@ export function useEntryOperations({ onRemap, onDelete, onNotice, onRecovery, up
         } finally { running.current = false; setBusy(false) }
       }}>{operation?.type === 'move' && <DirectoryPicker directory={target} entries={operation.entries} disabled={busy || operation.blocked} onReadyChange={setTargetReady} onChange={path => { if (!running.current && !operation.blocked && path !== target) { setTargetReady(false); setTarget(path) } }} />}
       {error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions">{operation?.type === 'move' && invalidTarget && <span className="move-location-hint">{invalidTarget}</span>}<Button type="button" onClick={() => { if (!running.current) setOperation(undefined) }} disabled={busy}>{operation?.blocked ? '关闭' : '取消'}</Button><Button type="submit" variant={operation?.type === 'move' ? 'primary' : 'outline'} disabled={busy || operation?.blocked || (operation?.type === 'move' && (!targetReady || !!invalidTarget))}>{busy ? '正在处理…' : operation?.type === 'delete' ? '移到回收站' : '移动到此'}</Button></div></form>
-    </DialogContent></Dialog.Portal></Dialog.Root>
-    {movePrompt && <MoveLinkPreview prompt={movePrompt} choose={choice => { setMovePrompt(undefined); movePrompt.resolve(choice) }} />}
-    {!busy && !movePrompt && outcomes[0] && <MoveLinkResults key={outcomes[0].plan.id} outcome={outcomes[0]} close={() => setOutcomes(previous => previous.slice(1))} onRecovery={() => { setOutcomes(previous => previous.slice(1)); onRecovery() }} retry={async () => {
+    </DialogExitSnapshot></DialogContent></Dialog.Portal></Dialog.Root>
+    <MoveLinkPreview prompt={movePrompt} choose={choice => { setMovePrompt(undefined); movePrompt?.resolve(choice) }} />
+    <MoveLinkResults outcome={!busy && !movePrompt ? outcomes[0] : undefined} close={() => setOutcomes(previous => previous.slice(1))} onRecovery={() => { setOutcomes(previous => previous.slice(1)); onRecovery() }} retry={async () => {
       const outcome = outcomes[0]
       const lock = lockReferences(outcome.plan, dirtyPaths(), '', outcome.results)
       try {
@@ -194,6 +196,6 @@ export function useEntryOperations({ onRemap, onDelete, onNotice, onRecovery, up
         setOutcomes(previous => [{ plan: outcome.plan, results }, ...previous.slice(1)])
         void refresh()
       } finally { lock.release() }
-    }} />}</>,
+    }} /></>,
   }
 }

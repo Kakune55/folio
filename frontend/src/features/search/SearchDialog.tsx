@@ -14,7 +14,15 @@ function ResultSummary({ path, excerpt, query }: { path: string; excerpt: string
   return text && <p>{matches.map(({ from, to }, index) => <Fragment key={from}>{text.slice(matches[index - 1]?.to ?? 0, from)}<mark>{text.slice(from, to)}</mark></Fragment>)}{text.slice(matches.at(-1)?.to ?? 0)}</p>
 }
 
-export function SearchDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (path: string, query: string, contentMatch: boolean) => void }) {
+type SearchActions = { onClose: () => void; onOpen: (path: string, query: string, contentMatch: boolean) => void }
+
+export function SearchDialog({ open, ...actions }: SearchActions & { open: boolean }) {
+  return <Dialog.Root open={open} onOpenChange={value => { if (!value) actions.onClose() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content search-dialog" inert={!open}>
+    <SearchBody {...actions} />
+  </DialogContent></Dialog.Portal></Dialog.Root>
+}
+
+function SearchBody({ onClose, onOpen }: SearchActions) {
   const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState('')
@@ -46,7 +54,7 @@ export function SearchDialog({ onClose, onOpen }: { onClose: () => void; onOpen:
     const path = entries[active].path
     const previous = anchor.current
     if (previous?.query !== query) container.style.paddingBottom = ''
-    const offset = item.getBoundingClientRect().top - container.getBoundingClientRect().top
+    const offset = item.offsetTop - container.scrollTop
     // 异步补充摘要或文件分组时，保持当前结果在视口中的位置；用户滚动优先。
     if (previous?.path === path && previous.query === query && previous.scroll === container.scrollTop) {
       const target = container.scrollTop + offset - previous.offset
@@ -58,10 +66,10 @@ export function SearchDialog({ onClose, onOpen }: { onClose: () => void; onOpen:
       }
       container.scrollTop = target
     }
-    anchor.current = { path, query, offset: item.getBoundingClientRect().top - container.getBoundingClientRect().top, scroll: container.scrollTop }
+    anchor.current = { path, query, offset: item.offsetTop - container.scrollTop, scroll: container.scrollTop }
   })
   const choose = (path: string) => { if (!changing) { const excerpt = excerpts.get(path) ?? ''; onClose(); onOpen(path, query, !!query.trim() && (!literalRange(path, query) || !!literalRange(excerpt, query))) } }
-  return <Dialog.Root open onOpenChange={(value) => { if (!value) onClose() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content search-dialog">
+  return <>
     <Dialog.Title className="visually-hidden">搜索</Dialog.Title>
     <Dialog.Description className="visually-hidden">搜索文件名、路径和已保存的文本，使用上下方向键选择，回车打开。</Dialog.Description>
     <div className="search-input"><Search size={17} /><input role="combobox" aria-label="搜索文件与内容" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list" aria-activedescendant={!changing && entries.length ? `search-result-${active}` : undefined} placeholder="搜索文件与内容…" autoFocus maxLength={200} value={input} onChange={(event) => { setInput(event.target.value); setSelected('') }} onKeyDown={(event) => {
@@ -87,5 +95,5 @@ export function SearchDialog({ onClose, onOpen }: { onClose: () => void; onOpen:
       catch (error) { notify.error(error instanceof Error ? error.message : '重建索引请求失败') }
       finally { setRebuilding(false) }
     }}>{rebuilding ? '正在请求…' : '重建索引'}</Button></div></div>
-  </DialogContent></Dialog.Portal></Dialog.Root>
+  </>
 }

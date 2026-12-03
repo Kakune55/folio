@@ -60,6 +60,6 @@ export default function SharePage({ id }: { id: string }) {
     </Suspense>}
    </section></div>
   </>}
-  {importTarget && <ShareImportDialog shareId={id} {...importTarget} onClose={() => setImportTarget(null)} />}
+  <ShareImportDialog shareId={id} target={importTarget} onClose={() => setImportTarget(null)} />
  </main>
 }

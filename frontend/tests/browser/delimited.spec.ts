@@ -121,6 +121,7 @@ test('格式弹层切换分隔符会关闭编辑、重新解析并记住偏好�
   page.on('request', request => { if (request.method() === 'PUT' && request.url().includes('/api/v1/files')) writes.push(request.url()) })
   const summary = page.getByRole('button', { name: '格式信息' }), table = page.getByRole('table', { name: '分隔文本' })
   const choose = async (current: string, next: string) => {
+    await expect(page.locator('.dt-format-panel')).toHaveCount(0)
     await summary.click()
     await page.getByRole('menuitem', { name: `分隔符：${current}` }).press('ArrowRight')
     await page.getByRole('menuitemradio', { name: next, exact: true }).click()
@@ -140,7 +141,7 @@ test('格式弹层切换分隔符会关闭编辑、重新解析并记住偏好�
   await summary.click()
   await page.getByRole('menuitem', { name: '分隔符：逗号' }).click()
   const menu = page.getByRole('menu', { name: '分隔符：逗号', exact: true })
-  await expect(menu).toBeVisible()
+  await expect.poll(() => menu.evaluate(node => getComputedStyle(node).opacity)).toBe('1')
   const box = (await menu.boundingBox())!
   expect(box.x).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(320)

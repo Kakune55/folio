@@ -91,6 +91,8 @@ test('共用侧面板切换、关闭、限宽和记忆宽度，明暗桌面与�
   await expect(mobileLinks).toBeChecked()
   await mobileLinks.click()
   await expect(panel).not.toBeVisible()
+  await expect(page.locator('.workbench-more-menu')).toHaveCount(0)
+  await expect(more).toBeFocused()
   await more.click()
   await page.getByRole('menuitemcheckbox', { name: '历史', exact: true }).click()
   await expect(panel.getByRole('tab', { name: '历史', selected: true })).toBeVisible()

@@ -30,10 +30,18 @@ export function LinksPanel({ path, locate, onReport }: { path: string; locate: L
   </>
 }
 
-export function LinkReport({ close, locate, open }: { close: () => void; locate: Locate; open: (path: string) => void }) {
+type LinkReportActions = { close: () => void; locate: Locate; open: (path: string) => void }
+
+export function LinkReport({ visible, ...actions }: LinkReportActions & { visible: boolean }) {
+  return <Dialog.Root open={visible} onOpenChange={show => { if (!show) actions.close() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay"/><DialogContent className="dialog-content link-report" inert={!visible}>
+    <LinkReportBody {...actions} />
+  </DialogContent></Dialog.Portal></Dialog.Root>
+}
+
+function LinkReportBody({ close, locate, open }: LinkReportActions) {
   const broken = useQuery({ queryKey: ['links', 'broken', ''], queryFn: ({ signal }) => api.brokenLinks('', signal), refetchInterval: refreshWhileIndexing })
   const unreferenced = useQuery({ queryKey: ['links', 'unreferenced'], queryFn: ({ signal }) => api.unreferenced(signal), refetchInterval: refreshWhileIndexing })
-  return <Dialog.Root open onOpenChange={show => { if (!show) close() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay"/><DialogContent className="dialog-content link-report">
+  return <>
     <Dialog.Title>工作区链接检查</Dialog.Title><Dialog.Description>仅检查已保存、已索引的 Markdown；不修改文件。</Dialog.Description>
     <div className="links-list"><LinkList title="失效链接" data={broken.data} error={broken.error} retry={() => void broken.refetch()} empty="没有失效链接。" locate={entry => { close(); locate(entry) }} broken />
     <section aria-label="未引用附件"><h3>未引用附件</h3>
@@ -41,5 +49,5 @@ export function LinkReport({ close, locate, open }: { close: () => void; locate:
       <ul>{unreferenced.data?.entries.map(path => <li key={path}><button className="link-row" onClick={() => { close(); open(path) }}>{path}</button></li>)}</ul>
       {unreferenced.data?.truncated && <p>仅显示前 50 项。</p>}
     </section></div><div className="dialog-actions"><Dialog.Close asChild><Button variant="outline">关闭</Button></Dialog.Close></div>
-  </DialogContent></Dialog.Portal></Dialog.Root>
+  </>
 }

@@ -9,7 +9,7 @@ import { useTabRestore } from '../features/tabs/useTabRestore'
 import { TabMenu } from '../features/tabs/TabMenu'
 import type { CloseTabsAction } from '../features/tabs/TabMenu'
 import type { SearchTarget, SearchLocated } from '../features/search/location'
-import { DialogContent } from '../components/ui/dialog-content'
+import { DialogContent, DialogExitSnapshot } from '../components/ui/dialog-content'
 import { Component, Suspense, useMemo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -197,6 +197,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
     }
     const observer = new MutationObserver(focus)
     observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'inert', 'aria-busy'] })
+    observer.observe(document.body, { childList: true })
     const frame = requestAnimationFrame(focus)
     const timeout = setTimeout(() => setFocusPath(null), 5000)
     return () => { observer.disconnect(); cancelAnimationFrame(frame); clearTimeout(timeout) }
@@ -463,7 +464,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
   }
 
   return <div style={{ '--editor-width': `${width}px`, '--editor-font-size': `${fontSize}px` } as CSSProperties} className={`workbench ${sidebar ? '' : 'sidebar-hidden'}`} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }} onDrop={(event) => { if (event.defaultPrevented || !event.dataTransfer.files.length) return; event.preventDefault(); void uploadAttachments(Array.from(event.dataTransfer.files)) }}>
-    {sharingPath !== null && <ShareDialog initialPath={sharingPath} fixedPath onClose={() => setSharingPath(null)} onSaved={() => setSharingPath(null)} />}
+    <ShareDialog record={sharingPath !== null ? 'new' : null} initialPath={sharingPath ?? ''} fixedPath onClose={() => setSharingPath(null)} onSaved={() => setSharingPath(null)} />
     <AppearanceDialog open={appearanceOpen} onOpenChange={setAppearanceOpen} />
     <header className="topbar"><div className="brand"><span className="brand-mark">f</span><span>Folio</span><span className="workspace-name">个人工作区</span></div>
       <input ref={uploadInput} className="visually-hidden" tabIndex={-1} aria-hidden="true" type="file" multiple aria-label="上传附件文件" onChange={(event) => void uploadAttachments(Array.from(event.target.files ?? []))} />
@@ -547,17 +548,17 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
     </footer>
     <ImagePreviewDialog key={imagePreview.file?.url} image={imagePreview.owner === imageOwner ? imagePreview.file : undefined} onClose={() => setImagePreview({ owner: imageOwner })} />
     <RemoteChangeNotices notices={external.notices} onConflict={session => void loadComparison(session)} />
-    {linkReportOpen && <LinkReport close={() => setLinkReportOpen(false)} locate={locateLink} open={path => { void openFile(path) }} />}
+    <LinkReport visible={linkReportOpen} close={() => setLinkReportOpen(false)} locate={locateLink} open={path => { void openFile(path) }} />
 
-    <Dialog.Root open={!!discardUpload} onOpenChange={(value) => { if (!value) setDiscardUpload(undefined) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content"><Dialog.Title>移除待上传原件？</Dialog.Title><Dialog.Description>「{discardUpload?.file.name}」移除后将不再由当前页面保留。请先确认已上传或已下载原件；此操作不会删除服务器文件。</Dialog.Description><div className="dialog-actions"><Button onClick={() => setDiscardUpload(undefined)}>取消</Button><Button variant="outline" onClick={() => { if (discardUpload) uploadQueue.remove(discardUpload.id); setDiscardUpload(undefined) }}>确认移除原件</Button></div></DialogContent></Dialog.Portal></Dialog.Root>
+    <Dialog.Root open={!!discardUpload} onOpenChange={(value) => { if (!value) setDiscardUpload(undefined) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content" inert={!discardUpload}><Dialog.Title>移除待上传原件？</Dialog.Title><Dialog.Description>「<DialogExitSnapshot open={!!discardUpload}>{discardUpload?.file.name}</DialogExitSnapshot>」移除后将不再由当前页面保留。请先确认已上传或已下载原件；此操作不会删除服务器文件。</Dialog.Description><div className="dialog-actions"><Button onClick={() => setDiscardUpload(undefined)}>取消</Button><Button variant="outline" onClick={() => { if (discardUpload) uploadQueue.remove(discardUpload.id); setDiscardUpload(undefined) }}>确认移除原件</Button></div></DialogContent></Dialog.Portal></Dialog.Root>
     <DraftRecovery manager={manager} open={recoveryOpen} onOpenChange={setRecoveryOpen} onNotice={onBlocked} onOpen={(path) => { void client.invalidateQueries({ queryKey: ['tree'] }); void openFile(path) }} />
-    {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} onOpen={(path, query, contentMatch) => { const id = ++searchSequence.current; setSearchTarget(undefined); setFocusPath(path); void client.invalidateQueries({ queryKey: ['tree'] }); void openFile(path).then(() => { if (id !== searchSequence.current) return; if (useUI.getState().activePath !== path) { setFocusPath(null); return }; if (query.trim()) setSearchTarget({ id, path, query, contentMatch }) }) }} />}
+    <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} onOpen={(path, query, contentMatch) => { const id = ++searchSequence.current; setSearchTarget(undefined); setFocusPath(path); void client.invalidateQueries({ queryKey: ['tree'] }); void openFile(path).then(() => { if (id !== searchSequence.current) return; if (useUI.getState().activePath !== path) { setFocusPath(null); return }; if (query.trim()) setSearchTarget({ id, path, query, contentMatch }) }) }} />
     <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content" aria-describedby={undefined}><Dialog.Title>工作区快捷键</Dialog.Title>
       <dl className="shortcut-list"><div><dt>打开链接或图片引用</dt><dd>Ctrl / Cmd + 点击</dd></div><div><dt>插入图片引用</dt><dd>粘贴图片或拖入编辑器</dd></div><div><dt>保存当前文件</dt><dd>Ctrl / Cmd + S</dd></div><div><dt>搜索</dt><dd>Ctrl / Cmd + P 或 Ctrl / Cmd + Shift + F</dd></div><div><dt>上一个 / 下一个标签</dt><dd>Alt + PageUp / PageDown</dd></div><div><dt>保存并关闭当前标签</dt><dd>Ctrl / Cmd + Alt + W</dd></div><div><dt>切换文件列表</dt><dd>Ctrl / Cmd + B</dd></div><div><dt>浏览目录</dt><dd>↑ ↓ ← → / Home / End</dd></div><div><dt>重命名 / 删除确认</dt><dd>F2 / Delete</dd></div><div><dt>文件操作菜单</dt><dd>Shift + F10</dd></div></dl><div className="dialog-actions"><Dialog.Close asChild><Button variant="outline">关闭</Button></Dialog.Close></div>
     </DialogContent></Dialog.Portal></Dialog.Root>
     {operations.dialogs}<TrashDialog open={trashOpen} onOpenChange={setTrashOpen} />
-    <Dialog.Root open={createKind !== null} onOpenChange={(value) => { if (!value && !busy) setCreateKind(null) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content">
-      <Dialog.Title>{createKind === 'directory' ? '新建文件夹' : '新建笔记'}</Dialog.Title><Dialog.Description>创建位置：{createParent || '工作区根目录'}</Dialog.Description>
+    <Dialog.Root open={createKind !== null} onOpenChange={(value) => { if (!value && !busy) setCreateKind(null) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content" inert={createKind === null}>
+      <Dialog.Title><DialogExitSnapshot open={createKind !== null}>{createKind === 'directory' ? '新建文件夹' : '新建笔记'}</DialogExitSnapshot></Dialog.Title><Dialog.Description>创建位置：{createParent || '工作区根目录'}</Dialog.Description>
       <form onSubmit={async (event) => {
         event.preventDefault(); setBusy(true); setCreateError('')
         const path = createParent ? `${createParent}/${name}` : name
@@ -570,12 +571,12 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
       }}><label htmlFor="entry-name">名称</label><input id="entry-name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={255} autoFocus onFocus={(event) => event.target.select()} />{createError && <p className="form-error" role="alert">{createError}</p>}<div className="dialog-actions"><Button type="button" disabled={busy} onClick={() => setCreateKind(null)}>取消</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? '正在创建…' : '创建'}</Button></div></form>
     </DialogContent></Dialog.Portal></Dialog.Root>
 
-    <Dialog.Root open={!!comparison} onOpenChange={(value) => { if (!value) closeComparison() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content conflict-dialog" onOpenAutoFocus={event => { event.preventDefault(); useMineButton.current?.focus() }}><Dialog.Title>文件版本发生冲突</Dialog.Title>
+    <Dialog.Root open={!!comparison} onOpenChange={(value) => { if (!value) closeComparison() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content conflict-dialog" inert={!comparison} onOpenAutoFocus={event => { event.preventDefault(); useMineButton.current?.focus() }}><DialogExitSnapshot open={!!comparison}><Dialog.Title>文件版本发生冲突</Dialog.Title>
       <div className="conflict-heading"><Dialog.Description className="conflict-path">{comparison?.path}</Dialog.Description><Button variant="ghost" size="icon" aria-label="下载我的修改" title="下载我的修改" onClick={() => comparison && downloadDraft(comparison.path, comparison.session.source)}><ArrowDownToLine size={16} aria-hidden="true" /></Button></div>
       {comparison && remote && <DiffView key={remote.revision} before={remote.content} after={comparison.session.source} label="磁盘版本与本地草稿的差异" />}
       {comparisonError && <p className="form-error" role="alert" title={comparisonError}>{comparisonError}</p>}
       <div className="dialog-actions"><Button variant="ghost" onClick={closeComparison} disabled={busy}>稍后处理</Button><Button disabled={comparisonLoading || busy} onClick={() => setSaveAsOpen(true)}>保留两份</Button><Button disabled={!remote || busy} title="放弃本地修改；修改保留在浏览器恢复稿中" onClick={() => void chooseVersion(false)}>用磁盘版本</Button><Button ref={useMineButton} variant="outline" aria-disabled={!remote || busy || undefined} title="覆盖磁盘版本；被覆盖的版本可在历史中恢复" onClick={() => void chooseVersion(true)}>用我的修改</Button></div>
-      {comparison && <SaveAsDialog open={saveAsOpen} initialPath={comparison.path} defaultName={copyName(comparison.path, '本地副本')} onCancel={() => setSaveAsOpen(false)} onSave={handleKeepSeparate} />}
-    </DialogContent></Dialog.Portal></Dialog.Root>
+    </DialogExitSnapshot></DialogContent></Dialog.Portal></Dialog.Root>
+    <SaveAsDialog open={!!comparison && saveAsOpen} initialPath={comparison?.path ?? ''} defaultName={comparison ? copyName(comparison.path, '本地副本') : ''} onCancel={() => setSaveAsOpen(false)} onSave={handleKeepSeparate} />
   </div>
 }
