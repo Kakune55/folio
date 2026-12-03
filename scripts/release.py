@@ -15,6 +15,8 @@ TARGETS = {
     'linux-armv7': ('linux', 'arm', '7'),
     'windows-amd64': ('windows', 'amd64', ''),
     'windows-arm64': ('windows', 'arm64', ''),
+    'darwin-amd64': ('darwin', 'amd64', ''),
+    'darwin-arm64': ('darwin', 'arm64', ''),
 }
 
 
