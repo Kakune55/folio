@@ -50,9 +50,10 @@
 | GET `/auth/me` | 当前浏览器账号、CSRF 与工作区身份 |
 | POST `/auth/logout` | 撤销当前会话，`{ok:true}` |
 | POST `/auth/password` | `{oldPassword,newPassword}`；成功撤销本账号会话／令牌并清当前 Cookie |
-| GET `/admin/users?q=&offset=&limit=` | 管理员分页搜索，`{entries,total,offset,limit}` |
-| POST `/admin/users` | `{username,password,enabled,quota}`，201 用户元数据 |
-| PATCH `/admin/users/{id}` | `{username,enabled,quota,password:""}`，不授予管理员角色 |
+| GET `/admin/users?q=&offset=&limit=` | 管理员分页搜索，`{entries,total,offset,limit}`，每项含 `trafficQuota` 和 `trafficUsed` |
+| POST `/admin/users` | `{username,password,enabled,quota,trafficQuota}`，201 用户元数据 |
+| PATCH `/admin/users/{id}` | `{username,enabled,quota,trafficQuota,password:""}`，不授予管理员角色 |
+| POST `/admin/users/{id}/traffic/reset` | 只清除该用户本周流量，204 |
 | POST `/admin/users/{id}/password` | `{password}`，独立重置，撤销指定账号会话／令牌 |
 | GET／PUT `/admin/settings` | `{limits:{Text,Image,PDF,Attachment,ImagePixels},indexLimit}` |
 | GET `/admin/status` | Go／平台、uptime、CPU、Goroutines、已打开工作区及内存／GC 指标 |

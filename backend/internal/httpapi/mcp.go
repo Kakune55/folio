@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"folio/internal/auth"
@@ -24,14 +25,38 @@ const (
 )
 
 type mcpAccessKey struct{}
+type mcpTrafficKey struct{}
+type mcpTrafficCheck struct {
+	problem   *mcpProblem
+	remaining time.Duration
+	writer    *mcpResponseWriter
+}
+
+func rejectMCPTraffic(r *http.Request) error {
+	if check, ok := r.Context().Value(mcpTrafficKey{}).(mcpTrafficCheck); ok && check.problem != nil {
+		check.writer.rejected.Store(&check)
+		return check.problem
+	}
+	return nil
+}
 
 // SDK 的传输层 413 也保留可识别错误码，避免大附件只得到裸文本状态。
 type mcpResponseWriter struct {
 	http.ResponseWriter
-	tooLarge bool
+	tooLarge       bool
+	rejected       atomic.Pointer[mcpTrafficCheck]
+	trafficWritten bool
 }
 
 func (w *mcpResponseWriter) WriteHeader(status int) {
+	if check := w.rejected.Load(); check != nil {
+		if !w.trafficWritten {
+			w.trafficWritten = true
+			w.Header().Del("Content-Length")
+			writeTrafficProblem(w.ResponseWriter, check.problem, check.remaining, false)
+		}
+		return
+	}
 	if status == http.StatusRequestEntityTooLarge {
 		w.tooLarge = true
 		w.Header().Del("Content-Length")
@@ -41,6 +66,10 @@ func (w *mcpResponseWriter) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 func (w *mcpResponseWriter) Write(data []byte) (int, error) {
+	if w.rejected.Load() != nil {
+		w.WriteHeader(http.StatusOK)
+		return len(data), nil
+	}
 	if w.tooLarge {
 		return len(data), nil
 	}
@@ -110,7 +139,13 @@ func (a *api) registerMCP(mux *http.ServeMux) {
 			writeError(w, 500, "internal_error", "令牌使用记录保存失败，请稍后重试", nil)
 			return
 		}
+		writer := &mcpResponseWriter{ResponseWriter: w}
 		if r.Method == http.MethodPost {
+			// 在读取请求体前取快照；只有附件工具会据此拒绝执行。
+			remaining, err := a.trafficMeter().limit(principal.ID, principal.TrafficQuota)
+			if problem := trafficProblem(remaining, err); problem != nil {
+				r = r.WithContext(context.WithValue(r.Context(), mcpTrafficKey{}, mcpTrafficCheck{problem, remaining, writer}))
+			}
 			// SDK 对缺省/旧协议仍允许批量请求；禁止单请求累积多个工具结果。
 			r.Body = http.MaxBytesReader(w, r.Body, mcpRequestByteLimit)
 			reader := bufio.NewReader(r.Body)
@@ -142,7 +177,7 @@ func (a *api) registerMCP(mux *http.ServeMux) {
 		}
 		r = withChangeSource(r, access.Name)
 		r = r.WithContext(context.WithValue(r.Context(), mcpAccessKey{}, access))
-		handler.ServeHTTP(&mcpResponseWriter{ResponseWriter: w}, r)
+		handler.ServeHTTP(writer, r)
 	}))
 }
 

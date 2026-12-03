@@ -68,6 +68,9 @@ func buildApplicationDocuments(source []byte) (applicationDocuments, error) {
 			if !ok {
 				return applicationDocuments{}, fmt.Errorf("无效操作 %s %s", method, path)
 			}
+			if op["x-folio-browser-only"] == true {
+				continue
+			}
 			id, _ := op["operationId"].(string)
 			if id == "" || documents.contracts[id] != nil || strings.ContainsAny(id, "/?#%") {
 				return applicationDocuments{}, fmt.Errorf("缺失、重复或不安全的 operationId %q", id)

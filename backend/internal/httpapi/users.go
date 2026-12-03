@@ -58,14 +58,24 @@ func (a *api) registerUsers(mux *http.ServeMux) {
 		}
 		type row struct {
 			auth.User
-			Used       *int64 `json:"used"`
-			UsageError string `json:"usageError,omitempty"`
+			Used        *int64 `json:"used"`
+			UsageError  string `json:"usageError,omitempty"`
+			TrafficUsed int64  `json:"trafficUsed"`
 		}
 		entries := []row{}
+		meter := a.trafficMeter()
 		for _, u := range users {
 			item := row{User: u}
+			if meter != nil {
+				traffic, err := meter.usage(u.ID, u.TrafficQuota, meter.now())
+				if err != nil {
+					userError(w, err)
+					return
+				}
+				item.TrafficUsed = traffic.Used
+			}
 			if a.UserUsage != nil {
-				usage, e := a.UserUsage(u.ID)
+				usage, e := a.UserUsage(item.ID)
 				if e != nil {
 					item.UsageError = "用量读取失败"
 				} else {
@@ -103,6 +113,24 @@ func (a *api) registerUsers(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/v1/admin/users", a.administrator(save))
 	mux.HandleFunc("PATCH /api/v1/admin/users/{id}", a.administrator(save))
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/traffic/reset", a.administrator(func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id < 1 {
+			writeError(w, 400, "invalid_request", "用户编号无效", nil)
+			return
+		}
+		if _, err := a.Auth.User(id); err != nil {
+			userError(w, err)
+			return
+		}
+		if meter := a.trafficMeter(); meter != nil {
+			if err := meter.reset(id); err != nil {
+				userError(w, err)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/password", a.administrator(func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id < 1 {

@@ -7,7 +7,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { DialogContent, DialogExitSnapshot } from '../../components/ui/dialog-content'
 import { Button } from '../../components/ui/button'
 import { api } from '../../services/api'
-import type { AccessToken, Principal, TokenPermissions } from '../../services/api'
+import type { AccessToken, Principal, TokenPermissions, TrafficUsage } from '../../services/api'
 import { formatBytes } from '../../services/format'
 import { notify } from '../../stores/notifications'
 import type { createImageTrust } from '../../stores/image-trust'
@@ -19,7 +19,7 @@ export function UserSettings({ principal, imageTrust }: { principal: Principal; 
   return <main className="settings-page user-settings">
     <SettingsHeader principal={principal} page="user" />
     <div className="settings-layout"><aside className="settings-nav"><h1>用户设置</h1><nav aria-label="用户设置">{sections.map(({ key, name, icon: Icon }) => <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => setParams({ tab: key })}><Icon size={17} />{name}</button>)}</nav></aside>
-      <div className="user-settings-body">{page === 'account' ? <AccountPanel principal={principal} /> : page === 'storage' ? <StoragePanel /> : page === 'privacy' ? <PrivacyPanel imageTrust={imageTrust} /> : <ApplicationsPanel />}</div>
+      <div className="user-settings-body">{page === 'account' ? <AccountPanel principal={principal} /> : page === 'storage' ? <StoragePanel workspaceId={principal.workspaceId} /> : page === 'privacy' ? <PrivacyPanel imageTrust={imageTrust} /> : <ApplicationsPanel />}</div>
     </div>
   </main>
 }
@@ -41,18 +41,31 @@ function AccountPanel({ principal }: { principal: Principal }) {
   </div></section>
 }
 const categories: Record<string, string> = { documents: '文档', images: '图片', media: '音视频', other: '其他文件', trash: '回收站', shares: '分享快照', index: '搜索索引', history: '历史快照（独立计算）' }
-function StoragePanel() {
+function StoragePanel({ workspaceId }: { workspaceId: string }) {
   const details = useQuery({ queryKey: ['storage-details'], queryFn: api.storageDetails, retry: false, staleTime: 0 })
+  const usage = useQuery({ queryKey: ['usage', workspaceId], queryFn: api.usage, retry: false })
+  const refresh = () => Promise.all([details.refetch(), usage.refetch()])
   const value = details.data
   const quotaCategories = value?.categories.filter(c => c.key !== 'history') ?? []
-  return <section className="setting-panel" aria-labelledby="storage-heading"><div className="setting-panel-heading"><h2 id="storage-heading">存储</h2><Button aria-label="刷新存储统计" disabled={details.isFetching} onClick={() => void details.refetch()}><RefreshCw size={16} />刷新</Button></div><div className="setting-panel-content">
-    {details.isPending && <p role="status">正在统计存储用量…</p>}{details.error && <p role="alert" className="form-error">统计失败：{details.error.message} <Button onClick={() => void details.refetch()}>重试</Button></p>}
+  return <section className="setting-panel" aria-labelledby="storage-heading"><div className="setting-panel-heading"><h2 id="storage-heading">存储</h2><Button aria-label="刷新存储统计" disabled={details.isFetching || usage.isFetching} onClick={() => void refresh()}><RefreshCw size={16} />刷新</Button></div><div className="setting-panel-content">
+    {details.isPending && <p role="status">正在统计存储用量…</p>}{(details.error || usage.error) && <p role="alert" className="form-error">统计失败：{(details.error ?? usage.error)?.message} <Button onClick={() => void refresh()}>重试</Button></p>}
     {value && <><div className="storage-total"><strong>{formatBytes(value.used)}</strong><span>已使用，共 {formatBytes(value.quota)}</span></div>{value.used >= value.quota && <p className="form-error">{value.used > value.quota ? '已超出配额' : '配额已用满'}</p>}
       <div className="storage-composition" role="img" aria-label={`存储构成（计入配额）：${quotaCategories.map(c => `${categories[c.key]} ${formatBytes(c.bytes)}`).join('，')}，可用 ${formatBytes(Math.max(0, value.quota - value.used))}`}>{quotaCategories.filter(c => c.bytes > 0).map(c => <span key={c.key} className={`storage-color-${c.key}`} style={{ width: `${c.bytes / Math.max(value.quota, value.used, 1) * 100}%` }} />)}</div>
       <p className="setting-description">可用 {formatBytes(Math.max(0, value.quota - value.used))}{details.isFetching ? ' · 正在更新…' : ''}</p>
       <ul className="storage-categories">{value.categories.map(c => <li key={c.key}><span><i className={`storage-color-${c.key}`} />{categories[c.key]}</span><strong>{formatBytes(c.bytes)}</strong></li>)}</ul>
     </>}
+    {!!usage.data?.traffic?.quota && <TrafficStorage traffic={usage.data.traffic} />}
   </div></section>
+}
+
+const trafficCategories = [ ['notes', '笔记', 'documents'], ['attachments', '附件', 'images'], ['shares', '分享', 'shares'], ['exports', '导出', 'other'], ['api', 'API', 'index'] ] as const
+function TrafficStorage({ traffic }: { traffic: TrafficUsage }) {
+  const percent = Math.min(100, traffic.used / traffic.quota * 100)
+  return <section aria-labelledby="traffic-heading"><h3 id="traffic-heading">本周流量</h3>
+    <div className="storage-total"><strong>{formatBytes(traffic.used)}</strong><span>/ {formatBytes(traffic.quota)}</span></div>
+    <div className="storage-composition" role="progressbar" aria-label="本周流量使用率" aria-valuenow={Math.round(percent * 10) / 10}><span className="storage-color-documents" style={{ width: `${percent}%` }} /></div>
+    <ul className="storage-categories">{trafficCategories.map(([key, label, color]) => <li key={key}><span><i className={`storage-color-${color}`} />{label}</span><strong>{formatBytes(traffic.categories[key])}</strong></li>)}</ul>
+  </section>
 }
 function PrivacyPanel({ imageTrust }: { imageTrust: ReturnType<typeof createImageTrust> }) {
   const hosts = useSyncExternalStore(imageTrust.subscribe, imageTrust.snapshot)

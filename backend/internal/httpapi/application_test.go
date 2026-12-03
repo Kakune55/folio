@@ -19,6 +19,7 @@ func TestApplicationContractMatchesAuthorization(t *testing.T) {
 			OperationID string            `json:"operationId"`
 			Permissions map[string]string `json:"x-folio-permissions"`
 			Capability  bool              `json:"x-folio-capability-auth"`
+			BrowserOnly bool              `json:"x-folio-browser-only"`
 			Security    []json.RawMessage `json:"security"`
 		} `json:"paths"`
 	}
@@ -52,6 +53,13 @@ func TestApplicationContractMatchesAuthorization(t *testing.T) {
 				continue
 			}
 			key := strings.ToUpper(method) + " " + path
+			if op.BrowserOnly {
+				r := httptest.NewRequest(strings.ToUpper(method), "/api/v1"+strings.ReplaceAll(path, "{id}", "1"), nil)
+				if len(op.Security) == 0 || len(op.Permissions) != 0 || authorizeToken(&auth.AccessToken{Permissions: auth.TokenPermissions{Files: "write", Search: "write", Trash: "write"}}, r) {
+					t.Fatal("浏览器私有接口不应改变 Bearer 权限边界", key)
+				}
+				continue
+			}
 			if id, public := publicShares[key]; public {
 				r := httptest.NewRequest(strings.ToUpper(method), "/api/v1"+strings.ReplaceAll(path, "{id}", "sample"), nil)
 				if op.OperationID != id || len(op.Permissions) != 0 || op.Security == nil || len(op.Security) != 0 || authorizeToken(&auth.AccessToken{Permissions: auth.TokenPermissions{Files: "write"}}, r) {

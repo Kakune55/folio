@@ -22,10 +22,11 @@ import (
 const SessionLifetime = 7 * 24 * time.Hour
 
 type Principal struct {
-	ID       int64  `json:"id"`
-	Admin    bool   `json:"admin"`
-	Username string `json:"username"`
-	CSRF     string `json:"csrfToken"`
+	ID           int64  `json:"id"`
+	Admin        bool   `json:"admin"`
+	Username     string `json:"username"`
+	CSRF         string `json:"csrfToken"`
+	TrafficQuota int64  `json:"-"`
 }
 type attempt struct {
 	count int
@@ -121,6 +122,9 @@ func open(dir, initialPassword string, existingOnly bool) (*Service, error) {
 	}
 	if _, err = db.Exec("SELECT user_id FROM sessions LIMIT 0"); err != nil {
 		return closeOnError(errors.New("会话结构不受支持，请停服后清理开发数据重新初始化"))
+	}
+	if err = service.initTraffic(); err != nil {
+		return closeOnError(err)
 	}
 	if err = service.initTokens(); err != nil {
 		return closeOnError(err)
@@ -273,7 +277,7 @@ func (s *Service) Authenticate(token string) (*Principal, error) {
 		return nil, ErrCredentials
 	}
 	var user Principal
-	if err := s.db.QueryRow("SELECT a.id,a.username,a.admin,s.csrf FROM sessions s JOIN account a ON a.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND a.enabled=1", tokenHash(token), time.Now().Unix()).Scan(&user.ID, &user.Username, &user.Admin, &user.CSRF); err != nil {
+	if err := s.db.QueryRow("SELECT a.id,a.username,a.admin,s.csrf,a.traffic_quota FROM sessions s JOIN account a ON a.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND a.enabled=1", tokenHash(token), time.Now().Unix()).Scan(&user.ID, &user.Username, &user.Admin, &user.CSRF, &user.TrafficQuota); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrCredentials
 		}

@@ -1,12 +1,76 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"io/fs"
 	"net/http"
 	"strings"
 )
+
+type trafficRequestKey struct{}
+
+type trafficRequest struct {
+	meter     *trafficMeter
+	accountID int64
+	quota     int64
+	category  trafficCategory
+}
+
+func attributeTraffic(r *http.Request, id int64, category trafficCategory) {
+	if meter, ok := r.Context().Value(trafficRequestKey{}).(*trafficRequest); ok {
+		meter.accountID, meter.category = id, category
+	}
+}
+
+type trafficReader struct {
+	io.ReadCloser
+	*trafficRequest
+}
+
+func (r *trafficReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	r.meter.add(r.accountID, r.category, n)
+	return n, err
+}
+
+type trafficWriter struct {
+	http.ResponseWriter
+	*trafficRequest
+	head bool
+}
+
+func (w *trafficWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *trafficWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	if !w.head {
+		w.meter.add(w.accountID, w.category, n)
+	}
+	return n, err
+}
+
+// 与速率限制使用同一 HTTP 入口；计数在限速器外侧，只读取实际通过的字节。
+func meterTransfer(next http.Handler, meter *trafficMeter) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if (!strings.HasPrefix(path, "/api/v1/") && path != "/mcp") || isApplicationDocumentation(path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		switch path {
+		case "/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/me", "/api/v1/workspace/events", "/api/v1/public/challenge", "/api/v1/healthz":
+			next.ServeHTTP(w, r)
+			return
+		}
+		transfer := &trafficRequest{meter: meter}
+		r = r.WithContext(context.WithValue(r.Context(), trafficRequestKey{}, transfer))
+		if r.Body != nil && r.Body != http.NoBody {
+			r.Body = &trafficReader{ReadCloser: r.Body, trafficRequest: transfer}
+		}
+		next.ServeHTTP(&trafficWriter{ResponseWriter: w, trafficRequest: transfer, head: r.Method == http.MethodHead}, r)
+	})
+}
 
 // ServeContent 在 Range 错误时会清除缓存头；私有 API 的最终响应仍必须禁止缓存。
 type apiResponseWriter struct{ http.ResponseWriter }

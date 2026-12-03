@@ -58,6 +58,9 @@ func (a *api) registerMCPFiles(s *mcp.Server, r *http.Request, access *auth.Acce
 		return map[string]any{"path": in.Path, "revision": revision, "size": len(in.Content)}, err
 	})
 	addMCPTool(s, access, "downloadFile", "GET", "/files/download", "读取原始附件字节，默认inline最多4MiB：图片为MCP图片内容，其他文件为内嵌资源，不在文本中重复base64。delivery=url签发60秒单次下载地址，最多100MiB且受附件限额限制；兑付重查令牌/工作区/版本。不支持Range，URL是敏感凭据，客户端未必免fetch审批。", false, func(_ context.Context, in mcpDownloadInput) (any, error) {
+		if err := rejectMCPTraffic(r); err != nil {
+			return nil, err
+		}
 		if in.Delivery == "url" {
 			if a.MCPDownloads == nil {
 				return nil, &mcpProblem{status: 503, code: "download_unavailable", message: "单次下载服务未配置，请使用inline"}
@@ -94,6 +97,9 @@ func (a *api) registerMCPFiles(s *mcp.Server, r *http.Request, access *auth.Acce
 		return &mcp.CallToolResult{StructuredContent: info, Content: content}, nil
 	})
 	addMCPTool(s, access, "uploadFile", "POST", "/uploads", "上传完整原始附件，标准base64解码后最多4MiB。默认create同名不覆盖；replace必须携带原文件expectedRevision，原子条件替换，失败保留原件。UTF-8可读目标须同令牌先读完该版本，不能靠预览分类或base64绕过。执行现有类型/像素/配额/路径验证，不自动创建父目录。", true, func(_ context.Context, in mcpUploadInput) (any, error) {
+		if err := rejectMCPTraffic(r); err != nil {
+			return nil, err
+		}
 		if err := storage.ValidPath(in.Path, false); err != nil {
 			return nil, err
 		}

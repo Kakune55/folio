@@ -37,16 +37,17 @@ export async function request<T>(url: string, init: RequestInit = {}): Promise<T
     if (response.status === 401 && url !== '/auth/login') window.dispatchEvent(new Event('folio:unauthenticated'))
     throw new ApiError(response.status, problem.error?.code ?? 'http_error', problem.error?.message ?? '请求失败', problem.error?.details)
   }
-  return response.json() as Promise<T>
+  return (response.status === 204 ? undefined : await response.json()) as T
 }
-export type UserAccount = { id: number; username: string; admin: boolean; enabled: boolean; quota: number; used: number | null; usageError?: string }
-export type UserInput = { username: string; enabled: boolean; quota: number; password: string }
+export type UserAccount = { id: number; username: string; admin: boolean; enabled: boolean; quota: number; used: number | null; usageError?: string; trafficQuota: number; trafficUsed: number }
+export type UserInput = { username: string; enabled: boolean; quota: number; password: string; trafficQuota: number }
 export type SystemConfiguration = { limits: { Text: number; Image: number; PDF: number; Attachment: number; ImagePixels: number }; indexLimit: number }
 export type SystemRuntimeStatus = { goVersion: string; platform: string; uptime: number; goroutines: number; cpus: number; openWorkspaces: number; indexedFiles: number; memory: Record<string, number>; lastPauseNs: number; sinceGC: number }
 export type SystemDisk = Record<'workspace' | 'appData', { bytes: number; files: number; directories: number; total: number; available: number; volumeError?: string }>
 export type TokenPermissions = { files: 'none' | 'read' | 'write'; search: 'none' | 'read' | 'write'; trash: 'none' | 'read' | 'write' }
 export type AccessToken = { id: number; name: string; prefix: string; createdAt: number; expiresAt: number; lastUsedAt: number; permissions: TokenPermissions }
 export type StorageDetails = { used: number; quota: number; categories: { key: string; bytes: number }[] }
+export type TrafficUsage = { used: number; quota: number; resetAt: string; categories: Record<'notes' | 'attachments' | 'shares' | 'exports' | 'api', number> }
 export type LinkEntry = { source: string; target: string; raw: string; line: number; column: number; start: number; end: number; kind: string; query: string; fragment: string; excerpt: string }
 export type LinkPage<T> = { entries: T[]; truncated: boolean; status: SearchStatus }
 export type MoveLinkPlan = { id: string; count: number; files: { source: string; path: string; changes: { old: string; new: string; line: number; reason?: string }[] }[] }
@@ -61,9 +62,12 @@ export const api = {
  saveSystemConfiguration: (value: SystemConfiguration) => request<SystemConfiguration>('/admin/settings', { method: 'PUT', body: JSON.stringify(value) }),
  systemStatus: () => request<SystemRuntimeStatus>('/admin/status'),
  systemDisk: () => request<SystemDisk>('/admin/disk'),
-  usage: () => request<{ used: number; quota: number }>('/workspace/usage'),
+  usage: () => request<{ used: number; quota: number; traffic: TrafficUsage }>('/workspace/usage'),
   users: (q = '', offset = 0) => request<{ entries: UserAccount[]; total: number }>(`/admin/users?q=${encodeURIComponent(q)}&offset=${offset}&limit=20`),
   saveUser: (id: number, data: UserInput) => request<UserAccount>(id ? `/admin/users/${id}` : '/admin/users', { method: id ? 'PATCH' : 'POST', body: JSON.stringify(data) }),
+  resetUserTraffic: (id: number) => request<void>(`/admin/users/${id}/traffic/reset`, { method: 'POST' }),
+  // 已在浏览器内的草稿和像素可离线导出，本地处理不产生 HTTP 流量。
+  checkExport: () => navigator.onLine ? request<void>('/exports') : Promise.resolve(),
   resetUserPassword: (id: number, password: string) => request(`/admin/users/${id}/password`, { method: 'POST', body: JSON.stringify({ password }) }),
   changePassword: (oldPassword: string, newPassword: string) => request('/auth/password', { method: 'POST', body: JSON.stringify({ oldPassword, newPassword }) }),
   purge: (id: string) => request(`/trash/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -110,7 +114,9 @@ export function downloadBlob(path: string, blob: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export const fileURL = (path: string, preview = false) => `/api/v1/files/${preview ? 'preview' : 'download'}?path=${encodeURIComponent(path)}${workspaceScope ? `&workspace=${encodeURIComponent(workspaceScope)}` : ''}`
+function workspaceFileURL(route: string, path: string) { return `/api/v1/${route}?path=${encodeURIComponent(path)}${workspaceScope ? `&workspace=${encodeURIComponent(workspaceScope)}` : ''}` }
+export const fileURL = (path: string, preview = false) => workspaceFileURL(preview ? 'files/preview' : 'files/download', path)
+export const exportImageURL = (path: string) => workspaceFileURL('exports/image', path)
 export async function uploadFile(file: File, directory: string, onProgress?: (percent: number) => void, imageOnly = false, signal?: AbortSignal): Promise<FileMetadata> {
   const [settings, usage] = await Promise.all([
     request<{ limits: UploadLimits }>('/settings', { signal }),

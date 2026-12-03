@@ -39,11 +39,18 @@ type Accounts struct {
 	entries       map[int64]*accountWorkspace
 	base          http.Handler
 	downloads     *mcpDownloads
+	traffic       *trafficMeter
+	trafficStop   func()
+	handler       http.Handler
 
 	shareChallenges *shareChallenges
 }
 
 func NewAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service) (*Accounts, error) {
+	return newAccounts(assets, cfg, accounts, time.Now)
+}
+
+func newAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service, now func() time.Time) (*Accounts, error) {
 	var backend storage.Factory
 	var err error
 	if cfg.StorageBackend == "s3" {
@@ -81,7 +88,7 @@ func NewAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service) (*Acco
 		cfg.Limits = saved.Limits
 		cfg.IndexLimit = saved.IndexLimit
 	}
-	a := &Accounts{started: time.Now(), cfg: cfg, auth: accounts, assets: assets, backend: backend, entries: map[int64]*accountWorkspace{}}
+	a := &Accounts{started: time.Now(), cfg: cfg, auth: accounts, assets: assets, backend: backend, entries: map[int64]*accountWorkspace{}, traffic: newTrafficMeter(accounts.Database(), now, cfg.TrafficReset)}
 	a.shares, err = sharing.Open(accounts.Database(), func(id int64) (storage.Workspace, bool, error) {
 		user, e := a.auth.User(id)
 		if e != nil {
@@ -111,6 +118,7 @@ func NewAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service) (*Acco
 		}
 		return entry.store, entry.id, nil
 	})
+	a.downloads.traffic = a.traffic
 	a.base = New(assets, a.options())
 	if cfg.DemoMode && !demoSeeded {
 		if err := a.seedDemoWorkspace(demoUser); err != nil {
@@ -118,6 +126,10 @@ func NewAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service) (*Acco
 			return nil, err
 		}
 	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	a.trafficStop = sync.OnceFunc(func() { close(stop); <-done })
+	go a.traffic.run(stop, done)
+	a.handler = meterTransfer(http.HandlerFunc(a.dispatch), a.traffic)
 	return a, nil
 }
 func (a *Accounts) options() Options {
@@ -179,6 +191,13 @@ func (a *Accounts) get(id int64) (*accountWorkspace, error) {
 	return entry, nil
 }
 func (a *Accounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if a.handler == nil {
+		a.dispatch(w, r)
+		return
+	}
+	a.handler.ServeHTTP(w, r)
+}
+func (a *Accounts) dispatch(w http.ResponseWriter, r *http.Request) {
 	// 接口契约只有静态公开定义，不打开账号工作区。
 	if isApplicationDocumentation(r.URL.Path) {
 		a.base.ServeHTTP(w, r)
@@ -187,6 +206,13 @@ func (a *Accounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 登录与静态文件使用公共路由；所有业务资源按服务端身份分派。
 	if r.URL.Path == "/mcp" || (!strings.HasPrefix(r.URL.Path, "/api/v1/public/") && strings.HasPrefix(r.URL.Path, "/api/v1/") && r.URL.Path != "/api/v1/auth/login" && r.URL.Path != "/api/v1/healthz") {
 		p, access, err := authenticateRequest(a.auth, r)
+		if err == nil && (r.URL.Path != "/mcp" || access != nil) {
+			category := trafficNotes
+			if access != nil {
+				category = trafficAPI
+			}
+			attributeTraffic(r, p.ID, category)
+		}
 		if access != nil && r.URL.Path != "/mcp" && !authorizeToken(access, r) {
 			w.Header().Set("Cache-Control", "no-store")
 			writeError(w, 403, "token_forbidden", "访问令牌没有此接口的权限", nil)
@@ -211,6 +237,10 @@ func (a *Accounts) Close() error {
 		a.shareChallenges.stop()
 	}
 	shareErr := a.shares.Close()
+	if a.trafficStop != nil {
+		a.trafficStop()
+		shareErr = errors.Join(shareErr, a.traffic.flush())
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.eventsStopped = true

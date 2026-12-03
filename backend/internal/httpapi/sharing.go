@@ -146,7 +146,7 @@ func (a *api) registerSharing(mux *http.ServeMux) {
 	if a.shareChallenges != nil {
 		mux.HandleFunc("GET /api/v1/public/challenge", a.shareChallenges.issue)
 	}
-	mux.HandleFunc("GET /api/v1/public/shares/{id}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/public/shares/{id}", a.publicTraffic(func(w http.ResponseWriter, r *http.Request) {
 		protected, err := a.Shares.Info(r.PathValue("id"))
 		if err != nil {
 			shareError(w, err)
@@ -156,8 +156,8 @@ func (a *api) registerSharing(mux *http.ServeMux) {
 			Protected bool `json:"protected"`
 			Challenge bool `json:"challenge,omitempty"`
 		}{Protected: protected, Challenge: a.shareChallenges != nil})
-	})
-	mux.HandleFunc("POST /api/v1/public/shares/{id}/enter", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /api/v1/public/shares/{id}/enter", a.publicTraffic(func(w http.ResponseWriter, r *http.Request) {
 		if !a.allowedOrigin(r) {
 			writeError(w, 403, "forbidden", "来源校验失败", nil)
 			return
@@ -193,21 +193,29 @@ func (a *api) registerSharing(mux *http.ServeMux) {
 		}
 		http.SetCookie(w, &http.Cookie{Name: "folio_share_access", Value: token, Path: "/api/v1", HttpOnly: true, Secure: a.SecureCookie, SameSite: http.SameSiteStrictMode, MaxAge: int(sharing.GrantLifetime.Seconds())})
 		writeJSON(w, 200, record)
-	})
-	mux.HandleFunc("GET /api/v1/public/shares/{id}/manifest", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("GET /api/v1/public/shares/{id}/manifest", a.publicTraffic(func(w http.ResponseWriter, r *http.Request) {
 		record, err := a.Shares.Manifest(r.PathValue("id"), shareCookie(r, r.PathValue("id")))
 		if err != nil {
 			shareError(w, err)
 			return
 		}
 		writeJSON(w, 200, record)
-	})
-	mux.HandleFunc("GET /api/v1/public/shares/{id}/files/{file}/{action}", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("GET /api/v1/public/shares/{id}/files/{file}/{action}", a.publicTraffic(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if r.PathValue("action") == "download" && r.Header.Get("X-Folio-Traffic-Check") == "1" {
+			if _, err := a.Shares.Manifest(id, shareCookie(r, id)); err != nil {
+				shareError(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if !a.shareWork(w, r) {
 			return
 		}
 		defer a.Shares.EndWork()
-		id := r.PathValue("id")
 		file, record, err := a.Shares.File(id, shareCookie(r, id), r.PathValue("file"))
 		if err != nil {
 			shareError(w, err)
@@ -250,5 +258,22 @@ func (a *api) registerSharing(mux *http.ServeMux) {
 		default:
 			writeError(w, 404, "not_found", "分享操作不存在", nil)
 		}
-	})
+	}))
+}
+
+func (a *api) publicTraffic(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if meter := a.trafficMeter(); meter != nil {
+			id, quota, err := a.Shares.TrafficOwner(r.PathValue("id"))
+			if err != nil {
+				shareError(w, err)
+				return
+			}
+			attributeTraffic(r, id, trafficShares)
+			if !meter.allow(w, id, quota, true) {
+				return
+			}
+		}
+		next(w, r)
+	}
 }

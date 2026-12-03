@@ -187,6 +187,14 @@ func (a *api) protect(next http.HandlerFunc) http.HandlerFunc {
 			}
 			return
 		}
+		category, limited := privateTrafficCategory(r.Pattern)
+		if transfer, ok := r.Context().Value(trafficRequestKey{}).(*trafficRequest); ok {
+			transfer.quota = principal.TrafficQuota
+			if access != nil {
+				category = trafficAPI
+			}
+			transfer.accountID, transfer.category = principal.ID, category
+		}
 		if a.OwnerID != 0 && principal.ID != a.OwnerID {
 			writeError(w, 409, "workspace_changed", "账户工作区已切换，请重新加载", nil)
 			return
@@ -223,6 +231,9 @@ func (a *api) protect(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if access != nil {
 			r = withChangeSource(r, access.Name)
+		}
+		if limited && !a.trafficMeter().allow(w, principal.ID, principal.TrafficQuota, false) {
+			return
 		}
 		if !validateQueryPath(w, r) {
 			return

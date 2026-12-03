@@ -36,6 +36,7 @@ type mcpDownloads struct {
 	mu        sync.Mutex
 	tickets   map[[32]byte]mcpDownloadTicket
 	now       func() time.Time
+	traffic   *trafficMeter
 }
 
 func newMCPDownloads(authService *auth.Service, workspace func(ownerID int64) (storage.Workspace, string, error)) *mcpDownloads {
@@ -189,6 +190,17 @@ func (s *mcpDownloads) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(err)
 		return
+	}
+	attributeTraffic(r, ticket.ownerID, trafficAPI)
+	if s.traffic != nil {
+		u, err := s.auth.User(ticket.ownerID)
+		if err != nil {
+			userError(w, err)
+			return
+		}
+		if !s.traffic.allow(w, u.ID, u.TrafficQuota, false) {
+			return
+		}
 	}
 	file, metadata, revision, err := openMCPDownload(store, ticket.path, mcpDownloadLimit)
 	if err != nil {

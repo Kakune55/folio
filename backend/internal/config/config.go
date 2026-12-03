@@ -18,6 +18,7 @@ type Config struct {
 	S3                                                storage.S3Options
 	IndexLimit                                        int64
 	RateLimitBytes                                    int64
+	TrafficReset                                      TrafficReset
 	TLSCert, TLSKey                                   string
 	Addr, Workspace, AppData, InitialPassword, Origin string
 	SecureCookie, DemoMode                            bool
@@ -33,6 +34,11 @@ func Load() (Config, error) {
 		return fallback
 	}
 	c := Config{Addr: get("FOLIO_ADDR", "127.0.0.1:8080"), Workspace: get("FOLIO_WORKSPACE", "./workspace"), AppData: get("FOLIO_APP_DATA", "./app-data"), Origin: os.Getenv("FOLIO_ORIGIN"), SecureCookie: true}
+	var err error
+	c.TrafficReset, err = parseTrafficReset(os.Getenv("FOLIO_TRAFFIC_RESET"))
+	if err != nil {
+		return c, err
+	}
 	if raw := os.Getenv("FOLIO_RATE_LIMIT_BYTES"); raw != "" {
 		value, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || value < 1 {
@@ -102,7 +108,6 @@ func Load() (Config, error) {
 			return c, err
 		}
 	}
-	var err error
 	if c.StorageBackend == "local" {
 		c.Workspace, err = filepath.EvalSymlinks(c.Workspace)
 		if err != nil {

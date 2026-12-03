@@ -39,6 +39,84 @@
     }
   ],
   "paths": {
+    "/admin/users": {
+      "get": {
+        "operationId": "listUsers",
+        "summary": "列出用户及本周流量",
+        "x-folio-browser-only": true,
+        "security": [{"sessionCookie": []}],
+        "parameters": [
+          {"name": "q", "in": "query", "schema": {"type": "string", "maxLength": 256}},
+          {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 200}}
+        ],
+        "responses": {
+          "200": {"description": "管理员用户分页", "content": {"application/json": {"schema": {"type": "object", "required": ["entries", "total", "offset", "limit"], "properties": {
+            "entries": {"type": "array", "items": {"allOf": [{"$ref": "#/components/schemas/UserAccount"}, {"type": "object", "required": ["used", "trafficUsed"], "properties": {"used": {"type": ["integer", "null"], "minimum": 0}, "usageError": {"type": "string"}, "trafficUsed": {"type": "integer", "minimum": 0, "description": "本周流量字节数"}}}]}},
+            "total": {"type": "integer"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}
+          }}}}},
+          "403": {"$ref": "#/components/responses/403"}
+        }
+      },
+      "post": {
+        "operationId": "createUser",
+        "summary": "创建用户",
+        "x-folio-browser-only": true,
+        "security": [{"sessionCookie": [], "csrfToken": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"allOf": [{"$ref": "#/components/schemas/UserInput"}, {"required": ["password"]}]}}}},
+        "responses": {
+          "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserAccount"}}}},
+          "400": {"$ref": "#/components/responses/400"}, "403": {"$ref": "#/components/responses/403"}, "409": {"$ref": "#/components/responses/409"}
+        }
+      }
+    },
+    "/admin/users/{id}": {
+      "patch": {
+        "operationId": "updateUser",
+        "summary": "更新用户",
+        "x-folio-browser-only": true,
+        "security": [{"sessionCookie": [], "csrfToken": []}],
+        "parameters": [{"$ref": "#/components/parameters/userId"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserInput"}}}},
+        "responses": {
+          "200": {"description": "已更新", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserAccount"}}}},
+          "400": {"$ref": "#/components/responses/400"}, "403": {"$ref": "#/components/responses/403"}, "404": {"$ref": "#/components/responses/404"}, "409": {"$ref": "#/components/responses/409"}
+        }
+      }
+    },
+    "/admin/users/{id}/traffic/reset": {
+      "post": {
+        "operationId": "resetUserTraffic",
+        "summary": "重置用户本周流量",
+        "description": "仅管理员可调用；来源和 CSRF 校验通过后清除该用户本周的持久化用量和未落库增量，不改额度或周期。",
+        "x-folio-browser-only": true,
+        "security": [{"sessionCookie": [], "csrfToken": []}],
+        "parameters": [{"$ref": "#/components/parameters/userId"}],
+        "responses": {
+          "204": {"description": "已重置"}, "400": {"$ref": "#/components/responses/400"}, "401": {"$ref": "#/components/responses/401"}, "403": {"$ref": "#/components/responses/403"}, "404": {"$ref": "#/components/responses/404"}, "500": {"$ref": "#/components/responses/500"}
+        }
+      }
+    },
+    "/exports": {
+      "get": {
+        "operationId": "checkExport",
+        "summary": "检查导出流量额度",
+        "description": "不上传正文，导出由浏览器本地生成。",
+        "x-folio-browser-only": true,
+        "security": [{"sessionCookie": []}],
+        "responses": {"204": {"description": "允许导出"}, "429": {"$ref": "#/components/responses/TrafficExceeded"}}
+      }
+    },
+    "/exports/image": {
+      "get": {
+        "operationId": "getExportImage",
+        "summary": "读取导出资源",
+        "x-folio-browser-only": true,
+        "security": [{"sessionCookie": []}],
+        "parameters": [{"name": "path", "in": "query", "required": true, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "安全预览的原始字节"}, "429": {"$ref": "#/components/responses/TrafficExceeded"}}
+      }
+    },
     "/public/challenge": {
       "get": {
         "operationId": "getShareChallenge",
@@ -85,6 +163,7 @@
           }}}},
           "404": {"$ref": "#/components/responses/404"},
           "410": {"description": "分享不可用", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "429": {"description": "traffic_exceeded：分享暂时不可用", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "500": {"$ref": "#/components/responses/500"}
         }
       }
@@ -112,7 +191,7 @@
           "410": {"description": "分享不可用", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "413": {"$ref": "#/components/responses/413"},
           "415": {"$ref": "#/components/responses/415"},
-          "429": {"description": "分享访问受限，请稍后重试", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "429": {"description": "分享访问受限；若为 traffic_exceeded，消息为「分享暂时不可用」，不附重置时间。清单和文件接口同样受限。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "500": {"$ref": "#/components/responses/500"}
         }
       }
@@ -337,7 +416,7 @@
       "get": {
         "operationId": "getUsage",
         "summary": "读取配额用量",
-        "description": "读取配额用量",
+        "description": "读取存储配额与本周流量用量；流量额度不阻止正文读写。",
         "tags": [
           "存储"
         ],
@@ -2474,6 +2553,7 @@
   },
   "components": {
     "parameters": {
+      "userId": {"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "minimum": 1}},
       "publicShareId": {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{16}|[0-9a-f]{48})$"}},
       "HistoryPath": {"name":"path","in":"query","required":true,"schema":{"type":"string","minLength":1}},
       "HistoryID": {"name":"id","in":"query","required":true,"schema":{"type":"string","pattern":"^[a-f0-9]{32}$"}},
@@ -2481,6 +2561,8 @@
       "LinkLimit": {"name":"limit","in":"query","description":"最多返回 200 项。","schema":{"type":"integer","minimum":1,"maximum":1000,"default":200}}
     },
     "securitySchemes": {
+      "sessionCookie": {"type": "apiKey", "in": "cookie", "name": "folio_session"},
+      "csrfToken": {"type": "apiKey", "in": "header", "name": "X-CSRF-Token"},
       "accessToken": {
         "type": "http",
         "scheme": "bearer",
@@ -2489,6 +2571,22 @@
       }
     },
     "schemas": {
+      "TrafficQuota": {"type": "integer", "minimum": 0, "maximum": 1125899906842624, "default": 0, "description": "每周流量额度（字节），0 为不限"},
+      "UserInput": {"type": "object", "required": ["username", "enabled", "quota"], "additionalProperties": false, "properties": {
+        "username": {"type": "string"}, "enabled": {"type": "boolean"}, "quota": {"type": "integer", "minimum": 0, "maximum": 1125899906842624},
+        "trafficQuota": {"$ref": "#/components/schemas/TrafficQuota"}, "password": {"type": "string", "description": "UTF-8 字节长度 8–1024；更新时留空保留密码"}
+      }},
+      "UserAccount": {"type": "object", "required": ["id", "username", "admin", "enabled", "quota", "trafficQuota"], "properties": {
+        "id": {"type": "integer"}, "username": {"type": "string"}, "admin": {"type": "boolean"}, "enabled": {"type": "boolean"}, "quota": {"type": "integer"}, "trafficQuota": {"$ref": "#/components/schemas/TrafficQuota"}
+      }},
+      "TrafficUsage": {"type": "object", "required": ["used", "quota", "resetAt", "categories"], "additionalProperties": false, "properties": {
+        "used": {"type": "integer", "minimum": 0, "description": "本周实际读取的请求体与写出的响应体字节数（含未落库增量）"},
+        "quota": {"$ref": "#/components/schemas/TrafficQuota"}, "resetAt": {"type": "string", "format": "date-time"},
+        "categories": {"type": "object", "required": ["notes", "attachments", "shares", "exports", "api"], "additionalProperties": false, "properties": {
+          "notes": {"type": "integer", "minimum": 0}, "attachments": {"type": "integer", "minimum": 0}, "shares": {"type": "integer", "minimum": 0},
+          "exports": {"type": "integer", "minimum": 0}, "api": {"type": "integer", "minimum": 0}
+        }}
+      }},
       "PublicShare": {
         "type": "object",
         "required": ["source", "id", "root", "title", "mode", "files", "expiresAt", "maxVisits", "visits", "disabled", "protected", "createdAt", "version"],
@@ -2840,6 +2938,7 @@
       "Usage": {
         "type": "object",
         "properties": {
+          "traffic": {"$ref": "#/components/schemas/TrafficUsage"},
           "used": {
             "type": "integer",
             "description": "已保存文件、回收载荷、分享快照的逻辑字节数",
@@ -2851,10 +2950,7 @@
             "minimum": 0
           }
         },
-        "required": [
-          "used",
-          "quota"
-        ],
+        "required": ["used", "quota", "traffic"],
         "additionalProperties": false
       },
       "Storage": {
@@ -3619,8 +3715,13 @@
           }
         }
       },
+      "TrafficExceeded": {
+        "description": "traffic_exceeded：本周流量用尽；仅在请求开始时检查。",
+        "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 1}}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
       "429": {
-        "description": "服务繁忙或限速，应遵守 Retry-After",
+        "description": "服务繁忙或限速，应遵守 Retry-After。附件上传、下载及预览也可能因本周流量用尽而返回 traffic_exceeded。",
         "content": {
           "application/json": {
             "schema": {

@@ -514,6 +514,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .users-empty { height: 120px; text-align: center; color: var(--muted-foreground); }
 .dialog-content select { background: var(--background); color: var(--foreground); font: inherit; padding: 9px 12px; border: 1px solid var(--border); border-radius: 6px; width: 100%; }
 .quota-input { display: flex; gap: 8px; }.quota-input select { width: 90px; flex-shrink: 0; }
+.quota-input input { min-width: 0; }.quota-input > .button { flex-shrink: 0; }
 .form-submit { margin-top: 20px; }.muted { color: var(--muted-foreground); }
 @media (max-width: 767px) {
  .settings-header { padding: 0 16px; }

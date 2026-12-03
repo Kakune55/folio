@@ -336,7 +336,7 @@ async function checkStorageSettings(page: Page, username: string, password: stri
         const details = await readStorageDetails(page)
         const usage = await page.request.get('/api/v1/workspace/usage')
         expect(usage.status()).toBe(200)
-        expect(await usage.json()).toEqual({ used: details.used, quota })
+        expect(await usage.json()).toMatchObject({ used: details.used, quota, traffic: { quota: 0 } })
         expect(details.quota).toBe(quota)
         const categories = Object.fromEntries(details.categories.map(({ key, bytes }) => [key, bytes]))
         expect(categories).toEqual({
