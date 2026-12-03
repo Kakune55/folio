@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { TableControls } from './TableControls'
 import type { SyntaxNode } from '@lezer/common'
 import { markdownLinkTarget, markdownReferences } from './links'
+import { followMarkdownLink } from './link-gestures'
 import { renderTableInline } from './table-inline'
 import { includesCell, rangeRows, rectangle, serializeTsv, type Position } from '../table/selection'
 
@@ -285,7 +286,7 @@ export class TableWidget extends WidgetType {
             const href = (event.target as Element).closest<HTMLElement>('[data-table-link]')?.dataset.tableLink
             if (href && (event.ctrlKey || event.metaKey) && widget.options.bridge) {
               if (composing()) report('请先确认或取消输入法候选，再打开链接。')
-              else widget.options.bridge.openLink(href)
+              else followMarkdownLink(outer, href, widget.options.bridge.openLink)
               return
             }
             if (!td.classList.contains('folio-table-active')) activate(row, column)

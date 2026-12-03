@@ -36,6 +36,7 @@
 .folio-md-strong { font-weight: 700; }
 .folio-md-strike { text-decoration: line-through; }
 .folio-md-link { text-decoration: underline; text-underline-offset: 0.18em; }
+.folio-link-modifier :is(.folio-link-gesture, [data-table-link]):hover { cursor: pointer; text-decoration: underline; text-underline-offset: 0.18em; }
 .folio-md-marker-slot { visibility: hidden; }
 .folio-md-list-marker { position: relative; }
 .folio-md-ordered-marker { visibility: visible; color: var(--muted-foreground); }

@@ -118,12 +118,12 @@ describe('CM6 块预览', () => {
     expect(widgets(current)).toHaveLength(1)
     expect(current.doc.toString()).toBe(table)
   })
-  it('图片只使用 bridge 授权 URL；外部地址不能绕过，错误保持可见', () => {
+  it('工作区图片只使用 bridge 授权 URL；未提供外部授权时不发起请求', () => {
     const elements: { tagName: string; children: unknown[]; textContent: string; src?: string; onerror?: () => void; listeners: Record<string, () => void> }[] = []
     vi.stubGlobal('MutationObserver', class { observe() {} disconnect() {} })
     vi.stubGlobal('ResizeObserver', undefined)
     vi.stubGlobal('document', { createElement: (tagName: string) => {
-      const node = { tagName, children: [] as unknown[], textContent: '', listeners: {} as Record<string, () => void>, append(...children: unknown[]) { this.children.push(...children) }, addEventListener(name: string, listener: () => void) { this.listeners[name] = listener }, setAttribute() {} }
+      const node = { tagName, children: [] as unknown[], textContent: '', listeners: {} as Record<string, () => void>, append(...children: unknown[]) { this.children.push(...children) }, replaceChildren(...children: unknown[]) { this.children = children }, addEventListener(name: string, listener: () => void) { this.listeners[name] = listener }, setAttribute() {}, removeAttribute() {} }
       elements.push(node)
       return node
     } })

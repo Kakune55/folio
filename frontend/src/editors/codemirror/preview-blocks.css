@@ -14,6 +14,10 @@
 .folio-preview-image img[hidden] { display: none; }
 .folio-preview-image .button[hidden] { display: none; }
 .folio-preview-status, .folio-preview-mermaid .mermaid-status { display: block; color: var(--muted-foreground); font-size: 13px; white-space: normal; }
+.folio-external-image { display: flex; align-items: center; gap: 6px; }
+.folio-external-image .folio-preview-status { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 16px; white-space: nowrap; overflow: hidden; }
+.folio-external-image svg { flex: none; }
+.folio-external-image .button { flex: none; min-height: 26px; padding: 2px 8px; font-size: 12px; white-space: nowrap; }
 .folio-preview-table { padding-block: 0; font-size: 14px; line-height: 1.65; }
 .folio-preview-table table { border-collapse: collapse; width: max-content; min-width: 100%; background: var(--background); }
 .folio-preview-table table.folio-table-fixed { table-layout: fixed; min-width: 0; }

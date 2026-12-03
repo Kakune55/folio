@@ -29,6 +29,7 @@ export function createNotificationStore() {
   return {
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     snapshot: () => entries,
+    generation: () => generation,
     success: (message: string, options?: NotificationOptions) => push('success', message, options),
     info: (message: string, options?: NotificationOptions) => push('info', message, options),
     error: (message: string, options?: NotificationOptions) => push('error', message, options),

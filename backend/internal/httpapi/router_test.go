@@ -58,3 +58,24 @@ func TestPWAStaticHeaders(t *testing.T) {
 		})
 	}
 }
+
+func TestImageContentSecurityPolicy(t *testing.T) {
+	handler := New(fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>Folio</title>")}}, Options{})
+	for _, tc := range []struct{ path, images string }{
+		{"/", "img-src 'self' data: https: http:"},
+		{"/s/example", "img-src 'self' data:"},
+		{"/api/v1/public/unknown", "img-src 'self' data:"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest("GET", tc.path, nil))
+			want := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " + tc.images + "; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+			if got := response.Header().Values("Content-Security-Policy"); len(got) != 1 || got[0] != want {
+				t.Fatalf("非预期 CSP：%v", got)
+			}
+			if got := response.Header().Values("Referrer-Policy"); len(got) != 1 || got[0] != "no-referrer" {
+				t.Fatalf("非预期 Referrer-Policy：%v", got)
+			}
+		})
+	}
+}

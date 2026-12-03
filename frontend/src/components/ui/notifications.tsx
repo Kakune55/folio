@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { ReactNode } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { CheckCircle2, CircleAlert, Info, LoaderCircle, X } from 'lucide-react'
 import { notify, type Notification } from '../../stores/notifications'
@@ -34,6 +34,7 @@ function NotificationViewport({ onRemoteSlot }: { onRemoteSlot: (element: HTMLDi
   const entries = useSyncExternalStore(notify.subscribe, notify.snapshot)
   const root = useRef<HTMLDivElement>(null)
   const [paused] = useState(() => new Set<string>())
+  const [visible] = useState(() => new Set<string>())
   useLayoutEffect(() => {
     // 原生顶层避免被弹窗的 transform / overflow 裁切，不改变焦点。
     // 两层弹窗同时关闭时，注册状态更新前的挂载点可能已经脱离文档。
@@ -43,7 +44,11 @@ function NotificationViewport({ onRemoteSlot }: { onRemoteSlot: (element: HTMLDi
     let previous = performance.now()
     const advance = () => {
       const now = performance.now()
-      if (!document.hidden) notify.advance(now - previous, paused)
+      if (!document.hidden) {
+        const suspended = new Set(paused)
+        for (const entry of notify.snapshot().slice(0, 3)) if (!visible.has(entry.id)) suspended.add(entry.id)
+        notify.advance(now - previous, suspended)
+      }
       previous = now
     }
     const visibility = () => { previous = performance.now() }
@@ -57,23 +62,66 @@ function NotificationViewport({ onRemoteSlot }: { onRemoteSlot: (element: HTMLDi
       window.removeEventListener('folio:unauthenticated', notify.clear)
       window.removeEventListener('folio:workspace-changed', notify.clear)
     }
-  }, [paused])
+  }, [paused, visible])
   return <div ref={root} popover="manual" className="notification-stack" role="region" aria-label="通知" onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation() }}>
     <div ref={onRemoteSlot} className="notification-remote-slot" />
-    {entries.slice(0, 3).map((entry) => <NotificationCard key={entry.id} entry={entry} paused={paused} />)}
+    <NotificationList key={notify.generation()} entries={entries.slice(0, 3)} getKey={entry => entry.id} limit={3}>
+      {(entry, open, onExited) => <NotificationCard entry={entry} paused={paused} visible={visible} open={open} onExited={onExited} />}
+    </NotificationList>
     {entries.length > 3 && <Button className="notification-more" onClick={notify.next}>还有 {entries.length - 3} 条通知，点击查看</Button>}
   </div>
 }
 
-function NotificationCard({ entry, paused }: { entry: Notification; paused: Set<string> }) {
+// 展示队列即时更新。退出中的卡片仅保留外观，不能接收输入或再次执行操作。
+export function NotificationList<T>({ entries, getKey, limit = Infinity, children }: { entries: readonly T[]; getKey: (entry: T) => string; limit?: number; children: (entry: T, open: boolean, onExited: () => void) => ReactNode }) {
+  const [previous, setPrevious] = useState(entries)
+  const [cards, setCards] = useState(entries)
+  const active = new Set(entries.map(getKey))
+  const merge = (current: readonly T[]) => {
+    let slots = Math.max(0, limit - current.length)
+    const mounted = new Set(current.map(getKey))
+    const next = entries.filter(entry => mounted.has(getKey(entry)) || slots-- > 0)
+    current.forEach((card, index) => { if (!active.has(getKey(card))) next.splice(index, 0, card) })
+    return next
+  }
+  if (previous !== entries) { setPrevious(entries); setCards(merge(cards)) }
+  return cards.map(card => {
+    const key = getKey(card)
+    return <Fragment key={key}>{children(card, active.has(key), () => setCards(current => merge(current.filter(item => getKey(item) !== key))))}</Fragment>
+  })
+}
+
+type ExitProps = { open: boolean; onExited: () => void }
+
+export function NotificationFrame({ open, onExited, ...props }: ComponentProps<'article'> & ExitProps) {
+  const node = useRef<HTMLElement>(null)
+  const finished = useRef(onExited)
+  useLayoutEffect(() => { finished.current = onExited }, [onExited])
+  useLayoutEffect(() => {
+    if (open || !node.current) return
+    const exit = node.current.getAnimations().find(animation => animation instanceof CSSAnimation && animation.animationName === 'motion-fade-out')
+    if (!exit) { finished.current(); return }
+    let current = true
+    const remove = () => { if (current) finished.current() }
+    void exit.finished.then(remove, remove)
+    return () => { current = false }
+  }, [open])
+  return <article {...props} ref={node} data-state={open ? 'open' : 'closed'} inert={!open} />
+}
+
+function NotificationCard({ entry, paused, visible, open, onExited }: { entry: Notification; paused: Set<string>; visible: Set<string> } & ExitProps) {
   const hovered = useRef(false), focused = useRef(false)
   const Icon = { success: CheckCircle2, info: Info, error: CircleAlert, loading: LoaderCircle }[entry.kind]
   const actionLock = useRef(false)
   const [busy, setBusy] = useState(false)
   const onPause = (value: boolean) => { if (value) paused.add(entry.id); else paused.delete(entry.id) }
-  useEffect(() => () => { paused.delete(entry.id) }, [entry.id, paused])
+  useLayoutEffect(() => {
+    if (!open) return
+    visible.add(entry.id)
+    return () => { visible.delete(entry.id); paused.delete(entry.id); hovered.current = false; focused.current = false }
+  }, [entry.id, open, paused, visible])
   const progress = entry.progress === undefined ? undefined : Math.min(100, Math.max(0, entry.progress))
-  return <article className={`notification-card notification-${entry.kind}`} aria-label="操作通知"
+  return <NotificationFrame open={open} onExited={onExited} className={`notification-card notification-${entry.kind}`} aria-label="操作通知"
     onMouseEnter={() => { hovered.current = true; onPause(true) }} onMouseLeave={() => { hovered.current = false; onPause(focused.current) }}
     onFocusCapture={() => { focused.current = true; onPause(true) }} onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) { focused.current = false; onPause(hovered.current) } }}>
     <Icon className="notification-icon" size={18} aria-hidden="true" />
@@ -89,5 +137,5 @@ function NotificationCard({ entry, paused }: { entry: Notification; paused: Set<
     </div>
     <Button size="icon" aria-label="关闭通知" disabled={busy} onClick={() => notify.dismiss(entry.id)}><X size={15} /></Button>
     {entry.kind === 'loading' ? progress !== undefined && <div className="notification-progress" role="progressbar" aria-label="任务进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}><span style={{ width: `${progress}%` }} /></div> : entry.duration > 0 && <div className="notification-progress notification-countdown" aria-hidden="true"><span style={{ width: `${entry.remaining / entry.duration * 100}%` }} /></div>}
-  </article>
+  </NotificationFrame>
 }

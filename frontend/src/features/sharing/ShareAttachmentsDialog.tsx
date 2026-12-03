@@ -9,12 +9,20 @@ import { formatBytes } from '../../services/format'
 import { shares } from './api'
 import type { Selection } from './api'
 
-export function ShareAttachmentsDialog({ root, selected, onClose, onConfirm }: {
+type Props = {
  root: string
  selected: string[] | null
  onClose: () => void
  onConfirm: (files: Selection[], selected: string[]) => void
-}) {
+}
+
+export function ShareAttachmentsDialog({ open, ...props }: Props & { open: boolean }) {
+ return <Dialog.Root open={open} onOpenChange={value => { if (!value) props.onClose() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay share-attachments-overlay" /><DialogContent className="dialog-content share-dialog share-attachments-dialog" inert={!open}>
+  <ShareAttachmentsBody {...props} />
+ </DialogContent></Dialog.Portal></Dialog.Root>
+}
+
+function ShareAttachmentsBody({ root, selected, onClose, onConfirm }: Props) {
  const [draft, setDraft] = useState<string[] | null>(null)
  const analysis = useQuery({
   queryKey: ['share-attachments', root], gcTime: 0, refetchOnWindowFocus: false, retry: false,
@@ -26,7 +34,7 @@ export function ShareAttachmentsDialog({ root, selected, onClose, onConfirm }: {
  const files = analysis.data?.files ?? []
  // 新建时默认选中候选；重新打开时保留已确认的白名单，不自动公开新增引用。
  const chosen = files.filter(file => file.path === root || (draft ?? selected ?? files.map(item => item.path)).includes(file.path)).map(file => file.path)
- return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay share-attachments-overlay" /><DialogContent className="dialog-content share-dialog share-attachments-dialog">
+ return <>
   <Dialog.Title>选择附件</Dialog.Title>
   <Dialog.Description>选择随 Markdown 一起分享的本地文件。包含附件时使用快照。</Dialog.Description>
   <p className="share-attachment-root" title={root}>{root}</p>
@@ -38,5 +46,5 @@ export function ShareAttachmentsDialog({ root, selected, onClose, onConfirm }: {
   </>}
   <div className="dialog-actions"><Button onClick={onClose}>取消</Button><Button variant="primary" disabled={!analysis.data || analysis.isFetching || !!analysis.error} onClick={() => onConfirm(files, chosen)}>确认选择</Button></div>
   <Button className="dialog-close" size="icon" aria-label="关闭附件选择" onClick={onClose}><X size={16}/></Button>
- </DialogContent></Dialog.Portal></Dialog.Root>
+ </>
 }

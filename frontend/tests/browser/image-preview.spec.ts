@@ -115,11 +115,13 @@ test('图片失败可从原地址重试，成功清除错误，Ctrl点击仍打�
   expect(await read()).toEqual({ content: source, revision }); expect(writes).toEqual([])
 })
 
-test('外部和越界图片不触发放大或外部请求，原文与版本不变', async ({ page }) => {
+test('未加载外部图片与越界图片不触发放大或外部请求，原文与版本不变', async ({ page }) => {
   const external: string[] = []
   page.on('request', request => { if (!['http://127.0.0.1:5173', 'http://127.0.0.1:18081'].includes(new URL(request.url()).origin)) external.push(request.url()) })
   const { source, revision, read, writes } = await prepare(page, { extra: '![外部](https://evil.test/track.png)\n\n![越界](../../secret.png)\n\n' })
-  await expect(page.getByText('不支持外部图片地址，源码已保留。', { exact: true })).toBeVisible()
+  const placeholder = page.locator('.folio-preview-image').filter({ hasText: 'evil.test' })
+  await expect(placeholder.getByRole('button', { name: '加载', exact: true })).toBeVisible()
+  await expect(placeholder.locator('img')).toHaveCount(0)
   await expect(page.getByText('图片地址不可用，源码已保留。', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: /^放大图片：/ })).toHaveCount(1)
   expect(external).toEqual([])

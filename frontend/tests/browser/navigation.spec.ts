@@ -91,6 +91,8 @@ test('共用侧面板切换、关闭、限宽和记忆宽度，明暗桌面与�
   await expect(mobileLinks).toBeChecked()
   await mobileLinks.click()
   await expect(panel).not.toBeVisible()
+  await expect(page.locator('.workbench-more-menu')).toHaveCount(0)
+  await expect(more).toBeFocused()
   await more.click()
   await page.getByRole('menuitemcheckbox', { name: '历史', exact: true }).click()
   await expect(panel.getByRole('tab', { name: '历史', selected: true })).toBeVisible()
@@ -199,6 +201,9 @@ test('十万行抽象缩略图绘制有界，连续滚动只移动遮罩，编�
   await page.getByRole('combobox').fill(name)
   await page.getByRole('option').filter({ hasText: name }).click()
   await page.getByTitle('大纲', { exact: true }).click()
+  // 等面板展开动画结束，宽度稳定后再统计绘制次数。
+  await page.locator('.document-side-panel').evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
+  await page.waitForTimeout(250)
   const canvas = page.getByRole('slider', { name: '文本位置' })
   await expect(canvas).toHaveAttribute('data-rectangles', /\d+/)
   const count = Number(await canvas.getAttribute('data-rectangles'))
