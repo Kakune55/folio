@@ -6,6 +6,7 @@ import { useAppearance } from '../stores/appearance'
 import type { CSSProperties } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTabRestore } from '../features/tabs/useTabRestore'
+import { useTabMotion } from '../features/tabs/useTabMotion'
 import { TabMenu } from '../features/tabs/TabMenu'
 import type { CloseTabsAction } from '../features/tabs/TabMenu'
 import type { SearchTarget, SearchLocated } from '../features/search/location'
@@ -73,6 +74,7 @@ class EditorBoundary extends Component<{ children: ReactNode; retry: () => void 
 export default function Workbench({ onLogout, workspaceId, principal }: { onLogout: () => void; workspaceId: string; principal: Principal }) {
   useSyncExternalStore(workspace.subscribe, workspace.snapshot)
   const tabRestore = useTabRestore(workspaceId, principal.id)
+  const { tabsRef, markNewTab, removeWithMotion } = useTabMotion()
   const client = useQueryClient()
   const { activePath, sidebar, theme, open, toggleSidebar, setSidebar, setTheme } = useUI()
   const { width, fontSize } = useAppearance()
@@ -171,11 +173,12 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
       const metadata = await api.metadata(path)
       const file = isEditableViewer(metadata.viewer) ? await api.read(path) : undefined
       if (sequence !== requestSequence.current) return
+      if (!workspace.has(path)) markNewTab(path)
       workspace.add({ path, source: file?.content ?? '', revision: file?.revision ?? '', viewer: metadata.viewer, metadata, mode: hasRichMode(metadata.viewer) ? 'rich' : 'source' })
       open(path); if (window.matchMedia('(max-width: 767px)').matches) setSidebar(false)
     } catch (error) { if (sequence === requestSequence.current) notify.error(error instanceof Error ? error.message : '文件打开失败') }
     finally { if (sequence === requestSequence.current) setLoading(false) }
-  }, [open, setNotice, setLoading, setSidebar])
+  }, [open, setNotice, setLoading, setSidebar, markNewTab])
 
   const locateLink = (entry: LinkEntry) => {
     const id = ++searchSequence.current
@@ -280,7 +283,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
     if (!workspace.has(path) || workspace.get(path) !== session) return false
     if (!(await workspace.flush(path))) { setNotice('此文件尚未保存或仍有未完成操作，已保留标签页。请重试保存或先处理冲突。'); return false }
     if (!workspace.has(path) || workspace.get(path) !== session || session.path !== path) return false
-    if (workspace.remove(path)) {
+    if (removeWithMotion(path, () => workspace.remove(path))) {
       setSearchTarget((target) => target?.path === path ? undefined : target)
       if (useUI.getState().activePath === path) open(workspace.list().at(-1)?.path ?? '')
       if (focusAfter) requestAnimationFrame(() => (document.querySelector<HTMLButtonElement>('.tabs [role="tab"][aria-selected="true"]') ?? document.getElementById('explorer-toggle'))?.focus())
@@ -288,7 +291,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
     }
     setNotice('文件仍有未完成操作，已保留标签页。')
     return false
-  }, [open])
+  }, [open, removeWithMotion])
 
   const closeTabs = useCallback(async (action: CloseTabsAction, anchor: Session) => {
     if (closingTabsRef.current) return
@@ -414,6 +417,7 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
           try {
             unchanged()
             // 原路径已无版本可加载；只在成功另存且草稿未变时切换到副本。
+            if (!workspace.has(saved.path)) markNewTab(saved.path)
             workspace.add({ path: saved.path, source, revision: saved.revision, mode: session.mode })
             workspace.acceptRemote(path, source, session.revision)
             workspace.remove(path)
@@ -507,8 +511,8 @@ export default function Workbench({ onLogout, workspaceId, principal }: { onLogo
       <Explorer active={activePath} directory={directory} setDirectory={setDirectory} onOpen={(path) => void openFile(path)} onCreate={(kind, parent) => { setDirectory(parent); startCreate(kind, parent) }} onRename={operations.rename} onMove={operations.showMove} onDelete={operations.showDelete} onDropMove={operations.moveToDirectory} onNotice={onBlocked} disabled={uploading} />
       <div className="explorer-foot"><AccountControls principal={principal} /><p aria-label={`Folio 版本 ${import.meta.env.VITE_APP_VERSION}`} title="前端构建版本">Folio v{import.meta.env.VITE_APP_VERSION}</p></div>
     </ExplorerPanel>
-    <main className="main-pane"><div className="tabs-row"><Button id="explorer-toggle" size="icon" aria-label={sidebar ? '收起文件列表' : '展开文件列表'} aria-expanded={sidebar} onClick={toggleSidebar}><PanelLeft size={16} /></Button><div className="tabs" role={workspace.list().length ? 'tablist' : undefined} aria-label={workspace.list().length ? '打开的文件' : undefined}>
-      {workspace.list().map((session, index, files) => <TabMenu key={session.path} session={session} files={files} busy={closingTabs} onClose={(action, anchor) => { void closeTabs(action, anchor) }}><div className={`tab-container ${activePath === session.path ? 'active' : ''}`}><button id={`file-tab-${index}`} role="tab" aria-controls="document-panel" aria-describedby="file-tab-help" aria-selected={activePath === session.path} tabIndex={activePath === session.path ? 0 : -1} className={`tab ${activePath === session.path ? 'active' : ''}`} title={session.path} onClick={(event) => {
+    <main className="main-pane"><div className="tabs-row"><Button id="explorer-toggle" size="icon" aria-label={sidebar ? '收起文件列表' : '展开文件列表'} aria-expanded={sidebar} onClick={toggleSidebar}><PanelLeft size={16} /></Button><div ref={tabsRef} className="tabs" role={workspace.list().length ? 'tablist' : undefined} aria-label={workspace.list().length ? '打开的文件' : undefined}>
+      {workspace.list().map((session, index, files) => <TabMenu key={session.path} session={session} files={files} busy={closingTabs} onClose={(action, anchor) => { void closeTabs(action, anchor) }}><div data-tab-path={session.path} className={`tab-container ${activePath === session.path ? 'active' : ''}`}><button id={`file-tab-${index}`} role="tab" aria-controls="document-panel" aria-describedby="file-tab-help" aria-selected={activePath === session.path} tabIndex={activePath === session.path ? 0 : -1} className={`tab ${activePath === session.path ? 'active' : ''}`} title={session.path} onClick={(event) => {
         if (event.target instanceof Element && event.target.closest('.tab-close-target')) void closeFile(session)
         else void openFile(session.path)
       }} onKeyDown={(event) => {
