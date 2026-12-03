@@ -284,7 +284,9 @@ func TestUnifiedPatchesGeneratedByGNUDiff(t *testing.T) {
 			if err = os.WriteFile(newPath, []byte(after), 0600); err != nil {
 				t.Fatal(err)
 			}
-			raw, err := exec.Command(executable, "-u", "--label=a/note.txt", "--label=b/note.txt", oldPath, newPath).Output()
+			command := exec.Command(executable, "-u", "--label=a/note.txt", "--label=b/note.txt", oldPath, newPath)
+			command.Env = append(os.Environ(), "LC_ALL=C")
+			raw, err := command.Output()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 				t.Fatalf("diff 生成失败：%v", err)
