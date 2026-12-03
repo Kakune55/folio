@@ -904,3 +904,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .conflict-dialog .diff-view { margin-top: 4px; }
 .conflict-path { margin: 0; overflow-wrap: anywhere; font-family: var(--font-code); font-size: 12px; color: var(--muted-foreground); }
 .save-as-dialog .directory-picker-browser { height: auto; min-height: 96px; max-height: 240px; }
+/* iOS 主屏幕应用的屏幕圆角不一定反映在安全区左右值中，状态栏固定避让。 */
+@media (max-width: 767px) and (display-mode: standalone) {
+  .statusbar { padding-inline: max(28px, env(safe-area-inset-left)) max(28px, env(safe-area-inset-right)); }
+}
