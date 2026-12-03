@@ -74,7 +74,7 @@ func New(assets fs.FS, options Options) http.Handler {
 		}
 		static.ServeHTTP(w, r)
 	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		public := strings.HasPrefix(r.URL.Path, "/s/") || strings.HasPrefix(r.URL.Path, "/api/v1/public/")
 		if public {
@@ -92,4 +92,8 @@ func New(assets fs.FS, options Options) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+	if options.RateLimitBytes > 0 {
+		return limitTransfer(handler, options.RateLimitBytes)
+	}
+	return handler
 }

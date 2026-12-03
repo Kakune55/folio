@@ -116,7 +116,7 @@ func NewAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service) (*Acco
 	return a, nil
 }
 func (a *Accounts) options() Options {
-	return Options{MCPDownloads: a.downloads, Shares: a.shares, System: a, Auth: a.auth, SecureCookie: a.cfg.SecureCookie, Origin: a.cfg.Origin, WorkspaceFor: func(id int64) (string, error) {
+	return Options{MCPDownloads: a.downloads, Shares: a.shares, System: a, Auth: a.auth, SecureCookie: a.cfg.SecureCookie, Origin: a.cfg.Origin, RateLimitBytes: a.cfg.RateLimitBytes, WorkspaceFor: func(id int64) (string, error) {
 		entry, err := a.get(id)
 		if err != nil {
 			return "", err

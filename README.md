@@ -115,6 +115,7 @@ make run
 | `FOLIO_MAX_ATTACHMENT_BYTES` | `100 MiB`，其他附件上限 |
 | `FOLIO_MAX_IMAGE_PIXELS` | `3200 万`，图片像素上限 |
 | `FOLIO_MAX_INDEX_BYTES` | `5 MiB`，正文索引上限 |
+| `FOLIO_RATE_LIMIT_BYTES` | 未设置或为空时关闭；正整数，每个 HTTP 请求的请求体与响应体合计每秒字节数，允许突发一秒额度 |
 
 环境变量提供启动初值；管理员在线保存的文件／索引限制以 `app.db` 持久值为准，重启保留，索引上限变化自动重建。降低限额不会删除文件，但已有超限文本可能需恢复上限后才能编辑，仍可下载原件。
 

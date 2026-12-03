@@ -17,6 +17,7 @@ type Config struct {
 	StorageBackend                                    string
 	S3                                                storage.S3Options
 	IndexLimit                                        int64
+	RateLimitBytes                                    int64
 	TLSCert, TLSKey                                   string
 	Addr, Workspace, AppData, InitialPassword, Origin string
 	SecureCookie, DemoMode                            bool
@@ -31,6 +32,13 @@ func Load() (Config, error) {
 		return fallback
 	}
 	c := Config{Addr: get("FOLIO_ADDR", "127.0.0.1:8080"), Workspace: get("FOLIO_WORKSPACE", "./workspace"), AppData: get("FOLIO_APP_DATA", "./app-data"), Origin: os.Getenv("FOLIO_ORIGIN"), SecureCookie: true}
+	if raw := os.Getenv("FOLIO_RATE_LIMIT_BYTES"); raw != "" {
+		value, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || value < 1 {
+			return c, errors.New("FOLIO_RATE_LIMIT_BYTES 必须是正整数")
+		}
+		c.RateLimitBytes = value
+	}
 	c.StorageBackend = get("FOLIO_STORAGE_BACKEND", "local")
 	if c.StorageBackend != "local" && c.StorageBackend != "s3" {
 		return c, errors.New("FOLIO_STORAGE_BACKEND 必须为 local 或 s3")

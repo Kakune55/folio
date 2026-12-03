@@ -20,19 +20,20 @@ import (
 )
 
 type Options struct {
-	Events       *changeHub
-	Shares       *sharing.Service
-	System       *Accounts
-	OwnerID      int64
-	WorkspaceFor func(int64) (string, error)
-	UserUsage    func(int64) (storage.Usage, error)
-	WorkspaceID  string
-	Search       *search.Index
-	Auth         *auth.Service
-	Workspace    storage.Workspace
-	SecureCookie bool
-	Origin       string
-	MCPDownloads *mcpDownloads
+	Events         *changeHub
+	Shares         *sharing.Service
+	System         *Accounts
+	OwnerID        int64
+	WorkspaceFor   func(int64) (string, error)
+	UserUsage      func(int64) (storage.Usage, error)
+	WorkspaceID    string
+	Search         *search.Index
+	Auth           *auth.Service
+	Workspace      storage.Workspace
+	SecureCookie   bool
+	Origin         string
+	RateLimitBytes int64
+	MCPDownloads   *mcpDownloads
 }
 type api struct {
 	Options

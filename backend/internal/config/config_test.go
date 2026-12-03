@@ -61,6 +61,25 @@ func TestDemoModeEnvironment(t *testing.T) {
 	}
 }
 
+func TestRateLimitBytesEnvironment(t *testing.T) {
+	t.Setenv("FOLIO_WORKSPACE", filepath.Join(t.TempDir(), "workspace"))
+	t.Setenv("FOLIO_APP_DATA", filepath.Join(t.TempDir(), "data"))
+	for _, tc := range []struct {
+		raw  string
+		want int64
+	}{{"", 0}, {"1000", 1000}, {"0", -1}, {"-1", -1}, {"1.5", -1}, {"abc", -1}, {"9223372036854775808", -1}} {
+		t.Setenv("FOLIO_RATE_LIMIT_BYTES", tc.raw)
+		cfg, err := Load()
+		if tc.want < 0 {
+			if err == nil || err.Error() != "FOLIO_RATE_LIMIT_BYTES 必须是正整数" {
+				t.Fatalf("%q：应拒绝非法配置，得到 %v", tc.raw, err)
+			}
+		} else if err != nil || cfg.RateLimitBytes != tc.want {
+			t.Fatalf("%q：限速配置 = %d，错误 = %v", tc.raw, cfg.RateLimitBytes, err)
+		}
+	}
+}
+
 func TestS3ConfigurationDoesNotCreateLocalWorkspace(t *testing.T) {
 	base := t.TempDir()
 	workspace := filepath.Join(base, "unused-workspace")
