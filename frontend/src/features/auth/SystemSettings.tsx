@@ -63,7 +63,7 @@ export function SystemSettings({ principal }: { principal: Principal }) {
           const trafficBytes = Number(trafficQuota) * trafficUnit
           if (!reset && (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > 2 ** 50)) throw new Error('请输入有效配额（0–1024 TB）')
           if (!reset && (!Number.isSafeInteger(trafficBytes) || trafficBytes < 0 || trafficBytes > 2 ** 50)) throw new Error('请输入有效配额（0–1024 TB）')
-          if ((reset || editing === 'new') && (new TextEncoder().encode(password).length < 8 || new TextEncoder().encode(password).length > 1024)) throw new Error('密码须为 8–1024 字节')
+          if ((reset || editing === 'new') && (new TextEncoder().encode(password).length < 8 || new TextEncoder().encode(password).length > 1024)) throw new Error(new TextEncoder().encode(password).length < 8 ? '密码至少 8 位' : '密码过长')
           if (reset) await api.resetUserPassword(reset.id, password)
           else await api.saveUser(editing === 'new' ? 0 : editing!.id, { username, enabled, quota: bytes, trafficQuota: trafficBytes, password: editing === 'new' ? password : '' })
           notify.success(reset ? '密码已重置，旧会话已撤销。' : editing === 'new' ? '用户已创建。' : '用户已更新。')
@@ -95,7 +95,7 @@ export function SystemSettings({ principal }: { principal: Principal }) {
             </Dialog.Root>}
           </div>
         </>}
-        {(reset || editing === 'new') && <><label htmlFor="user-password">{reset ? '新密码' : '初始密码'}</label><input id="user-password" type="password" autoComplete="new-password" required maxLength={1024} value={password} onChange={(e) => setPassword(e.target.value)} /><small>至少 8 字节，最多 1024 字节</small></>}
+        {(reset || editing === 'new') && <><label htmlFor="user-password">{reset ? '新密码' : '初始密码'}</label><input id="user-password" type="password" autoComplete="new-password" required maxLength={1024} value={password} onChange={(e) => setPassword(e.target.value)} /></>}
         {error && <p className="form-error" role="alert">{error}</p>}<div className="user-form-actions"><Button variant="outline" type="button" disabled={busy} onClick={close}>取消</Button><Button variant="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : reset ? '重置密码' : editing === 'new' ? '创建' : '保存'}</Button></div>
       </form><Dialog.Close asChild><Button className="dialog-close" size="icon" aria-label="关闭用户表单" disabled={busy}><X size={17} /></Button></Dialog.Close>
     </DialogContent></Dialog.Portal></Dialog.Root>
