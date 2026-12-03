@@ -6,6 +6,8 @@ import { useUI } from '../../stores/ui'
 
 type SavedTabs = { version: 1; paths: string[]; activePath: string }
 const validPath = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !value.includes('\\') && ![...value].some(char => char.charCodeAt(0) < 32) && value.split('/').every(part => part !== '' && part !== '.' && part !== '..')
+const tabsKey = (userId: number, workspaceId: string) => `folio.tabs.v1:${userId}:${workspaceId}`
+export function clearSavedTabs(userId: number, workspaceId: string) { localStorage.removeItem(tabsKey(userId, workspaceId)) }
 
 export function parseTabs(raw: string | null): SavedTabs {
   if (raw === null) return { version: 1, paths: [], activePath: '' }
@@ -19,13 +21,13 @@ export function useTabRestore(workspaceId: string, userId: number) {
   const [attempt, setAttempt] = useState(0)
   const [forget, setForget] = useState(false)
   useEffect(() => {
-    const key = `folio.tabs.v1:${userId}:${workspaceId}`
+    const key = tabsKey(userId, workspaceId)
     const controller = new AbortController()
     let cancelled = false, ready = false, failed: string[] = [], lastSaved = ''
     let saved: SavedTabs
     let interacted = false
     const persist = () => {
-      if (!ready || cancelled) return
+      if (!ready || cancelled || workspace.isErased()) return
       // 手动打开成功后即解除待恢复标记，之后关闭不能让旧失败路径复活。
       failed = failed.filter(path => !workspace.has(path))
       const paths = [...workspace.list().map(session => session.path), ...failed]

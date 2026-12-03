@@ -108,7 +108,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer handler.Close()
+	defer func() {
+		if err := handler.Close(); err != nil {
+			log.Printf("关闭工作区失败：%v", err)
+		}
+	}()
 	server := &http.Server{Addr: cfg.Addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 120 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	server.RegisterOnShutdown(handler.StopEvents)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -1,5 +1,5 @@
 import { resolveFileLink } from '../../editors/bridge'
-import { fileURL } from '../../services/api'
+import { ApiError, exportImageURL } from '../../services/api'
 import { apiFetch } from '../../services/connectivity'
 
 export const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
@@ -9,7 +9,11 @@ export type ImageLoader = (path: string, limit: number) => Promise<Blob | undefi
 
 // 使用与预览相同的认证位图接口；不跟随重定向，也不在浏览器中读入超限响应。
 export const loadExportImage: ImageLoader = async (path, limit) => {
-  const response = await apiFetch(fileURL(path, true), { redirect: 'error', signal: AbortSignal.timeout(10000) })
+  const response = await apiFetch(exportImageURL(path), { redirect: 'error', signal: AbortSignal.timeout(10000) })
+  if (response.status === 429) {
+    const body = await response.json()
+    throw new ApiError(429, body.error.code, body.error.message)
+  }
   const type = response.headers.get('Content-Type')?.split(';', 1)[0] ?? ''
   if (!response.ok || !imageTypes.has(type) || Number(response.headers.get('Content-Length')) > limit) {
     await response.body?.cancel()
@@ -48,6 +52,9 @@ export function exportImageEmbedder(documentPath: string, load: ImageLoader) {
       }
       const image = cache.get(path)
       if (image && image.size <= remaining) { remaining -= image.size; return image.url }
-    } catch { /* 无法嵌入时由导出文档统一提示，保留原地址。 */ }
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'traffic_exceeded') throw error
+      // 无法嵌入时由导出文档统一提示，保留原地址。
+    }
   }
 }

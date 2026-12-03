@@ -65,7 +65,7 @@ export class RemoteNotices {
       this.sessions.setMetadata(path, metadata)
     }
     this.entries.set(path, { session, path, before, remote, source,
-      deadline: previous?.deadline === null || session.dirty ? null : Date.now() + 10_000,
+      deadline: previous?.deadline === null || session.dirty ? null : Date.now() + 30_000,
       busy: false, error: '', inserted: diff.inserted, deleted: diff.deleted, limited: diff.limited })
     this.emit()
   }

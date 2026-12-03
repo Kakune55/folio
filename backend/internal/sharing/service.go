@@ -205,6 +205,19 @@ func (s *Service) load(id string) (*Record, error) {
 	}
 	return &r, nil
 }
+
+// TrafficOwner 只查询计费所需的账号，不打开工作区或解码分享清单。
+func (s *Service) TrafficOwner(id string) (owner, quota int64, err error) {
+	if !validShareID(id) {
+		return 0, 0, problem(404, "分享不存在或已失效")
+	}
+	err = s.db.QueryRow(`SELECT s.owner, CASE WHEN a.enabled THEN a.traffic_quota ELSE 0 END
+ FROM shares s JOIN account a ON a.id=s.owner WHERE s.id=?`, id).Scan(&owner, &quota)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = problem(404, "分享不存在或已失效")
+	}
+	return
+}
 func (s *Service) save(r *Record) error {
 	raw, err := json.Marshal(r)
 	if err != nil {

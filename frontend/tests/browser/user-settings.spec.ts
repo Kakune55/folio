@@ -1,7 +1,107 @@
 import { test, expect } from '@playwright/test'
+import type { Page, Playwright } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { mkdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
+import { setTimeout as wait } from 'node:timers/promises'
+import type { StorageDetails } from '../../src/services/api'
+
+test('数据设置原生下载 ZIP；抹除需验证、可取消且不删除账号', async ({ page }) => {
+  test.setTimeout(100_000)
+  const adminPassword = 'folio-browser-test-password-2026'
+  const username = `data-${Date.now()}`, password = 'folio-data-test-password'
+  const admin = await page.request.post('/api/v1/auth/login', { data: { username: 'admin', password: adminPassword } })
+  expect(admin.ok()).toBeTruthy()
+  const created = await page.request.post('/api/v1/admin/users', { headers: { 'X-CSRF-Token': (await admin.json()).csrfToken }, data: { username, password, enabled: true, quota: 1 << 20, trafficQuota: 0 } })
+  expect(created.status()).toBe(201)
+  const login = async () => {
+    await page.getByLabel('账号', { exact: true }).fill(username)
+    await page.getByLabel('密码', { exact: true }).fill(password)
+    await page.getByRole('button', { name: '进入工作区' }).click()
+    await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
+  }
+  await page.context().clearCookies()
+  await page.goto('/')
+  await login()
+  const principal = await (await page.request.get('/api/v1/auth/me')).json()
+  const headers = { 'X-CSRF-Token': principal.csrfToken }
+  const file = await page.request.post('/api/v1/files', { headers, data: { path: 'archive.md', content: 'raw\r\nbytes\r\n' } })
+  expect(file.status()).toBe(201)
+  await page.goto('/user-setting?tab=data')
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '导出工作区' }).click()])
+  expect(download.suggestedFilename()).toMatch(new RegExp(`^folio-${username}-\\d{8}\\.zip$`))
+  const zipPath = await download.path()
+  expect(zipPath).toBeTruthy()
+  const unzipped = execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); sys.stdout.buffer.write(z.read("archive.md"))', zipPath!])
+  expect(unzipped.toString()).toBe('raw\r\nbytes\r\n')
+
+  const tabKey = `folio.tabs.v1:${principal.id}:${principal.workspaceId}`
+  await page.evaluate(async ({ scope, tabKey }) => {
+    localStorage.setItem(tabKey, JSON.stringify({ version: 1, paths: ['archive.md'], activePath: 'archive.md' }))
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('folio-recovery', 1)
+      request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error)
+    })
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('drafts', 'readwrite')
+      tx.objectStore('drafts').put({ id: 'erase-draft', scope })
+      tx.objectStore('drafts').put({ id: 'other-draft', scope: 'other-user' })
+      tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error)
+    })
+    db.close()
+  }, { scope: principal.workspaceId, tabKey })
+
+  await page.clock.install()
+  const trigger = page.getByRole('button', { name: '抹除账号数据' })
+  const dialog = page.getByRole('dialog', { name: '抹除账号数据？' })
+  const confirm = () => dialog.getByRole('button', { name: '抹除', exact: true }).click()
+  await trigger.click()
+  await dialog.getByLabel('当前密码').fill('wrong-password')
+  await confirm()
+  await expect(dialog.getByRole('alert')).toHaveText('当前密码不正确')
+  await dialog.getByLabel('当前密码').fill(password)
+  await confirm()
+  await expect(dialog.getByRole('button', { name: /^抹除（\d+s）$/ })).toBeDisabled()
+  await page.clock.fastForward(1000)
+  await expect(dialog.getByRole('button', { name: /^抹除（5\ds）$/ })).toBeVisible()
+  await page.mouse.click(4, 4)
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await page.clock.fastForward(60_000)
+  await expect(dialog).toBeHidden()
+  const tree = async () => (await (await page.request.get('/api/v1/workspace/tree')).json()).entries
+  expect(await tree()).toEqual([expect.objectContaining({ path: 'archive.md' })])
+
+  await trigger.click()
+  await dialog.getByLabel('当前密码').fill(password)
+  await confirm()
+  await expect(dialog.getByRole('button', { name: /^抹除（\d+s）$/ })).toBeDisabled()
+  // 浏览器时钟快进不会推进 Go 时钟；延迟转发，不替换真实鉴权或抹除响应。
+  const serverReady = Date.now() + 60_000
+  await page.route('**/api/v1/user/erase', async route => { await wait(Math.max(0, serverReady - Date.now())); await route.continue() })
+  const erased = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/user/erase', { timeout: 70_000 })
+  await page.clock.fastForward(60_000)
+  expect((await erased).status()).toBe(204)
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
+  expect(await tree()).toEqual([])
+  expect(await page.evaluate(key => localStorage.getItem(key)?.includes('archive.md') ?? false, tabKey)).toBe(false)
+  const draftKeys = await page.evaluate(() => new Promise<IDBValidKey[]>((resolve, reject) => {
+    const request = indexedDB.open('folio-recovery', 1)
+    request.onsuccess = () => {
+      const query = request.result.transaction('drafts').objectStore('drafts').getAllKeys()
+      query.onsuccess = () => { request.result.close(); resolve(query.result) }
+      query.onerror = () => reject(query.error)
+    }
+    request.onerror = () => reject(request.error)
+  }))
+  expect(draftKeys).toEqual(['other-draft'])
+  await page.context().clearCookies()
+  await page.goto('/')
+  await login()
+  expect(await tree()).toEqual([])
+})
 
 test('工作区左下角显示构建版本，手机文件抽屉保留版本标识', async ({ page }) => {
   const { version } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string }
@@ -121,7 +221,7 @@ test('八字节密码可创建、重置与自助改密，七字节不提交', as
   page.on('request', request => { if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/admin/users') postRequests.push(request.postData() ?? '') })
   await password.fill('1234567')
   await page.getByRole('button', { name: '创建', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('8–1024 字节')
+  await expect(page.getByRole('alert')).toContainText('密码至少 8 位')
   expect(postRequests).toHaveLength(0)
   await password.fill('12345678')
   await page.getByRole('button', { name: '创建', exact: true }).click()
@@ -141,7 +241,7 @@ test('八字节密码可创建、重置与自助改密，七字节不提交', as
     await member.getByLabel('新密码', { exact: true }).fill('1234567')
     await member.getByLabel('确认新密码', { exact: true }).fill('1234567')
     await member.getByRole('button', { name: '修改密码', exact: true }).click()
-    await expect(member.getByRole('alert')).toContainText('8–1024 字节')
+    await expect(member.getByRole('alert')).toContainText('密码至少 8 位')
     await member.getByLabel('新密码', { exact: true }).fill('abcdefgh')
     await member.getByLabel('确认新密码', { exact: true }).fill('abcdefgh')
     await member.getByRole('button', { name: '修改密码', exact: true }).click()
@@ -156,7 +256,7 @@ test('八字节密码可创建、重置与自助改密，七字节不提交', as
   const resetPassword = page.getByLabel('新密码', { exact: true })
   await resetPassword.fill('7654321')
   await page.getByRole('button', { name: '重置密码', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('8–1024 字节')
+  await expect(page.getByRole('alert')).toContainText('密码至少 8 位')
   await resetPassword.fill('76543210')
   await page.getByRole('button', { name: '重置密码', exact: true }).click()
   await expect(page.getByText('密码已重置，旧会话已撤销。')).toBeVisible()
@@ -233,22 +333,60 @@ test('令牌有效期常用档位、自定义边界及明暗手机表单', async
   }
 })
 
-test('用户设置、令牌实际访问与撤销、存储构成和明暗手机布局', async ({ page, playwright }) => {
+const storageArtifacts = fileURLToPath(new URL('../../../artifacts/user-settings/', import.meta.url))
+
+test('用户设置、令牌实际访问与撤销、存储构成和明暗手机布局', async ({ page, browser, playwright, baseURL }) => {
+  const password = 'folio-browser-test-password-2026'
+  expect((await page.request.post('/api/v1/auth/login', { data: { username: 'admin', password } })).status()).toBe(200)
+  const admin = await (await page.request.get('/api/v1/auth/me')).json()
+  const username = `storage-${Date.now()}`
+  const quota = 4 * 1024 * 1024
+  const account = await page.request.post('/api/v1/admin/users', { headers: { 'X-CSRF-Token': admin.csrfToken }, data: { username, password, enabled: true, quota } })
+  expect(account.status()).toBe(201)
+  const context = await browser.newContext({ baseURL, reducedMotion: 'reduce' })
+  try {
+    const member = await context.newPage()
+    await checkStorageSettings(member, username, password, quota, playwright)
+  } finally {
+    await context.close()
+  }
+
   await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/user-setting')
+  await page.getByRole('link', { name: '系统设置', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '系统设置', exact: true })).toBeVisible()
+  await expect(page.locator('.settings-header-links')).toHaveText('用户设置admin')
+  await expect(page.locator('.settings-header-links a')).toHaveCount(1)
+  await page.screenshot({ path: `${storageArtifacts}/系统设置顶栏.png`, fullPage: true })
+  await page.getByRole('link', { name: '用户设置', exact: true }).click()
+  await expect(page.locator('.settings-header-links')).toHaveText('系统设置admin')
+  await expect(page.getByRole('heading', { name: '用户设置', exact: true })).toBeVisible()
+})
+
+async function checkStorageSettings(page: Page, username: string, password: string, quota: number, playwright: Playwright) {
   await page.goto('/')
-  await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
+  await page.getByLabel('账号', { exact: true }).fill(username)
+  await page.getByLabel('密码', { exact: true }).fill(password)
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
   const principal = await (await page.request.get('/api/v1/auth/me')).json()
   const headers = { 'X-CSRF-Token': principal.csrfToken }
-  const previousQuota = (await (await page.request.get('/api/v1/workspace/usage')).json()).quota
-  const filename = `令牌验证-${Date.now()}.txt`
-  expect((await page.request.post('/api/v1/files', { headers, data: { path: filename, content: '令牌测试正文' } })).status()).toBe(201)
+  const filename = '令牌验证.txt', tokenContent = '令牌测试正文'
+  const waitForIndex = () => expect.poll(async () => (await (await page.request.get('/api/v1/search/status')).json()).indexing).toBe(false)
+  await waitForIndex()
+  const initial = await readStorageDetails(page)
+  expect(initial.quota).toBe(quota)
+  expect(initial.used).toBeGreaterThan(0)
+  expect(Object.fromEntries(initial.categories.map(({ key, bytes }) => [key, bytes]))).toEqual({
+    documents: 0, images: 0, media: 0, other: 0, trash: 0, shares: 0, index: initial.used, history: 0,
+  })
+  expect((await page.request.post('/api/v1/files', { headers, data: { path: filename, content: tokenContent } })).status()).toBe(201)
   await page.getByRole('button', { name: '账号', exact: true }).click()
   await page.getByRole('menuitem', { name: '用户设置…', exact: true }).click()
   await expect(page).toHaveURL(/\/user-setting$/)
   await expect(page.getByRole('heading', { name: '账号', exact: true })).toBeVisible()
-  await expect(page.getByRole('link', { name: '系统设置', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: '系统设置', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '应用', exact: true }).click()
   await page.getByLabel('令牌名称', { exact: true }).fill('只读归档应用')
   await page.getByRole('button', { name: '生成令牌', exact: true }).click()
@@ -259,7 +397,7 @@ test('用户设置、令牌实际访问与撤销、存储构成和明暗手机�
   try {
     const response = await remote.get(`/api/v1/files/content?path=${encodeURIComponent(filename)}`)
     expect(response.status()).toBe(200)
-    expect((await response.json()).content).toBe('令牌测试正文')
+    expect((await response.json()).content).toBe(tokenContent)
     expect((await remote.post('/api/v1/files', { data: { path: 'denied.txt', content: 'bad' } })).status()).toBe(403)
     expect((await remote.get('/api/v1/user/tokens')).status()).toBe(403)
     await page.getByRole('button', { name: '我已保存', exact: true }).click()
@@ -267,28 +405,45 @@ test('用户设置、令牌实际访问与撤销、存储构成和明暗手机�
     await page.reload()
     await expect(page.getByText('只读归档应用', { exact: true })).toBeVisible()
     await expect(page.getByLabel('Access Token', { exact: true })).toHaveCount(0)
-    // 隔离服务中的真实分类样本，便于检查分段比例。
-    expect((await page.request.post('/api/v1/files', { headers, data: { path: `文档样本-${Date.now()}.txt`, content: 'a'.repeat(256 * 1024) } })).status()).toBe(201)
-    const trashName = `回收样本-${Date.now()}.txt`
-    const trashFile = await (await page.request.post('/api/v1/files', { headers, data: { path: trashName, content: 'b'.repeat(64 * 1024) } })).json()
-    expect((await page.request.delete(`/api/v1/entries?path=${encodeURIComponent(trashName)}`, { headers: { ...headers, 'If-Match': `"${trashFile.revision}"` } })).status()).toBe(200)
+    // 写入各分类的真实样本，并保留一份不计配额的历史快照。
+    const documentName = '文档样本.txt', oldDocument = '旧文档', document = 'a'.repeat(256 * 1024)
+    const created = await page.request.post('/api/v1/files', { headers, data: { path: documentName, content: oldDocument } })
+    expect(created.status()).toBe(201)
+    expect((await page.request.put(`/api/v1/files/content?path=${encodeURIComponent(documentName)}`, { headers: { ...headers, 'If-Match': created.headers().etag }, data: { content: document } })).status()).toBe(200)
+    const trashName = '回收样本.txt', trashContent = 'b'.repeat(64 * 1024)
+    const trashFile = await page.request.post('/api/v1/files', { headers, data: { path: trashName, content: trashContent } })
+    expect(trashFile.status()).toBe(201)
+    expect((await page.request.delete(`/api/v1/entries?path=${encodeURIComponent(trashName)}`, { headers: { ...headers, 'If-Match': trashFile.headers().etag } })).status()).toBe(200)
     const image = await readFile(fileURLToPath(new URL('../fixtures/preview.png', import.meta.url)))
-    for (const [name, buffer] of [[`图片样本-${Date.now()}.png`, image], [`其他样本-${Date.now()}.bin`, Buffer.alloc(128 * 1024)] ] as const) {
+    const other = Buffer.alloc(128 * 1024)
+    for (const [name, buffer] of [['图片样本.png', image], ['其他样本.bin', other]] as const) {
       expect((await page.request.post('/api/v1/uploads?directory=', { headers, multipart: { file: { name, mimeType: 'application/octet-stream', buffer } } })).status()).toBe(201)
     }
     const selection = await (await page.request.post('/api/v1/shares/analyze', { headers, data: { root: filename, include: false } })).json()
     expect((await page.request.post('/api/v1/shares', { headers, data: { root: filename, title: '存储样本', mode: 'snapshot', files: selection.files.map((f: { path: string; revision: string }) => ({ path: f.path, revision: f.revision })), expiresAt: 0, maxVisits: 0, disabled: false } })).status()).toBe(201)
-    expect((await page.request.patch(`/api/v1/admin/users/${principal.id}`, { headers, data: { username: principal.username, enabled: true, quota: 1024 * 1024, password: '' } })).status()).toBe(200)
-    const output = fileURLToPath(new URL('../../../artifacts/user-settings/', import.meta.url))
-    await mkdir(output, { recursive: true })
+    // 等待搜索库停止写入，再对比两个独立请求的计费用量。
+    await waitForIndex()
+    await mkdir(storageArtifacts, { recursive: true })
     for (const tab of ['应用', '存储', '账号']) {
       await page.getByRole('button', { name: tab, exact: true }).click()
       if (tab === '存储') {
-        await expect(page.getByRole('img', { name: /^存储构成/ })).toBeVisible()
-        const details = await (await page.request.get('/api/v1/workspace/storage')).json()
-        const usage = await (await page.request.get('/api/v1/workspace/usage')).json()
-        expect(details.used).toBe(usage.used)
-        expect(details.categories.reduce((n: number, c: { bytes: number }) => n + c.bytes, 0)).toBe(details.used)
+        const chart = page.getByRole('img', { name: /^存储构成/ })
+        await expect(chart).toBeVisible()
+        await expect(chart).not.toHaveAccessibleName(/历史快照/)
+        await expect(page.getByText('历史快照', { exact: true })).toBeVisible()
+        const details = await readStorageDetails(page)
+        const usage = await page.request.get('/api/v1/workspace/usage')
+        expect(usage.status()).toBe(200)
+        expect(await usage.json()).toMatchObject({ used: details.used, quota, traffic: { quota: 0 } })
+        expect(details.quota).toBe(quota)
+        const categories = Object.fromEntries(details.categories.map(({ key, bytes }) => [key, bytes]))
+        expect(categories).toEqual({
+          documents: Buffer.byteLength(document) + Buffer.byteLength(tokenContent), images: image.length,
+          media: 0, other: other.length, trash: Buffer.byteLength(trashContent), shares: Buffer.byteLength(tokenContent),
+          index: expect.any(Number), history: Buffer.byteLength(oldDocument),
+        })
+        expect(categories.index).toBeGreaterThan(0)
+        expect(details.categories.filter(c => c.key !== 'history').reduce((sum, c) => sum + c.bytes, 0)).toBe(details.used)
       }
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 })
@@ -296,7 +451,7 @@ test('用户设置、令牌实际访问与撤销、存储构成和明暗手机�
           await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme)
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
           expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
-          if (width !== 1024) await page.screenshot({ path: `${output}/${tab}-${width}-${theme}.png`, fullPage: true })
+          if (width !== 1024) await page.screenshot({ path: `${storageArtifacts}/${tab}-${width}-${theme}.png`, fullPage: true })
         }
       }
     }
@@ -314,16 +469,13 @@ test('用户设置、令牌实际访问与撤销、存储构成和明暗手机�
     await page.getByRole('button', { name: '确认删除', exact: true }).click()
     await expect(page.getByText('只读归档应用', { exact: true })).toHaveCount(0)
     expect((await remote.get('/api/v1/workspace/tree')).status()).toBe(401)
-    await page.getByRole('link', { name: '系统设置', exact: true }).click()
-    await expect(page.getByRole('heading', { name: '系统设置', exact: true })).toBeVisible()
-    await expect(page.locator('.settings-header-links')).toHaveText('用户设置admin')
-    await expect(page.locator('.settings-header-links a')).toHaveCount(1)
-    await page.screenshot({ path: `${output}/系统设置顶栏.png`, fullPage: true })
-    await page.getByRole('link', { name: '用户设置', exact: true }).click()
-    await expect(page.locator('.settings-header-links')).toHaveText('系统设置admin')
-    await expect(page.getByRole('heading', { name: '用户设置', exact: true })).toBeVisible()
   } finally {
-    await page.request.patch(`/api/v1/admin/users/${principal.id}`, { headers, data: { username: principal.username, enabled: true, quota: previousQuota, password: '' } })
     await remote.dispose()
   }
-})
+}
+
+async function readStorageDetails(page: Page): Promise<StorageDetails> {
+  const response = await page.request.get('/api/v1/workspace/storage')
+  expect(response.status()).toBe(200)
+  return response.json()
+}

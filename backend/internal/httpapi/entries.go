@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"folio/internal/storage"
 )
 
 func precondition(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -59,7 +61,22 @@ func (a *api) registerEntries(mux *http.ServeMux) {
 			storageError(w, err)
 			return
 		}
-		writeJSON(w, 200, usage)
+		meter := a.trafficMeter()
+		if meter == nil {
+			writeJSON(w, 200, usage)
+			return
+		}
+		transfer := r.Context().Value(trafficRequestKey{}).(*trafficRequest)
+		traffic, err := meter.usage(transfer.accountID, transfer.quota, meter.now())
+		if err != nil {
+			problem := trafficProblem(0, err)
+			writeError(w, problem.status, problem.code, problem.message, nil)
+			return
+		}
+		writeJSON(w, 200, struct {
+			storage.Usage
+			Traffic trafficUsage `json:"traffic"`
+		}{usage, traffic})
 	}))
 
 	mux.HandleFunc("GET /api/v1/entries/revision", a.protect(func(w http.ResponseWriter, r *http.Request) {

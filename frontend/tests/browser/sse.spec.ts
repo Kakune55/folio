@@ -82,7 +82,9 @@ test('Agent 更新即时加载、黄绿标记与删除红三角、接受清除�
     expect(writes).toEqual([])
     const disk = await (await agent.get(url)).json()
     await page.context().setOffline(true)
-    await expect(page.getByText(/实时通知.*(?:断开|暂停)/)).toBeVisible()
+    // 离线只显示统一的离线横幅，不重复提示实时通知断开。
+    await expect(page.getByText('离线，无法连接服务器', { exact: true })).toBeVisible()
+    await expect(page.getByText(/实时通知.*(?:断开|暂停)/)).toHaveCount(0)
     expect((await agent.put(url, { headers: { 'If-Match': `"${disk.revision}"` }, data: { content: next + '离线期间的新内容\n' } })).status()).toBe(200)
     await page.context().setOffline(false)
     await expect(editor).toContainText('离线期间的新内容', { timeout: 6000 })
@@ -145,7 +147,7 @@ test('干净正文即时显示原生差异标记，右下通知仅提供来源�
     await expect(notice.getByLabel('差异：新增 2 行，删除 1 行', { exact: true })).toBeVisible()
     await expect(notice.locator('.remote-inserted')).toHaveText('+2')
     await expect(notice.locator('.remote-deleted')).toHaveText('-1')
-    await expect(notice.getByRole('button', { name: '接受（10s）', exact: true })).toBeVisible()
+    await expect(notice.getByRole('button', { name: '接受（30s）', exact: true })).toBeVisible()
     await expect(notice.getByRole('button', { name: '等待', exact: true })).toBeVisible()
     await expect(notice.getByRole('button', { name: '回滚', exact: true })).toBeVisible()
     const box = await notice.boundingBox()
@@ -153,7 +155,7 @@ test('干净正文即时显示原生差异标记，右下通知仅提供来源�
     expect(box).not.toBeNull()
     expect(box!.x + box!.width / 2).toBeGreaterThan(viewport.width / 2)
     expect(box!.y + box!.height / 2).toBeGreaterThan(viewport.height / 2)
-    await expect(notice.getByRole('button')).toHaveText(['接受（10s）', '等待', '回滚'])
+    await expect(notice.getByRole('button')).toHaveText(['接受（30s）', '等待', '回滚'])
     await expect(notice.getByRole('button', { name: /Diff/i })).toHaveCount(0)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     const diskBeforeAccept = await (await agent.get(url)).json()
@@ -169,7 +171,7 @@ test('干净正文即时显示原生差异标记，右下通知仅提供来源�
   } finally { await agent.dispose() }
 })
 
-test('同文件通知合并并从最新变化重计 10 秒，自动接受清除通知和标记但不写磁盘', async ({ page, playwright }) => {
+test('同文件通知合并并从最新变化重计 30 秒，自动接受清除通知和标记但不写磁盘', async ({ page, playwright }) => {
   await page.clock.setFixedTime(new Date())
   const { agent, url, revision } = await prepare(page, playwright, '首轮之前\n')
   try {
@@ -180,19 +182,19 @@ test('同文件通知合并并从最新变化重计 10 秒，自动接受清除�
     expect(first.status()).toBe(200)
     await expect(editor).toContainText('第一轮更新', { timeout: 4000 })
     const notice = page.locator('.remote-notice')
-    await expect(notice.getByRole('button', { name: '接受（10s）', exact: true })).toBeVisible()
+    await expect(notice.getByRole('button', { name: '接受（30s）', exact: true })).toBeVisible()
     await advanceNoticeTime(page, 6000)
-    await expect(notice.getByRole('button', { name: '接受（4s）', exact: true })).toBeVisible()
+    await expect(notice.getByRole('button', { name: '接受（24s）', exact: true })).toBeVisible()
     const second = await agent.put(url, { headers: { 'If-Match': `"${(await first.json()).revision}"` }, data: { content: '第二轮更新\n合并新增行\n' } })
     expect(second.status()).toBe(200)
     const secondRevision = (await second.json()).revision
     await expect(editor).toContainText('合并新增行', { timeout: 4000 })
     await expect(notice).toHaveCount(1)
-    await expect(notice.getByRole('button', { name: '接受（10s）', exact: true })).toBeVisible()
+    await expect(notice.getByRole('button', { name: '接受（30s）', exact: true })).toBeVisible()
     await expect(notice.getByLabel('差异：新增 2 行，删除 1 行', { exact: true })).toBeVisible()
     await advanceNoticeTime(page, 5000)
-    await expect(notice.getByRole('button', { name: '接受（5s）', exact: true })).toBeVisible()
-    await advanceNoticeTime(page, 4000)
+    await expect(notice.getByRole('button', { name: '接受（25s）', exact: true })).toBeVisible()
+    await advanceNoticeTime(page, 24000)
     await expect(notice.getByRole('button', { name: '接受（1s）', exact: true })).toBeVisible()
     await expect(page.locator('.external-gutter-mark.external-modified')).toHaveCount(1)
     await advanceNoticeTime(page, 1000)
@@ -353,7 +355,7 @@ test('接收更新读取期间继续输入，拒绝迟到正文覆盖', async ({
 
 for (const mode of ['source', 'rich'] as const) {
   for (const decision of ['wait', 'automatic'] as const) {
-    test(`${mode === 'source' ? '源码' : '实时预览'}标记和展开详情${decision === 'wait' ? '等待 20 秒后保留，接受立即清除' : '随 10 秒自动接受清除'}`, async ({ page, playwright }) => {
+    test(`${mode === 'source' ? '源码' : '实时预览'}标记和展开详情${decision === 'wait' ? '等待 20 秒后保留，接受立即清除' : '随 30 秒自动接受清除'}`, async ({ page, playwright }) => {
       await page.clock.setFixedTime(new Date())
       const before = mode === 'source' ? '首行\n旧正文\n末行\n' : '# 标题\n\n旧正文\n\n末段\n'
       const after = before.replace('旧正文', '远程新正文')
@@ -374,7 +376,7 @@ for (const mode of ['source', 'rich'] as const) {
         if (decision === 'wait') await notice.getByRole('button', { name: '等待', exact: true }).click()
         await modified.click()
         await expect(peek).toBeVisible()
-        await advanceNoticeTime(page, decision === 'wait' ? 20000 : 9000)
+        await advanceNoticeTime(page, decision === 'wait' ? 40000 : 29000)
         await expect(notice.getByRole('button', { name: decision === 'wait' ? '接受' : '接受（1s）', exact: true })).toBeVisible()
         await expect(modified).toHaveCount(1)
         await expect(peek).toBeVisible()
@@ -494,10 +496,12 @@ for (const mode of ['source', 'rich'] as const) {
           await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme)
           await expect(peek).toBeVisible()
           if (mode === 'source') {
-            const line = await editor.locator('.cm-line').filter({ hasText: '共同中行' }).boundingBox()
-            const number = await page.locator('.cm-lineNumbers .cm-gutterElement').filter({ hasText: /^3$/ }).boundingBox()
-            expect(line).not.toBeNull(); expect(number).not.toBeNull()
-            expect(Math.abs(line!.y - number!.y)).toBeLessThan(4)
+            // 行内详情插入后 gutter 在下一轮测量才更新，轮询等待布局稳定。
+            await expect.poll(async () => {
+              const line = await editor.locator('.cm-line').filter({ hasText: '共同中行' }).boundingBox()
+              const number = await page.locator('.cm-lineNumbers .cm-gutterElement').filter({ hasText: /^3$/ }).boundingBox()
+              return line && number ? Math.abs(line.y - number.y) : Infinity
+            }).toBeLessThan(4)
           }
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
           await page.screenshot({ path: `${output}/peek-${mode}-${width}-${theme}.png`, animations: 'disabled', caret: 'hide' })
@@ -524,3 +528,14 @@ for (const mode of ['source', 'rich'] as const) {
     })
   }
 }
+
+test('远程修改后编辑器自动定位到第一处改动', async ({ page, playwright }) => {
+  const { agent, url, revision } = await prepare(page, playwright, Array.from({ length: 300 }, (_, index) => `第 ${index + 1} 行`).join('\n') + '\n')
+  try {
+    const editor = page.getByRole('textbox', { name: '源码编辑器' })
+    await expect(editor).toContainText('第 1 行')
+    const lines = Array.from({ length: 300 }, (_, index) => index === 249 ? '远端改动行' : `第 ${index + 1} 行`)
+    expect((await agent.put(url, { headers: { 'If-Match': `"${revision}"` }, data: { content: lines.join('\n') + '\n' } })).status()).toBe(200)
+    await expect(page.locator('.cm-line', { hasText: '远端改动行' })).toBeInViewport({ timeout: 4000 })
+  } finally { await agent.dispose() }
+})

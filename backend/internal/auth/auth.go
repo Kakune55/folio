@@ -22,10 +22,11 @@ import (
 const SessionLifetime = 7 * 24 * time.Hour
 
 type Principal struct {
-	ID       int64  `json:"id"`
-	Admin    bool   `json:"admin"`
-	Username string `json:"username"`
-	CSRF     string `json:"csrfToken"`
+	ID           int64  `json:"id"`
+	Admin        bool   `json:"admin"`
+	Username     string `json:"username"`
+	CSRF         string `json:"csrfToken"`
+	TrafficQuota int64  `json:"-"`
 }
 type attempt struct {
 	count int
@@ -122,6 +123,9 @@ func open(dir, initialPassword string, existingOnly bool) (*Service, error) {
 	if _, err = db.Exec("SELECT user_id FROM sessions LIMIT 0"); err != nil {
 		return closeOnError(errors.New("会话结构不受支持，请停服后清理开发数据重新初始化"))
 	}
+	if err = service.initTraffic(); err != nil {
+		return closeOnError(err)
+	}
 	if err = service.initTokens(); err != nil {
 		return closeOnError(err)
 	}
@@ -205,27 +209,10 @@ func (s *Service) Login(username, password, oldToken, remote string) (string, *P
 		return "", nil, ErrLoginBusy
 	}
 	defer s.loginMu.Unlock()
-	s.mu.Lock()
+	if err := s.recordAttempt(remote); err != nil {
+		return "", nil, err
+	}
 	now := time.Now()
-	for key, value := range s.attempts {
-		if now.After(value.until) {
-			delete(s.attempts, key)
-		}
-	}
-	value := s.attempts[remote]
-	if value.count >= 5 {
-		s.mu.Unlock()
-		return "", nil, ErrRateLimited
-	}
-	// 单用户服务采用全局尝试上限，防止伪造大量来源耗尽 Argon2 内存。
-	if len(s.attempts) >= 1000 {
-		s.mu.Unlock()
-		return "", nil, ErrRateLimited
-	}
-	value.count++
-	value.until = now.Add(10 * time.Minute)
-	s.attempts[remote] = value
-	s.mu.Unlock()
 	var user Principal
 	var salt, hash []byte
 	var enabled bool
@@ -262,18 +249,45 @@ func (s *Service) Login(username, password, oldToken, remote string) (string, *P
 	if err = tx.Commit(); err != nil {
 		return "", nil, err
 	}
-	s.mu.Lock()
-	delete(s.attempts, remote)
-	s.mu.Unlock()
+	s.clearAttempts(remote)
 	user.CSRF = csrf
 	return token, &user, nil
+}
+
+func (s *Service) recordAttempt(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for key, value := range s.attempts {
+		if now.After(value.until) {
+			delete(s.attempts, key)
+		}
+	}
+	value := s.attempts[key]
+	if value.count >= 5 {
+		return ErrRateLimited
+	}
+	// 单用户服务采用全局尝试上限，防止伪造大量来源耗尽 Argon2 内存。
+	if len(s.attempts) >= 1000 {
+		return ErrRateLimited
+	}
+	value.count++
+	value.until = now.Add(10 * time.Minute)
+	s.attempts[key] = value
+	return nil
+}
+
+func (s *Service) clearAttempts(key string) {
+	s.mu.Lock()
+	delete(s.attempts, key)
+	s.mu.Unlock()
 }
 func (s *Service) Authenticate(token string) (*Principal, error) {
 	if len(token) != 64 {
 		return nil, ErrCredentials
 	}
 	var user Principal
-	if err := s.db.QueryRow("SELECT a.id,a.username,a.admin,s.csrf FROM sessions s JOIN account a ON a.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND a.enabled=1", tokenHash(token), time.Now().Unix()).Scan(&user.ID, &user.Username, &user.Admin, &user.CSRF); err != nil {
+	if err := s.db.QueryRow("SELECT a.id,a.username,a.admin,s.csrf,a.traffic_quota FROM sessions s JOIN account a ON a.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND a.enabled=1", tokenHash(token), time.Now().Unix()).Scan(&user.ID, &user.Username, &user.Admin, &user.CSRF, &user.TrafficQuota); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrCredentials
 		}

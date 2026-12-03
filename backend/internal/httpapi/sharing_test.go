@@ -92,6 +92,12 @@ func TestShareHTTPBoundaries(t *testing.T) {
 	var record sharing.Record
 	json.Unmarshal(w.Body.Bytes(), &record)
 	url := "/api/v1/public/shares/" + record.ID
+	if w := call("GET", "/api/v1/public/challenge", nil, "", "", ""); w.Code != 404 {
+		t.Fatal("未开启时不能签发挑战", w.Code)
+	}
+	if w := call("GET", url, nil, "", "", ""); w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte(`"challenge"`)) {
+		t.Fatal("未开启时不应要求验证", w.Code, w.Body.String())
+	}
 	file := url + "/files/" + record.Files[0].ID
 	for _, method := range []string{"GET", "HEAD"} {
 		w = call(method, file+"/download", nil, "", "", "")

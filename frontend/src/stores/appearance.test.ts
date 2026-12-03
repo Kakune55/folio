@@ -14,7 +14,7 @@ describe('个性化偏好：输入时滚动', () => {
   it('切换后保存并保留其他偏好', async () => {
     const { useAppearance } = await import('./appearance')
     useAppearance.getState().update({ comfortScroll: '2/3' })
-    expect(JSON.parse(localStorage.getItem('folio.appearance')!)).toEqual({ width: 1200, fontSize: 16, comfortScroll: '2/3' })
+    expect(JSON.parse(localStorage.getItem('folio.appearance')!)).toEqual({ width: 1200, fontSize: 16, comfortScroll: '2/3', festival: 'auto' })
   })
   it('早期布尔值按 3/4 或关闭读取', async () => {
     localStorage.setItem('folio.appearance', JSON.stringify({ width: 800, fontSize: 14, comfortScroll: false }))

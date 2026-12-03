@@ -29,8 +29,8 @@ export function RemoteChangeNotices({ notices, onConflict }: { notices: RemoteNo
         {entry.limited && <p className="remote-notice-source">差异较大，增删统计为近似值。</p>}
         {entry.session.dirty && <p className="remote-notice-source">本地草稿已保留，接受前需比较版本。</p>}
         {entry.error && <p className="form-error" role="alert">{entry.error}</p>}
-        <div className="remote-notice-actions"><Button variant="outline" disabled={entry.busy} onClick={() => void accept(entry)}>接受{entry.deadline !== null && `（${Math.min(10, Math.max(0, Math.ceil((entry.deadline - now) / 1000)))}s）`}</Button>{entry.deadline !== null && <Button disabled={entry.busy} onClick={() => notices.wait(entry)}>等待</Button>}<Button disabled={entry.busy} title="使用条件写入恢复本轮修改前的磁盘正文，不覆盖后续版本" onClick={() => void notices.rollback(entry)}>{entry.busy ? '正在处理…' : '回滚'}</Button></div>
-        {entry.deadline !== null && <div className="notification-progress notification-countdown" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.max(0, (entry.deadline - now) / 100))}%` }} /></div>}
+        <div className="remote-notice-actions"><Button variant="outline" disabled={entry.busy} onClick={() => void accept(entry)}>接受{entry.deadline !== null && `（${Math.min(30, Math.max(0, Math.ceil((entry.deadline - now) / 1000)))}s）`}</Button>{entry.deadline !== null && <Button disabled={entry.busy} onClick={() => notices.wait(entry)}>等待</Button>}<Button disabled={entry.busy} title="使用条件写入恢复本轮修改前的磁盘正文，不覆盖后续版本" onClick={() => void notices.rollback(entry)}>{entry.busy ? '正在处理…' : '回滚'}</Button></div>
+        {entry.deadline !== null && <div className="notification-progress notification-countdown" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.max(0, (entry.deadline - now) / 300))}%` }} /></div>}
       </NotificationFrame>}</NotificationList>
     </section>
   </NotificationPortal>

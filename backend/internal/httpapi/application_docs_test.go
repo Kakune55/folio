@@ -27,7 +27,13 @@ func TestOperationDocumentsMatchEmbeddedSource(t *testing.T) {
 	count := 0
 	paths := source["paths"].(map[string]any)
 	for _, raw := range paths {
-		count += len(raw.(map[string]any))
+		for _, v := range raw.(map[string]any) {
+			if op := v.(map[string]any); op["x-folio-browser-only"] != true {
+				count++
+			} else if _, present := applicationOperationDocuments.contracts[op["operationId"].(string)]; present {
+				t.Fatal("浏览器私有接口出现在应用 API 索引中", op["operationId"])
+			}
+		}
 	}
 	if len(index.Operations) != count || len(applicationOperationDocuments.contracts) != count {
 		t.Fatal("操作索引未完整派生", len(index.Operations), count)
@@ -52,7 +58,8 @@ func TestOperationDocumentsMatchEmbeddedSource(t *testing.T) {
 		if !reflect.DeepEqual(permissions, entry.Permissions) {
 			t.Fatal("权限不一致", entry)
 		}
-		if entry.Public != isApplicationDocumentation("/api/v1"+entry.Path) {
+		publicShare := entry.OperationID == "getShareChallenge" || entry.OperationID == "getPublicShareInfo" || entry.OperationID == "enterPublicShare"
+		if entry.Public != (isApplicationDocumentation("/api/v1"+entry.Path) || publicShare) {
 			t.Fatal("公开接口边界不一致", entry)
 		}
 		var detail map[string]any

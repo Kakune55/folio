@@ -41,7 +41,7 @@ export default function App() {
   useEffect(() => {
     const onExpired = (event: Event) => { if (event instanceof CustomEvent && event.detail?.reason === 'password_changed') setAuthNotice('密码已修改，所有登录与访问令牌已撤销。请使用新密码重新登录。'); setExpired(workspace.list().some((session) => session.dirty) || uploadQueue.snapshot().length > 0); setCSRF(''); client.setQueryData(['me'], null) }
     const changed = () => { workspace.suspend(); setWorkspaceChanged(true) }
-    const beforeUnload = (event: BeforeUnloadEvent) => { if (uploadQueue.snapshot().length || workspace.list().some((session) => session.dirty || session.pendingUploads > 0 || session.state === 'saving')) event.preventDefault() }
+    const beforeUnload = (event: BeforeUnloadEvent) => { if (!workspace.isErased() && (uploadQueue.snapshot().length || workspace.list().some((session) => session.dirty || session.pendingUploads > 0 || session.state === 'saving'))) event.preventDefault() }
     window.addEventListener('beforeunload', beforeUnload)
     window.addEventListener('folio:workspace-changed', changed)
     window.addEventListener('folio:unauthenticated', onExpired)

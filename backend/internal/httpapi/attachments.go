@@ -54,8 +54,17 @@ func (a *api) registerAttachments(mux *http.ServeMux) {
 		limits := a.Workspace.Limits()
 		writeJSON(w, 200, map[string]any{"limits": map[string]int64{"text": limits.Text, "image": limits.Image, "pdf": limits.PDF, "attachment": limits.Attachment, "imagePixels": limits.ImagePixels}})
 	}))
-	mux.HandleFunc("GET /api/v1/files/download", a.protect(func(w http.ResponseWriter, r *http.Request) { a.serveFile(w, r, false) }))
+	mux.HandleFunc("GET /api/v1/files/download", a.protect(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Folio-Traffic-Check") == "1" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		a.serveFile(w, r, false)
+	}))
 	mux.HandleFunc("GET /api/v1/files/preview", a.protect(func(w http.ResponseWriter, r *http.Request) { a.serveFile(w, r, true) }))
+	// 导出在浏览器组装，服务端只做额度检查并提供实际传输的图片。
+	mux.HandleFunc("GET /api/v1/exports", a.protect(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	mux.HandleFunc("GET /api/v1/exports/image", a.protect(func(w http.ResponseWriter, r *http.Request) { a.serveFile(w, r, true) }))
 	mux.HandleFunc("POST /api/v1/uploads", a.protect(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, a.Workspace.Limits().Attachment+(64<<10))
 		reader, err := r.MultipartReader()

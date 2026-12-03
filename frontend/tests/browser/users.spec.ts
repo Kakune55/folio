@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { formatBytes } from '../../src/services/format'
 
 const adminPassword = 'folio-browser-test-password-2026'
 const userPassword = 'folio-user-password-2026'
@@ -12,7 +13,7 @@ async function login(page: Page, username = 'admin', password = adminPassword) {
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
 }
 
-test('用户管理创建、编辑、改密、禁用，明暗与移动页面', async ({ page, browser }) => {
+test('用户管理创建、编辑、改密、禁用，明暗与移动页面', async ({ page, browser, baseURL }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await login(page)
   await page.getByRole('button', { name: '账号', exact: true }).click()
@@ -26,15 +27,28 @@ test('用户管理创建、编辑、改密、禁用，明暗与移动页面', as
   await dialog.getByLabel('工作区配额').fill('2')
   await dialog.getByRole('button', { name: '创建', exact: true }).click()
   await expect(dialog).not.toBeVisible()
+  const listedUser = async () => {
+    const response = await page.waitForResponse(response => {
+      const url = new URL(response.url())
+      return response.request().method() === 'GET' && url.pathname === '/api/v1/admin/users' && url.searchParams.get('q') === username
+    })
+    expect(response.status()).toBe(200)
+    const { entries } = await response.json()
+    expect(entries).toHaveLength(1)
+    expect(entries[0].used).toBeGreaterThan(0)
+    return entries[0]
+  }
+  const pendingCreatedUser = listedUser()
   await page.getByLabel('搜索用户名').fill(username)
   let row = page.getByRole('row').filter({ hasText: username })
-  await expect(row).toContainText('0 B / 2 GB')
+  await expect(row).toContainText(`${formatBytes((await pendingCreatedUser).used)} / 2 GB`)
   await row.getByRole('button', { name: '编辑', exact: true }).click()
   dialog = page.getByRole('dialog')
   await dialog.getByLabel('工作区配额').fill('16')
   await dialog.getByLabel('配额单位').selectOption(String(1024 ** 2))
+  const pendingUpdatedUser = listedUser()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(row).toContainText('0 B / 16 MB')
+  await expect(row).toContainText(`${formatBytes((await pendingUpdatedUser).used)} / 16 MB`)
   await expect(page.getByText('文件为本 · 自由书写')).toHaveCount(0)
   for (const theme of ['light', 'dark']) {
     await page.evaluate((theme) => document.documentElement.dataset.theme = theme, theme)
@@ -47,13 +61,17 @@ test('用户管理创建、编辑、改密、禁用，明暗与移动页面', as
   await page.setViewportSize({ width: 390, height: 844 })
   await page.screenshot({ path: 'test-results/users-dark-390.png', fullPage: true, animations: 'disabled' })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  const context = await browser.newContext()
+  const context = await browser.newContext({ baseURL })
   const user = await context.newPage()
   await login(user, username, userPassword)
   await user.getByRole('button', { name: '账号', exact: true }).click()
   await expect(user.getByRole('menuitem', { name: '系统设置' })).toHaveCount(0)
   await user.keyboard.press('Escape')
-  await expect(user.getByLabel('工作区用量')).toHaveText('0 B / 16 MB')
+  const storage = await user.request.get('/api/v1/workspace/storage')
+  expect(storage.status()).toBe(200)
+  const { used } = await storage.json()
+  expect(used).toBeGreaterThan(0)
+  await expect(user.getByLabel('工作区用量')).toHaveText(`${formatBytes(used)} / 16 MB`)
   expect((await user.request.get('/api/v1/admin/users')).status()).toBe(403)
   await user.goto('/system-setting')
   await expect(user.getByRole('heading', { name: '无权访问系统设置' })).toBeVisible()
@@ -93,29 +111,56 @@ test('进入系统设置并返回保留正文编辑器和标签', async ({ page 
   await expect(page.getByRole('tab', { name })).toBeVisible()
 })
 
-test('配额不足保留编辑正文，扩容后可重试；自助改密后重新登录保留会话', async ({ page, browser }) => {
+test('配额不足保留编辑正文，扩容后可重试；自助改密后重新登录保留会话', async ({ page, browser, baseURL }) => {
   await login(page)
   const admin = await (await page.request.get('/api/v1/auth/me')).json()
   const headers = { 'X-CSRF-Token': admin.csrfToken }
   const username = `quota-${Date.now()}`
-  const account = await (await page.request.post('/api/v1/admin/users', { headers, data: { username, password: userPassword, enabled: true, quota: 3 } })).json()
-  const context = await browser.newContext()
+  const initialQuota = 1024 * 1024
+  const created = await page.request.post('/api/v1/admin/users', { headers, data: { username, password: userPassword, enabled: true, quota: initialQuota } })
+  expect(created.status()).toBe(201)
+  const account = await created.json()
+  const setQuota = async (quota: number) => {
+    expect((await page.request.patch(`/api/v1/admin/users/${account.id}`, { headers, data: { username, enabled: true, quota, password: '' } })).status()).toBe(200)
+  }
+  const context = await browser.newContext({ baseURL })
   const user = await context.newPage()
   await login(user, username, userPassword)
   const me = await (await user.request.get('/api/v1/auth/me')).json()
-  expect((await user.request.post('/api/v1/files', { headers: { 'X-CSRF-Token': me.csrfToken }, data: { path: 'quota.json', content: '{}' } })).status()).toBe(201)
+  const userHeaders = { 'X-CSRF-Token': me.csrfToken }
+  expect((await user.request.post('/api/v1/files', { headers: userHeaders, data: { path: 'quota.json', content: '{}' } })).status()).toBe(201)
+  // 空工作区的搜索库也计费；等索引写完后把剩余额度降为零。
+  await expect.poll(async () => (await (await user.request.get('/api/v1/search/status')).json()).indexing).toBe(false)
+  const usage = await user.request.get('/api/v1/workspace/usage')
+  expect(usage.status()).toBe(200)
+  const { used } = await usage.json()
+  expect(used).toBeGreaterThan(Buffer.byteLength('{}'))
+  expect(used).toBeLessThan(initialQuota)
+  await setQuota(used)
+  const rejected = await user.request.post('/api/v1/files', { headers: userHeaders, data: { path: 'rejected.txt', content: 'x' } })
+  expect(rejected.status()).toBe(413)
+  expect((await rejected.json()).error.code).toBe('quota_exceeded')
+  expect((await user.request.get('/api/v1/files/content?path=rejected.txt')).status()).toBe(404)
   await user.getByRole('button', { name: '刷新文件列表' }).click()
   await user.getByRole('button', { name: 'quota.json', exact: true }).click()
   const editor = user.getByRole('textbox', { name: '源码编辑器' })
   const content = '{"保留超额正文":true}'
+  const saveResponse = () => user.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/v1/files/content')
+  const pendingSave = saveResponse()
   await editor.fill(content)
+  const failedSave = await pendingSave
+  expect(failedSave.status()).toBe(413)
+  expect((await failedSave.json()).error.code).toBe('quota_exceeded')
   await expect(user.locator('.save-status')).toContainText('保存失败')
   await expect(editor).toContainText(content)
   const disk = await (await user.request.get('/api/v1/files/content?path=quota.json')).json()
   expect(disk.content).toBe('{}')
-  await page.request.patch(`/api/v1/admin/users/${account.id}`, { headers, data: { username, enabled: true, quota: 1024, password: '' } })
+  await setQuota(initialQuota)
+  const pendingRetry = saveResponse()
   await user.getByRole('button', { name: '保存当前文件', exact: true }).click()
+  expect((await pendingRetry).status()).toBe(200)
   await expect(user.locator('.save-status')).toHaveText('已保存')
+  expect((await (await user.request.get('/api/v1/files/content?path=quota.json')).json()).content).toBe(content)
   await user.getByRole('button', { name: '账号', exact: true }).click()
   await user.getByRole('menuitem', { name: '用户设置…', exact: true }).click()
   const dialog = user.getByRole('region', { name: '账号', exact: true })
@@ -130,5 +175,99 @@ test('配额不足保留编辑正文，扩容后可重试；自助改密后重�
   await user.getByRole('link', { name: '返回工作区', exact: true }).click()
   await expect(editor).toContainText(content)
   await expect(user.getByRole('tab', { name: 'quota.json' })).toBeVisible()
+  await context.close()
+})
+
+test('每周流量预警、附件和导出限额、正文保存及管理员重置', async ({ page, browser, baseURL }) => {
+  await login(page)
+  await page.goto('/system-setting')
+  const username = `traffic-${Date.now()}`
+  await page.getByRole('button', { name: '创建用户' }).click()
+  const create = page.getByRole('dialog', { name: '创建用户' })
+  await create.getByLabel('用户名').fill(username)
+  await create.getByLabel('初始密码').fill(userPassword)
+  await create.getByLabel('每周流量单位').selectOption(String(1024 ** 2))
+  await create.getByLabel('每周流量', { exact: true }).fill('0.03125')
+  await create.getByRole('button', { name: '创建', exact: true }).click()
+  await expect(create).not.toBeVisible()
+  await page.getByLabel('搜索用户名').fill(username)
+  const row = page.getByRole('row').filter({ hasText: username })
+  await expect(page.getByRole('columnheader', { name: '本周流量' })).toBeVisible()
+  const trafficCell = page.locator('.users-table tbody tr').filter({ hasText: username }).locator('td').nth(4)
+  await expect(trafficCell).toHaveText('0 B')
+
+  const context = await browser.newContext({ baseURL })
+  const user = await context.newPage()
+  await login(user, username, userPassword)
+  await expect(user.getByLabel('工作区用量')).toBeVisible()
+  const me = await (await user.request.get('/api/v1/auth/me')).json()
+  const headers = { 'X-CSRF-Token': me.csrfToken }
+  const createNote = (path: string, content: string) => user.request.post('/api/v1/files', { headers, data: { path, content } })
+  expect((await createNote('traffic.md', '# 额度测试')).status()).toBe(201)
+  expect((await createNote('traffic-padding.txt', 'x'.repeat(28_000))).status()).toBe(201)
+  await expect(user.getByText(/^流量消耗 (8\d|9\d)%$/)).toBeVisible({ timeout: 15_000 })
+  expect((await createNote('traffic-over.txt', 'x'.repeat(7000))).status()).toBe(201)
+  await expect(user.getByText(/^流量耗尽·于 .+ 后重置$/)).toBeVisible({ timeout: 15_000 })
+
+  const uploadResponse = user.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/uploads')
+  await user.getByLabel('上传附件文件', { exact: true }).setInputFiles({ name: 'traffic.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([0, 1, 2]) })
+  const denied = await uploadResponse
+  expect(denied.status()).toBe(429)
+  const { error } = await denied.json()
+  expect(error.code).toBe('traffic_exceeded')
+  await expect(user.locator('.upload-failure')).toContainText(error.message)
+
+  await user.getByRole('button', { name: '刷新文件列表' }).click()
+  await user.getByRole('button', { name: 'traffic.md', exact: true }).click()
+  await user.getByRole('button', { name: '下载', exact: true }).click()
+  const exportResponse = user.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/exports')
+  await user.getByRole('menuitem', { name: 'HTML', exact: true }).click()
+  const deniedExport = await exportResponse
+  expect(deniedExport.status()).toBe(429)
+  const { error: exportError } = await deniedExport.json()
+  await expect(user.getByText(exportError.message, { exact: true }).first()).toBeVisible()
+  await user.getByRole('button', { name: '源码', exact: true }).click()
+  const editor = user.getByRole('textbox', { name: '源码编辑器' })
+  const saveResponse = user.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/v1/files/content')
+  await editor.fill('# 超额仍可保存')
+  await user.getByRole('button', { name: '保存当前文件', exact: true }).click()
+  expect((await saveResponse).status()).toBe(200)
+  expect((await (await user.request.get('/api/v1/files/content?path=traffic.md')).json()).content).toBe('# 超额仍可保存')
+
+  await user.goto('/user-setting?tab=traffic')
+  const traffic = user.getByRole('region', { name: '本周流量' })
+  await expect(traffic.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100')
+  await expect(traffic.getByText(/^可用 0 B · 于 .+ 后重置$/)).toBeVisible()
+  const items = traffic.getByRole('listitem')
+  await expect(items).toHaveCount(5)
+  for (const [i, name] of ['笔记', '附件', '分享', '导出', 'API'].entries()) await expect(items.nth(i)).toContainText(name)
+  // 停止该页面的轮询，避免在核对清零前产生新的流量。
+  await user.goto('about:blank')
+
+  await page.reload()
+  await page.getByLabel('搜索用户名').fill(username)
+  await expect(trafficCell).not.toHaveText('0 B')
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  const edit = page.getByRole('dialog', { name: '编辑用户' })
+  await edit.getByRole('button', { name: '重置流量', exact: true }).click()
+  const confirm = page.getByRole('dialog', { name: '重置本周流量？' })
+  const resetResponse = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/traffic/reset'))
+  await confirm.getByRole('button', { name: '重置', exact: true }).click()
+  expect((await resetResponse).status()).toBe(204)
+  await expect(confirm).not.toBeVisible()
+  await expect(trafficCell).toHaveText('0 B')
+
+  await edit.getByLabel('每周流量', { exact: true }).fill('')
+  await edit.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(edit).not.toBeVisible()
+  await user.goto('/user-setting?tab=storage')
+  await expect(user.getByRole('heading', { name: '存储', exact: true })).toBeVisible()
+  const usage = await (await user.request.get('/api/v1/workspace/usage')).json()
+  expect(usage.traffic.quota).toBe(0)
+  await expect(traffic).toHaveCount(0)
+  await expect(user.getByRole('button', { name: '流量', exact: true })).toHaveCount(0)
+  await user.getByRole('link', { name: '返回工作区', exact: true }).click()
+  await expect(user.getByLabel('工作区用量')).toBeVisible()
+  await expect(user.getByText(/流量(耗尽|消耗)/)).toHaveCount(0)
   await context.close()
 })

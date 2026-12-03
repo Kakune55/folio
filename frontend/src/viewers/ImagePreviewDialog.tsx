@@ -4,6 +4,8 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowDownToLine, Minus, Plus, X } from 'lucide-react'
 import { DialogContent } from '../components/ui/dialog-content'
 import { Button } from '../components/ui/button'
+import { AttachmentDownload } from '../components/AttachmentDownload'
+import { api } from '../services/api'
 import './image-preview.css'
 import { fitImage, zoomImage, type ImageSize, type ImageTransform } from './image-transform'
 import { annotationExportError, exportAnnotatedImage, pointerToImage } from './image-annotations'
@@ -106,7 +108,10 @@ export function ImagePreviewDialog({ image, onClose }: { image?: ImagePreviewFil
     if (!marks.length) return
     setExporting(true); setExportError('')
     try {
-      const blob = await exportAnnotatedImage(sourceImage.current, marks)
+      const source = sourceImage.current
+      if (!image?.external) await api.checkExport()
+      if (!alive.current) return
+      const blob = await exportAnnotatedImage(source, marks)
       if (!alive.current) return
       const url = URL.createObjectURL(blob), anchor = document.createElement('a')
       const name = [...(image?.label || '图片')].map(character => character.codePointAt(0)! < 32 || character.codePointAt(0) === 127 || /[\\/:*?"<>|]/.test(character) ? '_' : character).join('').slice(0, 80).replace(/\.(?:png|jpe?g|gif|webp)$/i, '') || '图片'
@@ -200,7 +205,7 @@ export function ImagePreviewDialog({ image, onClose }: { image?: ImagePreviewFil
           <Button size="icon" aria-label="放大图片" disabled={phase !== 'ready' || transform.scale >= 8} onClick={() => zoom(1.25)}><Plus size={17} /></Button>
           <Button aria-pressed={mode === 'fit'} disabled={phase !== 'ready'} onClick={() => reset()}>适应窗口</Button>
           <Button aria-pressed={mode === 'original'} disabled={phase !== 'ready'} onClick={() => reset(true)}>原始尺寸</Button>
-          <a className="button" href={image.downloadURL} referrerPolicy={image.external ? 'no-referrer' : undefined} download><ArrowDownToLine size={15} />下载原图</a>
+          {image.external ? <a className="button" href={image.downloadURL} referrerPolicy="no-referrer" download><ArrowDownToLine size={15} />下载原图</a> : <AttachmentDownload className="button" href={image.downloadURL}><ArrowDownToLine size={15} />下载原图</AttachmentDownload>}
           {showExport && <Button variant="primary" className="image-export-button" disabled={!canMark || !markup.annotations.length || exporting} onClick={() => { void exportImage() }}><ArrowDownToLine size={15} />{exporting ? '正在导出' : '导出标注'}</Button>}
           <span className="image-preview-dimensions">{size ? `${size.width} × ${size.height} 像素` : ''}</span>
         </div>

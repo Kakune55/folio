@@ -46,7 +46,7 @@ it('立即呈现远程正文，连续更新保留初始基准并重新计时，�
   const entry = notices.list()[0]
   expect(notices.list()).toHaveLength(1)
   expect(entry.before).toBe('原文\n')
-  expect(entry.deadline).toBe(Date.now() + 10_000)
+  expect(entry.deadline).toBe(Date.now() + 30_000)
   expect(session.source).toBe('第二次\n新增\n')
   expect(session.externalUpdate?.previousSource).toBe('原文\n')
   notices.wait(entry)

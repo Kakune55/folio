@@ -20,19 +20,22 @@ import (
 )
 
 type Options struct {
-	Events       *changeHub
-	Shares       *sharing.Service
-	System       *Accounts
-	OwnerID      int64
-	WorkspaceFor func(int64) (string, error)
-	UserUsage    func(int64) (storage.Usage, error)
-	WorkspaceID  string
-	Search       *search.Index
-	Auth         *auth.Service
-	Workspace    storage.Workspace
-	SecureCookie bool
-	Origin       string
-	MCPDownloads *mcpDownloads
+	Events         *changeHub
+	Shares         *sharing.Service
+	System         *Accounts
+	OwnerID        int64
+	WorkspaceFor   func(int64) (string, error)
+	UserUsage      func(int64) (storage.Usage, error)
+	WorkspaceID    string
+	Search         *search.Index
+	Auth           *auth.Service
+	Workspace      storage.Workspace
+	SecureCookie   bool
+	Origin         string
+	RateLimitBytes int64
+	MCPDownloads   *mcpDownloads
+
+	shareChallenges *shareChallenges
 }
 type api struct {
 	Options
@@ -184,6 +187,14 @@ func (a *api) protect(next http.HandlerFunc) http.HandlerFunc {
 			}
 			return
 		}
+		category, limited := privateTrafficCategory(r.Pattern)
+		if transfer, ok := r.Context().Value(trafficRequestKey{}).(*trafficRequest); ok {
+			transfer.quota = principal.TrafficQuota
+			if access != nil && r.Pattern != "GET /api/v1/workspace/archive" {
+				category = trafficAPI
+			}
+			transfer.accountID, transfer.category = principal.ID, category
+		}
 		if a.OwnerID != 0 && principal.ID != a.OwnerID {
 			writeError(w, 409, "workspace_changed", "账户工作区已切换，请重新加载", nil)
 			return
@@ -221,6 +232,9 @@ func (a *api) protect(next http.HandlerFunc) http.HandlerFunc {
 		if access != nil {
 			r = withChangeSource(r, access.Name)
 		}
+		if limited && !a.trafficMeter().allow(w, principal.ID, principal.TrafficQuota, false) {
+			return
+		}
 		if !validateQueryPath(w, r) {
 			return
 		}
@@ -228,6 +242,7 @@ func (a *api) protect(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 func (a *api) register(mux *http.ServeMux) {
+	a.registerData(mux)
 	a.registerMCP(mux)
 	a.registerEvents(mux)
 	a.registerPatch(mux)

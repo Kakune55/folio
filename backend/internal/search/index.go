@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"folio/internal/fileio"
+	"io/fs"
 	"log"
 	"os"
 	"path"
@@ -52,6 +53,7 @@ type Index struct {
 	bodyLimit            atomic.Int64
 	dbMu                 sync.RWMutex
 	db                   *sql.DB
+	scanMu               sync.Mutex
 	mu                   sync.Mutex
 	status               Status
 	requests             chan struct{}
@@ -244,6 +246,8 @@ func (i *Index) recoverCache() error {
 	return err
 }
 func (i *Index) scan(ctx context.Context, full bool, paths []string) {
+	i.scanMu.Lock()
+	defer i.scanMu.Unlock()
 	previous := i.Status()
 	i.mu.Lock()
 	i.status.Indexing = true
@@ -279,6 +283,55 @@ func (i *Index) scan(ctx context.Context, full bool, paths []string) {
 		i.status.Warning = ""
 	}
 	i.mu.Unlock()
+}
+
+// Erase 删除索引及故障恢复副本；等待正在读取旧数据的扫描结束后才清除。
+func (i *Index) Erase() error {
+	i.scanMu.Lock()
+	defer i.scanMu.Unlock()
+	i.dbMu.Lock()
+	defer i.dbMu.Unlock()
+	var err error
+	if i.db != nil {
+		err = i.db.Close()
+		i.db = nil
+	}
+	if err == nil {
+		err = i.removeCache()
+	}
+	if err == nil {
+		i.db, err = openDB(i.filename)
+	}
+	if err != nil {
+		i.failed(err)
+		return err
+	}
+	i.mu.Lock()
+	i.status = Status{}
+	i.mu.Unlock()
+	return nil
+}
+
+func (i *Index) removeCache() error {
+	root, err := os.OpenRoot(filepath.Dir(i.filename))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	base := filepath.Base(i.filename)
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == base || strings.HasPrefix(name, base+"-") || strings.HasPrefix(name, "search-recovery-") {
+			if err = root.RemoveAll(name); err != nil {
+				return err
+			}
+		}
+	}
+	return fileio.SyncRoot(root)
 }
 
 func (i *Index) update(ctx context.Context, full bool, paths []string) (int, error) {

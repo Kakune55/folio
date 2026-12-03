@@ -1,9 +1,10 @@
 import { isEditableViewer } from '../../services/viewer'
 import { SharePasswordInput } from './SharePasswordInput'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import { Button } from '../../components/ui/button'
+import { AttachmentDownload } from '../../components/AttachmentDownload'
 import { OfflineBanner } from '../../components/ui/offline-banner'
 import { Login } from '../auth/Login'
 import type { FileMetadata, Principal } from '../../services/api'
@@ -11,6 +12,7 @@ import { apiFetch } from '../../services/connectivity'
 import { publicRequest, shareFileURL } from './api'
 import type { Share, ShareFile } from './api'
 import { ShareImportDialog } from './ShareImportDialog'
+import { challengeError, solveShareChallenge } from './shareChallenge'
 import { useTheme } from '../../app/useTheme'
 import { notify } from '../../stores/notifications'
 const PdfViewer = lazy(() => import('../../viewers/PdfViewer'))
@@ -22,10 +24,13 @@ export default function SharePage({ id }: { id: string }) {
  const [record, setRecord] = useState<Share>(), [password, setPassword] = useState('')
  const entering = useRef(false)
  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+ const [proof, setProof] = useState<string | null>()
+ const [challengeAttempt, setChallengeAttempt] = useState(0)
+ const pendingPassword = useRef<string | undefined>(undefined)
  const [login, setLogin] = useState(false)
  const [importTarget, setImportTarget] = useState<{ file: ShareFile; principal: Principal; includeAttachments: boolean } | null>(null)
  const [showSource, setShowSource] = useState(false), [imageError, setImageError] = useState(false)
- const info = useQuery({ queryKey: ['public-share', id], queryFn: () => publicRequest<{ protected: boolean }>(id), retry: false })
+ const info = useQuery({ queryKey: ['public-share', id], queryFn: () => publicRequest<{ protected: boolean; challenge?: boolean }>(id), retry: false })
  const principal = useQuery({ queryKey: ['share-principal'], queryFn: async () => {
    const response = await apiFetch('/api/v1/auth/me', { credentials: 'same-origin' }).catch(() => {throw new Error('无法确认登录状态，请检查连接后重试。')})
   if (response.status === 401) return null
@@ -39,17 +44,59 @@ export default function SharePage({ id }: { id: string }) {
  const content = useQuery({ queryKey: ['public-file-content', id, record?.version, file?.id, metadata.data?.mtime, metadata.data?.size], enabled: !!record && !!file && isEditableViewer(metadata.data?.viewer ?? ''), queryFn: () => publicRequest<{ content: string; html: string }>(`${id}/files/${file!.id}/content`), retry: false })
  const previewURL = file ? `${shareFileURL(id, file.id, 'preview')}?v=${encodeURIComponent(metadata.data?.mtime ?? '')}` : ''
  const select = (value: string) => {setParams({ file: value });setShowSource(false);setImageError(false)}
- const enter = async (code = password) => { if (entering.current) return;entering.current = true;setBusy(true);setError('');try {setRecord(await publicRequest<Share>(`${id}/enter`, { password: code }));setPassword('')} catch(e) {setError(e instanceof Error ? e.message : '无法进入分享')} finally {entering.current = false;setBusy(false)} }
+ const retryChallenge = useCallback(() => {setProof(undefined);setChallengeAttempt(attempt => attempt + 1)}, [])
+ const submitEnter = useCallback(async (code: string, altcha?: string) => {
+  if (entering.current) return
+  entering.current = true;setBusy(true);setError('')
+  try {
+   setRecord(await publicRequest<Share>(`${id}/enter`, { password: code, altcha }))
+   setPassword('')
+  } catch (e) {
+   setError(e instanceof Error ? e.message : '无法进入分享')
+   if (altcha) retryChallenge()
+  } finally {
+   entering.current = false;setBusy(false)
+  }
+ }, [id, retryChallenge])
+ const challengeRequired = info.data?.challenge === true
+ const shouldSolve = challengeRequired && !record && !info.error
+ useEffect(() => {
+  if (!shouldSolve) return
+  const controller = new AbortController()
+  void solveShareChallenge(controller.signal).then(payload => {
+   if (controller.signal.aborted) return
+   setProof(payload)
+   const code = pendingPassword.current
+   pendingPassword.current = undefined
+   if (code !== undefined) void submitEnter(code, payload)
+  }).catch(() => {if (!controller.signal.aborted) setProof(null)})
+  return () => controller.abort()
+ }, [shouldSolve, challengeAttempt, submitEnter])
+ const verifying = busy || (challengeRequired && proof === undefined)
+ const proofFailed = challengeRequired && proof === null
+ const formError = proofFailed ? challengeError : error
+ const enter = () => {
+  if (proofFailed) {setError('');retryChallenge()}
+  else if (!verifying) void submitEnter(password, challengeRequired ? proof ?? undefined : undefined)
+ }
+ const changePassword = (value: string) => {
+  setPassword(value);setError('')
+  pendingPassword.current = undefined
+  if (value.length !== 6 || value === password) return
+  if (!challengeRequired) void submitEnter(value)
+  else if (proof) void submitEnter(value, proof)
+  else pendingPassword.current = value
+ }
  if (login) return <><Button className="share-login-back" onClick={() => setLogin(false)}>返回分享</Button><Login expired={false} onLogin={() => window.location.reload()} /></>
   return <main className="public-share"><header className="share-page-header"><Link className="share-brand" to="/"><span className="brand-mark">f</span>Folio</Link><span>文件分享</span><div className="share-header-actions">{principal.data ? <Link className="button" to="/">我的工作区</Link> : <Button onClick={() => setLogin(true)}>登录</Button>}</div></header>
    <OfflineBanner />
-  {!record ? <section className="share-entry"><h1>打开分享</h1>{info.isPending ? <p role="status">正在检查分享…</p> : info.error ? <p role="alert">{info.error.message}<Button onClick={() => void info.refetch()}>重试</Button></p> : <form onSubmit={e => {e.preventDefault();void enter()}}>{info.data?.protected && <><label htmlFor="access-password">六位数字访问密码</label><SharePasswordInput value={password} onChange={value => {setPassword(value);setError('');if (value.length === 6 && value !== password) void enter(value)}} disabled={busy} invalid={!!error} /></>}{error && <p id="share-access-error" className="form-error" role="alert">{error}</p>}<Button variant="primary" type="submit" disabled={busy}>{busy ? '正在验证…' : '进入分享'}</Button></form>}</section> : <>
-    <div className="share-content-heading"><div><h1>{record.title}</h1><p>{record.mode === 'snapshot' ? '分享快照' : '实时内容'} · {record.files.length} 个文件</p></div><div className="share-content-actions"><Button variant="outline" disabled={!principal.data || !file || busy || !!metadata.error} title={principal.data ? '创建独立副本，不覆盖已有文件' : '登录后可保存到自己的工作区'} onClick={() => {if (principal.data && file) setImportTarget({ file, principal: principal.data, includeAttachments: file.path === record.root })}}>保存到我的工作区</Button>{file && <a className="button button-outline" href={shareFileURL(id, file.id, 'download')} download>下载当前文件</a>}</div></div>
+  {!record ? <section className="share-entry"><h1>打开分享</h1>{info.isPending ? <p role="status">正在检查分享…</p> : info.error ? <p role="alert">{info.error.message}<Button onClick={() => void info.refetch()}>重试</Button></p> : <form onSubmit={e => {e.preventDefault();enter()}}>{info.data?.protected && <><label htmlFor="access-password">六位数字访问密码</label><SharePasswordInput value={password} onChange={changePassword} disabled={busy} invalid={!!formError} /></>}{formError && <p id="share-access-error" className="form-error" role="alert">{formError}</p>}<Button variant="primary" type="submit" disabled={verifying} formNoValidate={proofFailed || undefined}>{verifying ? '正在验证…' : '进入分享'}</Button></form>}</section> : <>
+     <div className="share-content-heading"><div><h1>{record.title}</h1><p>{record.mode === 'snapshot' ? '分享快照' : '实时内容'} · {record.files.length} 个文件</p></div><div className="share-content-actions"><Button variant="outline" disabled={!principal.data || !file || busy || !!metadata.error} title={principal.data ? '创建独立副本，不覆盖已有文件' : '登录后可保存到自己的工作区'} onClick={() => {if (principal.data && file) setImportTarget({ file, principal: principal.data, includeAttachments: file.path === record.root })}}>保存到我的工作区</Button>{file && <AttachmentDownload className="button button-outline" href={shareFileURL(id, file.id, 'download')}>下载当前文件</AttachmentDownload>}</div></div>
    {principal.error && <p role="alert">{principal.error.message}<Button onClick={() => void principal.refetch()}>重试登录状态</Button></p>}
    <div className="share-reader-layout">{record.files.length > 1 && <nav className="share-files" aria-label="分享中的文件">{record.files.map(entry => <button key={entry.id} aria-current={file?.id === entry.id ? 'page' : undefined} onClick={() => select(entry.id)}>{entry.path}</button>)}</nav>}
    <section className="share-reader" aria-label="分享内容">{file && <div className="share-file-heading"><span>{file.path}</span><Button onClick={() => {setImageError(false);void metadata.refetch();void content.refetch()}}>刷新内容</Button>{metadata.data?.viewer === 'markdown' && <Button aria-pressed={showSource} onClick={() => setShowSource(value => !value)}>{showSource ? '查看预览' : '查看源码'}</Button>}</div>}
     {metadata.isPending && <p role="status">正在读取文件…</p>}
-    {(metadata.error || content.error) && <div role="alert"><p>{metadata.error?.message ?? content.error?.message}</p><Button onClick={() => {setRecord(undefined);void info.refetch();setError('请重新进入分享；若已暂停或过期，将无法继续读取。')}}>重新检查分享</Button></div>}
+    {(metadata.error || content.error) && <div role="alert"><p>{metadata.error?.message ?? content.error?.message}</p><Button onClick={() => {pendingPassword.current = undefined;setProof(undefined);setRecord(undefined);void info.refetch();setError('请重新进入分享；若已暂停或过期，将无法继续读取。')}}>重新检查分享</Button></div>}
     {metadata.data && !metadata.error && <Suspense fallback={<p role="status">正在加载预览…</p>}>
      {isEditableViewer(metadata.data.viewer) ? content.isPending ? <p role="status">正在读取正文…</p> : content.data && (metadata.data.viewer === 'markdown' && !showSource ? <div onClick={event => {
       const a = event.target instanceof Element ? event.target.closest('a') : null;if (!a) return

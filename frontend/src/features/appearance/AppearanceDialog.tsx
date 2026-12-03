@@ -1,11 +1,22 @@
+import { useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import { DialogContent } from '../../components/ui/dialog-content'
 import { Button } from '../../components/ui/button'
 import { useAppearance } from '../../stores/appearance'
+import { festivals, type FestivalSetting } from '../festive/festivals'
 
 export function AppearanceDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { width, fontSize, comfortScroll, update, reset, storageError } = useAppearance()
+  const { width, fontSize, comfortScroll, festival, update, reset, storageError } = useAppearance()
+  // 隐藏功能：短时间内连续切换 5 次开关，改为可手动选择节日。
+  const [advanced, setAdvanced] = useState(() => festival !== 'auto' && festival !== 'off')
+  const toggles = useRef<number[]>([])
+  const toggleFestival = (on: boolean) => {
+    update({ festival: on ? 'auto' : 'off' })
+    const now = Date.now()
+    toggles.current = [...toggles.current.filter(time => now - time < 3000), now]
+    if (toggles.current.length >= 5) setAdvanced(true)
+  }
   return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal>
     <Dialog.Overlay className="dialog-overlay" />
     <DialogContent className="dialog-content appearance-dialog" aria-describedby={undefined}>
@@ -28,6 +39,12 @@ export function AppearanceDialog({ open, onOpenChange }: { open: boolean; onOpen
           <span>{label}<small>{hint}</small></span>
         </label>)}</div>
       </fieldset>
+      {advanced ? <fieldset><legend>节日装饰</legend>
+        <select className="appearance-select" aria-label="节日装饰" value={festival} onChange={e => update({ festival: e.target.value as FestivalSetting })}>
+          <option value="auto">跟随节日</option><option value="off">关闭</option>
+          {festivals.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </fieldset> : <label className="appearance-switch"><span>自动节日主题效果</span><input type="checkbox" role="switch" checked={festival !== 'off'} onChange={e => toggleFestival(e.target.checked)} /></label>}
       {storageError && <p className="form-error" role="alert">{storageError}</p>}
       <div className="appearance-footer"><Button variant="outline" onClick={reset}>恢复默认</Button><Dialog.Close asChild><Button variant="outline">完成</Button></Dialog.Close></div>
       <Dialog.Close asChild><Button className="dialog-close" size="icon" aria-label="关闭个性化"><X size={16} /></Button></Dialog.Close>

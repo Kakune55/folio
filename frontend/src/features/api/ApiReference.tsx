@@ -11,7 +11,7 @@ type Parameter = { name: string; in: string; required: boolean; description: str
 type Media = { schema: Schema; example?: unknown }
 type Operation = {
   operationId: string; summary: string; description: string; tags: string[]
-  'x-folio-permissions'?: Record<string, string>; security?: unknown[]
+  'x-folio-permissions'?: Record<string, string>; 'x-folio-browser-only'?: boolean; security?: unknown[]
   parameters?: Parameter[]; requestBody?: { content: Record<string, Media> }
   responses: Record<string, { $ref?: string; description?: string; content?: Record<string, Media> }>
 }
@@ -34,7 +34,7 @@ export function ApiReference({ principal }: { principal: Principal }) {
   const specification = useQuery({ queryKey: ['application-openapi'], queryFn: () => request<Specification>('/openapi.json'), staleTime: Infinity, retry: false })
   const [query, setQuery] = useState('')
   const spec = specification.data
-  const operations = spec ? Object.entries(spec.paths).flatMap(([path, methods]) => Object.entries(methods).map(([method, operation]) => ({ path, method: method.toUpperCase(), operation }))).filter(({ path, method, operation }) => `${path} ${method} ${operation.summary}`.toLowerCase().includes(query.toLowerCase())) : []
+  const operations = spec ? Object.entries(spec.paths).flatMap(([path, methods]) => Object.entries(methods).map(([method, operation]) => ({ path, method: method.toUpperCase(), operation }))).filter(({ path, method, operation }) => !operation['x-folio-browser-only'] && `${path} ${method} ${operation.summary}`.toLowerCase().includes(query.toLowerCase())) : []
   return <main className="settings-page api-reference"><SettingsHeader principal={principal} page="api" />
     <div className="api-reference-content"><header className="api-reference-title"><div><h1>应用 API</h1><p>通过 HTTP API 使用自己的文件、搜索和回收站。</p></div><a href="/api/v1/openapi.json" download="folio-openapi.json">下载 OpenAPI</a></header>
       <section className="api-connection" aria-labelledby="api-connection-heading"><h2 id="api-connection-heading">开始接入</h2><p>基础地址：<code>{window.location.origin}/api/v1</code></p><p>在<Link to="/user-setting?tab=applications">应用设置</Link>生成令牌，使用请求头传递。先查询当前身份和授权：</p><pre tabIndex={0}>{'curl --fail-with-body \\\n  -H "Authorization: Bearer $FOLIO_ACCESS_TOKEN" \\\n  "$FOLIO_URL/api/v1/application"'}</pre><p>将 <code>FOLIO_URL</code> 配置为站点地址，<code>FOLIO_ACCESS_TOKEN</code> 从安全凭据配置读取。令牌权限覆盖本人整个工作区，默认只读。此页面仅提供说明，不发送文件操作请求。</p><p>修改、移动或回收前读取版本，将响应 <code>ETag</code> 原样放入 <code>If-Match</code>。遇到 <code>412</code> 保留候选内容并重新读取比较；请求超时或 <code>durability_uncertain</code> 时先核对结果。新建与上传始终不覆盖同名文件。</p></section>
