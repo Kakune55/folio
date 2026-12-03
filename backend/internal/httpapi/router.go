@@ -46,7 +46,7 @@ func New(assets fs.FS, options Options) http.Handler {
 			http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
 			return
 		}
-		if r.URL.Path == "/" {
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
 			if _, err := fs.Stat(assets, "index.html"); err != nil {
 				http.Error(w, "前端尚未构建，请运行 make build", http.StatusServiceUnavailable)
 				return
@@ -57,7 +57,14 @@ func New(assets fs.FS, options Options) http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
-		if r.URL.Path == "/api-docs" || r.URL.Path == "/user-setting" || r.URL.Path == "/system-setting" || r.URL.Path == "/shares" || strings.HasPrefix(r.URL.Path, "/s/") {
+		switch r.URL.Path {
+		case "/sw.js":
+			w.Header().Set("Content-Type", "application/javascript")
+		case "/manifest.webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json")
+		}
+		// FileServer 默认重定向 /index.html；预缓存需要可直接用作导航回退的响应。
+		if r.URL.Path == "/index.html" || r.URL.Path == "/api-docs" || r.URL.Path == "/user-setting" || r.URL.Path == "/system-setting" || r.URL.Path == "/shares" || strings.HasPrefix(r.URL.Path, "/s/") {
 			clone := r.Clone(r.Context())
 			url := *r.URL
 			url.Path = "/"

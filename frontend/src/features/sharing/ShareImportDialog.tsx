@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/button'
 import { DialogContent } from '../../components/ui/dialog-content'
 import { DirectoryPicker } from '../explorer/DirectoryPicker'
 import type { Principal } from '../../services/api'
+import { apiFetch } from '../../services/connectivity'
 import type { ShareFile } from './api'
 import { notify } from '../../stores/notifications'
 
@@ -36,7 +37,7 @@ export function ShareImportDialog({ shareId, file, includeAttachments, principal
       if (running.current || blocked || !ready || !validName) return
       running.current = true; setBusy(true); setError('')
       try {
-        const response = await fetch(`/api/v1/shares/${shareId}/import`, {
+        const response = await apiFetch(`/api/v1/shares/${shareId}/import`, {
           method: 'POST', credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': principal.csrfToken, 'X-Folio-Workspace': principal.workspaceId },
           body: JSON.stringify({ file: file.id, directory: destination }),

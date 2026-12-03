@@ -1,5 +1,6 @@
 import { resolveFileLink } from '../../editors/bridge'
 import { fileURL } from '../../services/api'
+import { apiFetch } from '../../services/connectivity'
 
 export const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 export const imageLimit = 5 * 1024 ** 2
@@ -8,7 +9,7 @@ export type ImageLoader = (path: string, limit: number) => Promise<Blob | undefi
 
 // 使用与预览相同的认证位图接口；不跟随重定向，也不在浏览器中读入超限响应。
 export const loadExportImage: ImageLoader = async (path, limit) => {
-  const response = await fetch(fileURL(path, true), { redirect: 'error', signal: AbortSignal.timeout(10000) })
+  const response = await apiFetch(fileURL(path, true), { redirect: 'error', signal: AbortSignal.timeout(10000) })
   const type = response.headers.get('Content-Type')?.split(';', 1)[0] ?? ''
   if (!response.ok || !imageTypes.has(type) || Number(response.headers.get('Content-Length')) > limit) {
     await response.body?.cancel()

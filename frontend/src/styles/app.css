@@ -31,6 +31,7 @@
   --code: #292a2e; --tooltip: #eee; --tooltip-foreground: #202124; --scrollbar: #55565e;
 }
 * { box-sizing: border-box; }
+html, body { overscroll-behavior: none; }
 body { margin: 0; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
@@ -131,6 +132,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .notice { margin: 0 24px 8px; display: flex; align-items: center; gap: 9px; background: var(--sidebar); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 12px; line-height: 1.6; }
 .notice > svg { flex-shrink: 0; color: var(--accent); }
 .notice > span { flex: 1; }
+.notice.offline-banner { flex-shrink: 0; margin: 0; border-width: 0 0 1px; border-radius: 0; padding: 3px max(14px, env(safe-area-inset-right)) 3px max(14px, env(safe-area-inset-left)); }
+.login-page > .offline-banner { position: absolute; inset: 0 0 auto; }
+.share-login-back:has(+ .login-page > .offline-banner) { top: 42px; }
 .source-host { height: 100%; min-height: 0; min-width: 0; padding: 12px 12px 0; }
 .source-host .cm-editor { height: 100%; color: var(--foreground); background: var(--background); font-family: var(--font-code); font-size: var(--editor-font-size, 16px); }
 .source-host .cm-editor.cm-focused { outline: none; }
@@ -362,7 +366,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 
 /* 小屏目录独立为模态抽屉，正文编辑器始终保留在原位置。 */
 @media (max-width: 767px) {
-  .workbench { position: fixed; inset-inline: 0; top: var(--folio-visible-top, 0px); height: var(--folio-visible-height, 100dvh); padding-bottom: env(safe-area-inset-bottom); }
+  .workbench { position: fixed; inset-inline: 0; top: var(--folio-visible-top, 0px); height: var(--folio-visible-height, 100dvh); }
   .topbar { padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right)); }
   .explorer-drawer.explorer { position: fixed; top: var(--folio-visible-top, 0px); left: 0; bottom: auto; height: var(--folio-visible-height, 100dvh); width: min(320px, calc(100vw - 40px)); min-width: 0; max-width: none; z-index: 31; margin: 0; padding: max(16px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); box-shadow: 8px 0 30px #0003; }
   .explorer-drawer .explorer-heading { padding: 0 0 12px 4px; gap: 8px; }
@@ -377,7 +381,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .tabs-row { min-height: 44px; }
   .tabs { flex: 1; min-width: 0; }
   .mobile-editor-actions .button-icon { width: 40px; height: 40px; }
-  .statusbar { min-height: 42px; flex-shrink: 0; }
+  .statusbar { min-height: 32px; height: auto; flex-shrink: 0; padding-bottom: max(0px, calc(env(safe-area-inset-bottom) - 8px)); padding-inline: max(10px, calc(env(safe-area-inset-bottom) * .7), env(safe-area-inset-left)) max(10px, calc(env(safe-area-inset-bottom) * .7), env(safe-area-inset-right)); }
   .mode-switch .button { min-height: 40px; }
   .notice { flex-wrap: wrap; gap: 6px; }
   .notice > span { flex: 1 1 180px; min-width: 0; }
@@ -400,7 +404,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .button-icon, .explorer-tools .button-icon, .entry-menu-trigger, .inline-rename .button-icon, .tab-container .tab-close { width: 40px; height: 40px; }
   .file-row { min-height: 40px; }
   .tabs-row { min-height: 44px; }
-  .statusbar { min-height: 42px; }
+  .statusbar { min-height: 32px; }
   .context-menu [role='menuitem'] { min-height: 40px; }
 }
 
@@ -900,3 +904,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .conflict-dialog .diff-view { margin-top: 4px; }
 .conflict-path { margin: 0; overflow-wrap: anywhere; font-family: var(--font-code); font-size: 12px; color: var(--muted-foreground); }
 .save-as-dialog .directory-picker-browser { height: auto; min-height: 96px; max-height: 240px; }
+/* iOS 主屏幕应用的屏幕圆角不一定反映在安全区左右值中，状态栏固定避让。 */
+@media (max-width: 767px) and (display-mode: standalone) {
+  .statusbar { padding-inline: max(28px, env(safe-area-inset-left)) max(28px, env(safe-area-inset-right)); }
+}

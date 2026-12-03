@@ -5,6 +5,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowLeft, Plus } from 'lucide-react'
 import { Button } from '../../components/ui/button'
 import { DialogContent } from '../../components/ui/dialog-content'
+import { OfflineBanner } from '../../components/ui/offline-banner'
 import { shares } from './api'
 import type { Share } from './api'
 import { ShareDialog } from './ShareDialog'
@@ -21,7 +22,8 @@ export function ShareManager() {
  const [remove, setRemove] = useState<Share | null>(null), [link, setLink] = useState('')
  const begin = (record: Share | 'new') => {setEditing(record);setError('')}
  const refresh = async () => { await Promise.all([client.invalidateQueries({ queryKey: ['shares'] }), client.invalidateQueries({ queryKey: ['usage'] })]) }
- return <main className="share-manager"><header className="share-page-header"><Link className="button" to="/"><ArrowLeft size={16} />返回工作区</Link><h1>分享管理</h1><Button variant="outline" onClick={() => begin('new')}><Plus size={16} />创建分享</Button></header>
+  return <main className="share-manager"><header className="share-page-header"><Link className="button" to="/"><ArrowLeft size={16} />返回工作区</Link><h1>分享管理</h1><Button variant="outline" onClick={() => begin('new')}><Plus size={16} />创建分享</Button></header>
+   <OfflineBanner />
   {link && records.data?.total !== 0 && <div className="share-copy"><label htmlFor="share-link">分享链接</label><input id="share-link" readOnly value={link} onFocus={e => e.target.select()} /><Button onClick={async () => { try { await navigator.clipboard.writeText(link);setCopyError('');notify.success('链接已复制。') } catch { setCopyError('无法自动复制，请选中分享链接手动复制。') } }}>复制链接</Button>{copyError && <p role="status">{copyError}</p>}</div>}
   {records.isPending && <p role="status">正在读取分享…</p>}{records.error && <p role="alert">{records.error.message}<Button onClick={() => void records.refetch()}>重试</Button></p>}
   {records.data && (records.data.total === 0 ? <p className="muted">暂无分享</p> : <>

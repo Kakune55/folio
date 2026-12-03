@@ -43,6 +43,7 @@ export class WorkspaceSessions {
   has(path: string) { return this.sessions.has(path) }
   get(path: string) { const session = this.sessions.get(path); if (!session) throw new Error('文件会话不存在'); return session }
   list() { return [...this.sessions.values()] }
+  hasPendingSaves() { return this.pending.size > 0 }
   setComposing(path: string, active: boolean, interrupted = false) {
     if (!this.has(path)) return
     const session = this.get(path)
@@ -107,7 +108,7 @@ export class WorkspaceSessions {
       session.error = error instanceof Error ? error.message : '保存失败，草稿仍保留'; this.emit()
       if (comparedRevision) throw error
       return false
-    }).finally(() => { this.pending.delete(path); this.schedule(session, 0) })
+    }).finally(() => { this.pending.delete(path); this.schedule(session, 0); this.emit() })
     this.pending.set(path, operation)
     return operation
   }
