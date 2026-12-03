@@ -37,6 +37,8 @@ type Workspace interface {
 	StorageDetails(context.Context) (StorageBreakdown, error)
 	Metadata(string) (*Metadata, error)
 	ReadDownload(string, bool, int64) (*Download, *Metadata, error)
+	WalkArchive(context.Context, func(string, io.Reader) error) error
+	EraseData() error
 	Upload(string, string, io.Reader, bool) (*Metadata, error)
 	UploadConditional(string, string, io.Reader, bool, string, bool) (*Metadata, string, error)
 	Patch(string, string, string, bool) (*PatchResult, error)

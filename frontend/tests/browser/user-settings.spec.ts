@@ -3,7 +3,105 @@ import type { Page, Playwright } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { mkdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
+import { setTimeout as wait } from 'node:timers/promises'
 import type { StorageDetails } from '../../src/services/api'
+
+test('数据设置原生下载 ZIP；抹除需验证、可取消且不删除账号', async ({ page }) => {
+  test.setTimeout(100_000)
+  const adminPassword = 'folio-browser-test-password-2026'
+  const username = `data-${Date.now()}`, password = 'folio-data-test-password'
+  const admin = await page.request.post('/api/v1/auth/login', { data: { username: 'admin', password: adminPassword } })
+  expect(admin.ok()).toBeTruthy()
+  const created = await page.request.post('/api/v1/admin/users', { headers: { 'X-CSRF-Token': (await admin.json()).csrfToken }, data: { username, password, enabled: true, quota: 1 << 20, trafficQuota: 0 } })
+  expect(created.status()).toBe(201)
+  const login = async () => {
+    await page.getByLabel('账号', { exact: true }).fill(username)
+    await page.getByLabel('密码', { exact: true }).fill(password)
+    await page.getByRole('button', { name: '进入工作区' }).click()
+    await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
+  }
+  await page.context().clearCookies()
+  await page.goto('/')
+  await login()
+  const principal = await (await page.request.get('/api/v1/auth/me')).json()
+  const headers = { 'X-CSRF-Token': principal.csrfToken }
+  const file = await page.request.post('/api/v1/files', { headers, data: { path: 'archive.md', content: 'raw\r\nbytes\r\n' } })
+  expect(file.status()).toBe(201)
+  await page.goto('/user-setting?tab=data')
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '导出工作区' }).click()])
+  expect(download.suggestedFilename()).toMatch(new RegExp(`^folio-${username}-\\d{8}\\.zip$`))
+  const zipPath = await download.path()
+  expect(zipPath).toBeTruthy()
+  const unzipped = execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); sys.stdout.buffer.write(z.read("archive.md"))', zipPath!])
+  expect(unzipped.toString()).toBe('raw\r\nbytes\r\n')
+
+  const tabKey = `folio.tabs.v1:${principal.id}:${principal.workspaceId}`
+  await page.evaluate(async ({ scope, tabKey }) => {
+    localStorage.setItem(tabKey, JSON.stringify({ version: 1, paths: ['archive.md'], activePath: 'archive.md' }))
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('folio-recovery', 1)
+      request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error)
+    })
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('drafts', 'readwrite')
+      tx.objectStore('drafts').put({ id: 'erase-draft', scope })
+      tx.objectStore('drafts').put({ id: 'other-draft', scope: 'other-user' })
+      tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error)
+    })
+    db.close()
+  }, { scope: principal.workspaceId, tabKey })
+
+  await page.clock.install()
+  const trigger = page.getByRole('button', { name: '抹除账号数据' })
+  const dialog = page.getByRole('dialog', { name: '抹除账号数据？' })
+  const confirm = () => dialog.getByRole('button', { name: '抹除', exact: true }).click()
+  await trigger.click()
+  await dialog.getByLabel('当前密码').fill('wrong-password')
+  await confirm()
+  await expect(dialog.getByRole('alert')).toHaveText('当前密码不正确')
+  await dialog.getByLabel('当前密码').fill(password)
+  await confirm()
+  await expect(dialog.getByRole('button', { name: /^抹除（\d+s）$/ })).toBeDisabled()
+  await page.clock.fastForward(1000)
+  await expect(dialog.getByRole('button', { name: /^抹除（5\ds）$/ })).toBeVisible()
+  await page.mouse.click(4, 4)
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await page.clock.fastForward(60_000)
+  await expect(dialog).toBeHidden()
+  const tree = async () => (await (await page.request.get('/api/v1/workspace/tree')).json()).entries
+  expect(await tree()).toEqual([expect.objectContaining({ path: 'archive.md' })])
+
+  await trigger.click()
+  await dialog.getByLabel('当前密码').fill(password)
+  await confirm()
+  await expect(dialog.getByRole('button', { name: /^抹除（\d+s）$/ })).toBeDisabled()
+  // 浏览器时钟快进不会推进 Go 时钟；延迟转发，不替换真实鉴权或抹除响应。
+  const serverReady = Date.now() + 60_000
+  await page.route('**/api/v1/user/erase', async route => { await wait(Math.max(0, serverReady - Date.now())); await route.continue() })
+  const erased = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/user/erase', { timeout: 70_000 })
+  await page.clock.fastForward(60_000)
+  expect((await erased).status()).toBe(204)
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
+  expect(await tree()).toEqual([])
+  expect(await page.evaluate(key => localStorage.getItem(key)?.includes('archive.md') ?? false, tabKey)).toBe(false)
+  const draftKeys = await page.evaluate(() => new Promise<IDBValidKey[]>((resolve, reject) => {
+    const request = indexedDB.open('folio-recovery', 1)
+    request.onsuccess = () => {
+      const query = request.result.transaction('drafts').objectStore('drafts').getAllKeys()
+      query.onsuccess = () => { request.result.close(); resolve(query.result) }
+      query.onerror = () => reject(query.error)
+    }
+    request.onerror = () => reject(request.error)
+  }))
+  expect(draftKeys).toEqual(['other-draft'])
+  await page.context().clearCookies()
+  await page.goto('/')
+  await login()
+  expect(await tree()).toEqual([])
+})
 
 test('工作区左下角显示构建版本，手机文件抽屉保留版本标识', async ({ page }) => {
   const { version } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string }

@@ -37,6 +37,7 @@ type mcpDownloads struct {
 	tickets   map[[32]byte]mcpDownloadTicket
 	now       func() time.Time
 	traffic   *trafficMeter
+	guard     func(http.ResponseWriter, int64) (func(), bool)
 }
 
 func newMCPDownloads(authService *auth.Service, workspace func(ownerID int64) (storage.Workspace, string, error)) *mcpDownloads {
@@ -185,6 +186,13 @@ func (s *mcpDownloads) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		fail(&storage.Error{Code: "not_found"})
 		return
+	}
+	if s.guard != nil {
+		release, ok := s.guard(w, ticket.ownerID)
+		if !ok {
+			return
+		}
+		defer release()
 	}
 	store, err := s.validate(ticket.ownerID, ticket.accessTokenID, ticket.workspaceID)
 	if err != nil {

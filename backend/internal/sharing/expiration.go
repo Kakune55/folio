@@ -1,11 +1,27 @@
 package sharing
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"time"
 )
+
+// WithEraseLock 避免后台到期清理与快照抹除交错。
+func (s *Service) WithEraseLock(erase func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return erase()
+}
+
+func DeleteOwnerRecords(tx *sql.Tx, owner int64) error {
+	if _, err := tx.Exec("DELETE FROM grants WHERE share_id IN (SELECT id FROM shares WHERE owner=?)", owner); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM shares WHERE owner=?", owner)
+	return err
+}
 
 func (s *Service) expirationLoop() {
 	defer close(s.stopped)

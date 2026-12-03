@@ -190,7 +190,7 @@ func (a *api) protect(next http.HandlerFunc) http.HandlerFunc {
 		category, limited := privateTrafficCategory(r.Pattern)
 		if transfer, ok := r.Context().Value(trafficRequestKey{}).(*trafficRequest); ok {
 			transfer.quota = principal.TrafficQuota
-			if access != nil {
+			if access != nil && r.Pattern != "GET /api/v1/workspace/archive" {
 				category = trafficAPI
 			}
 			transfer.accountID, transfer.category = principal.ID, category
@@ -242,6 +242,7 @@ func (a *api) protect(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 func (a *api) register(mux *http.ServeMux) {
+	a.registerData(mux)
 	a.registerMCP(mux)
 	a.registerEvents(mux)
 	a.registerPatch(mux)

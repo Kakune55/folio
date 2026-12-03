@@ -18,6 +18,7 @@ type tokenAccess struct {
 var applicationRoutes = map[string]tokenAccess{
 	"GET /application":                {"application", false},
 	"GET /workspace/tree":             {"files", false},
+	"GET /workspace/archive":          {"files", false},
 	"GET /workspace/usage":            {"files", false},
 	"GET /workspace/storage":          {"files", false},
 	"GET /files/metadata":             {"files", false},

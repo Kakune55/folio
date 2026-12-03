@@ -3,7 +3,7 @@ import { SettingsHeader } from './SettingsHeader'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, UserRound, HardDrive, ArrowDownUp, ShieldCheck, AppWindow, Copy, Trash2, RefreshCw, Search, X } from 'lucide-react'
+import { KeyRound, UserRound, HardDrive, ArrowDownUp, ShieldCheck, Database, AppWindow, Copy, Trash2, RefreshCw, Search, X } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { DialogContent, DialogExitSnapshot } from '../../components/ui/dialog-content'
 import { Button } from '../../components/ui/button'
@@ -12,8 +12,9 @@ import type { AccessToken, Principal, TokenPermissions, TrafficUsage } from '../
 import { formatBytes } from '../../services/format'
 import { notify } from '../../stores/notifications'
 import type { createImageTrust } from '../../stores/image-trust'
+import { DataPanel } from './DataPanel'
 
-const sections = [{ key: 'account', name: '账号', icon: UserRound }, { key: 'storage', name: '存储', icon: HardDrive }, { key: 'traffic', name: '流量', icon: ArrowDownUp }, { key: 'privacy', name: '隐私', icon: ShieldCheck }, { key: 'applications', name: '应用', icon: AppWindow }]
+const sections = [{ key: 'account', name: '账号', icon: UserRound }, { key: 'storage', name: '存储', icon: HardDrive }, { key: 'traffic', name: '流量', icon: ArrowDownUp }, { key: 'privacy', name: '隐私', icon: ShieldCheck }, { key: 'data', name: '数据', icon: Database }, { key: 'applications', name: '应用', icon: AppWindow }]
 export function UserSettings({ principal, imageTrust }: { principal: Principal; imageTrust: ReturnType<typeof createImageTrust> }) {
   const [params, setParams] = useSearchParams()
   const usage = useQuery({ queryKey: ['usage', principal.workspaceId], queryFn: api.usage, retry: false })
@@ -23,7 +24,7 @@ export function UserSettings({ principal, imageTrust }: { principal: Principal; 
   return <main className="settings-page user-settings">
     <SettingsHeader principal={principal} page="user" />
     <div className="settings-layout"><aside className="settings-nav"><h1>用户设置</h1><nav aria-label="用户设置">{visible.map(({ key, name, icon: Icon }) => <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => setParams({ tab: key })}><Icon size={17} />{name}</button>)}</nav></aside>
-      <div className="user-settings-body">{page === 'account' ? <AccountPanel principal={principal} /> : page === 'storage' ? <StoragePanel workspaceId={principal.workspaceId} /> : page === 'traffic' ? traffic && <TrafficPanel traffic={traffic} refresh={() => void usage.refetch()} busy={usage.isFetching} /> : page === 'privacy' ? <PrivacyPanel imageTrust={imageTrust} /> : <ApplicationsPanel />}</div>
+      <div className="user-settings-body">{page === 'account' ? <AccountPanel principal={principal} /> : page === 'storage' ? <StoragePanel workspaceId={principal.workspaceId} /> : page === 'traffic' ? traffic && <TrafficPanel traffic={traffic} refresh={() => void usage.refetch()} busy={usage.isFetching} /> : page === 'privacy' ? <PrivacyPanel imageTrust={imageTrust} /> : page === 'data' ? <DataPanel principal={principal} /> : <ApplicationsPanel />}</div>
     </div>
   </main>
 }

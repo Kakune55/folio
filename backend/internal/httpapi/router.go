@@ -59,7 +59,7 @@ func meterTransfer(next http.Handler, meter *trafficMeter) http.Handler {
 			return
 		}
 		switch path {
-		case "/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/me", "/api/v1/workspace/events", "/api/v1/public/challenge", "/api/v1/healthz":
+		case "/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/me", "/api/v1/workspace/events", "/api/v1/public/challenge", "/api/v1/healthz", "/api/v1/user/erase", "/api/v1/user/erase/verify":
 			next.ServeHTTP(w, r)
 			return
 		}

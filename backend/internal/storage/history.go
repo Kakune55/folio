@@ -9,6 +9,19 @@ import (
 	"unicode"
 )
 
+func DeleteOwnerHistory(tx *sql.Tx, owner int64) error {
+	for _, query := range []string{
+		"DELETE FROM history_pending WHERE owner=?",
+		"DELETE FROM history_versions WHERE owner=?",
+		"DELETE FROM history_files WHERE owner=?",
+	} {
+		if _, err := tx.Exec(query, owner); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type HistorySource string
 
 const (

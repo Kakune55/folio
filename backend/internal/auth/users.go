@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -135,6 +136,26 @@ func (s *Service) SaveUser(id int64, input UserInput) (User, error) {
 }
 func (s *Service) ChangePassword(id int64, oldPassword, newPassword string) error {
 	return s.setPassword(id, &oldPassword, newPassword)
+}
+
+func (s *Service) VerifyPassword(id int64, password string) error {
+	if !s.loginMu.TryLock() {
+		return ErrLoginBusy
+	}
+	defer s.loginMu.Unlock()
+	key := fmt.Sprintf("erase:%d", id)
+	if err := s.recordAttempt(key); err != nil {
+		return err
+	}
+	var salt, hash []byte
+	if err := s.db.QueryRow("SELECT salt,hash FROM account WHERE id=? AND enabled=1", id).Scan(&salt, &hash); err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare(argon2.IDKey([]byte(password), salt, 3, 64*1024, 1, 32), hash) != 1 {
+		return ErrCredentials
+	}
+	s.clearAttempts(key)
+	return nil
 }
 func (s *Service) ResetUserPassword(id int64, newPassword string) error {
 	return s.setPassword(id, nil, newPassword)

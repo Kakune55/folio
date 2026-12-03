@@ -40,6 +40,13 @@ func (a *api) administrator(next http.HandlerFunc) http.HandlerFunc {
 		next(w, r)
 	})
 }
+
+func (a *api) guardAdminTarget(w http.ResponseWriter, id int64) (func(), bool) {
+	if a.System == nil || id == 0 || id == a.OwnerID {
+		return func() {}, true
+	}
+	return a.System.guardAccount(w, id)
+}
 func (a *api) registerUsers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/admin/users", a.administrator(func(w http.ResponseWriter, r *http.Request) {
 		offset, limit, ok := pagination(w, r)
@@ -100,6 +107,11 @@ func (a *api) registerUsers(mux *http.ServeMux) {
 		if !decodeJSON(w, r, 8192, &input) {
 			return
 		}
+		release, ok := a.guardAdminTarget(w, id)
+		if !ok {
+			return
+		}
+		defer release()
 		u, err := a.Auth.SaveUser(id, input)
 		if err != nil {
 			userError(w, err)
@@ -123,6 +135,11 @@ func (a *api) registerUsers(mux *http.ServeMux) {
 			userError(w, err)
 			return
 		}
+		release, ok := a.guardAdminTarget(w, id)
+		if !ok {
+			return
+		}
+		defer release()
 		if meter := a.trafficMeter(); meter != nil {
 			if err := meter.reset(id); err != nil {
 				userError(w, err)
@@ -143,6 +160,11 @@ func (a *api) registerUsers(mux *http.ServeMux) {
 		if !decodeJSON(w, r, 8192, &body) {
 			return
 		}
+		release, ok := a.guardAdminTarget(w, id)
+		if !ok {
+			return
+		}
+		defer release()
 		if err = a.Auth.ResetUserPassword(id, body.Password); err != nil {
 			userError(w, err)
 			return

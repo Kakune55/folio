@@ -25,6 +25,8 @@ type accountWorkspace struct {
 	store   storage.Workspace
 	index   *search.Index
 	id      string
+	gate    sync.RWMutex
+	erase   eraseChallenge
 }
 type Accounts struct {
 	eventsStopped bool
@@ -42,6 +44,7 @@ type Accounts struct {
 	traffic       *trafficMeter
 	trafficStop   func()
 	handler       http.Handler
+	now           func() time.Time
 
 	shareChallenges *shareChallenges
 }
@@ -88,7 +91,7 @@ func newAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service, now fu
 		cfg.Limits = saved.Limits
 		cfg.IndexLimit = saved.IndexLimit
 	}
-	a := &Accounts{started: time.Now(), cfg: cfg, auth: accounts, assets: assets, backend: backend, entries: map[int64]*accountWorkspace{}, traffic: newTrafficMeter(accounts.Database(), now, cfg.TrafficReset)}
+	a := &Accounts{started: time.Now(), now: now, cfg: cfg, auth: accounts, assets: assets, backend: backend, entries: map[int64]*accountWorkspace{}, traffic: newTrafficMeter(accounts.Database(), now, cfg.TrafficReset)}
 	a.shares, err = sharing.Open(accounts.Database(), func(id int64) (storage.Workspace, bool, error) {
 		user, e := a.auth.User(id)
 		if e != nil {
@@ -119,6 +122,7 @@ func newAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service, now fu
 		return entry.store, entry.id, nil
 	})
 	a.downloads.traffic = a.traffic
+	a.downloads.guard = a.guardAccount
 	a.base = New(assets, a.options())
 	if cfg.DemoMode && !demoSeeded {
 		if err := a.seedDemoWorkspace(demoUser); err != nil {
@@ -225,6 +229,15 @@ func (a *Accounts) dispatch(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
 				writeError(w, 503, "workspace_unavailable", "工作区打开失败，请重试或联系管理员", nil)
 				return
+			}
+			// SSE 不修改数据且会长期保持连接；真正的抹除在鉴权后取得独占锁。
+			if !((r.Method == http.MethodPost && r.URL.Path == "/api/v1/user/erase") || r.URL.Path == "/api/v1/workspace/events") {
+				if !entry.gate.TryRLock() {
+					attributeTraffic(r, 0, trafficNotes)
+					eraseConflict(w)
+					return
+				}
+				defer entry.gate.RUnlock()
 			}
 			entry.handler.ServeHTTP(w, r)
 			return

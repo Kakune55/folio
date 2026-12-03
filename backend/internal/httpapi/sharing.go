@@ -269,6 +269,11 @@ func (a *api) publicTraffic(next http.HandlerFunc) http.HandlerFunc {
 				shareError(w, err)
 				return
 			}
+			release, ok := a.System.guardAccount(w, id)
+			if !ok {
+				return
+			}
+			defer release()
 			attributeTraffic(r, id, trafficShares)
 			if !meter.allow(w, id, quota, true) {
 				return

@@ -43,6 +43,7 @@ export class DraftManager {
   private queue = Promise.resolve()
   private timer?: ReturnType<typeof setTimeout>
   private started = false
+  private erased = false
   private channel?: BroadcastChannel
   private refreshTimer?: ReturnType<typeof setTimeout>
   private listeners = new Set<() => void>()
@@ -66,10 +67,14 @@ export class DraftManager {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush() })
     try {
       this.channel = new BroadcastChannel('folio-recovery')
-      this.channel.onmessage = (event) => { if (event.data === this.scope) { clearTimeout(this.refreshTimer); this.refreshTimer = setTimeout(() => void this.refresh().catch((error) => this.failed(error)), 500) } }
+      this.channel.onmessage = (event) => {
+        if (event.data?.erased === this.scope) this.stopAfterErase()
+        else if (event.data === this.scope) { clearTimeout(this.refreshTimer); this.refreshTimer = setTimeout(() => void this.refresh().catch((error) => this.failed(error)), 500) }
+      }
     } catch { /* 不支持广播时，打开恢复窗口仍会重新读取本机记录。 */ }
   }
   private capture() {
+    if (this.erased) return
     const active = new Set<string>()
     for (const session of this.sessions.list()) {
       active.add(session.id)
@@ -112,7 +117,9 @@ export class DraftManager {
   flush(): Promise<void> {
     clearTimeout(this.timer)
     const operation = this.queue.then(async () => {
+      if (this.erased) return
       const db = await this.db
+      if (this.erased) return
       if (!db) throw new Error('恢复存储尚未启动')
       const changes = new Map(this.pending); this.pending.clear()
       try {
@@ -125,12 +132,20 @@ export class DraftManager {
         }
         this.set({ phase: this.pending.size ? 'pending' : 'ready', warning: '' })
       } catch (error) {
-        for (const [id, value] of changes) if (!this.pending.has(id)) this.pending.set(id, value)
+        if (!this.erased) for (const [id, value] of changes) if (!this.pending.has(id)) this.pending.set(id, value)
         throw error
       }
     })
-    this.queue = operation.catch((error) => this.failed(error))
+    this.queue = operation.catch((error) => { if (!this.erased) this.failed(error) })
     return operation
+  }
+  stopAfterErase(broadcast = false) {
+    this.erased = true
+    this.sessions.markErased()
+    clearTimeout(this.timer); clearTimeout(this.refreshTimer)
+    this.pending.clear(); this.seen.clear(); this.set({ phase: 'ready', warning: '', entries: [] })
+    if (broadcast) this.channel?.postMessage({ erased: this.scope })
+    return this.queue
   }
   async retry() {
     // 初始化失败后允许重新打开；从不清空或重建已有恢复数据库。
@@ -140,7 +155,7 @@ export class DraftManager {
   }
   async refresh() {
     const db = await this.db
-    if (!db) return
+    if (!db || this.erased) return
     const entries: DraftSummary[] = [], own = new Set(Array.from(this.seen.values(), draft => draft.id))
     for (const [id, draft] of this.pending) if (!draft) own.add(id)
     const transaction = db.transaction('drafts', 'readonly'), done = transactionDone(transaction)
@@ -153,7 +168,7 @@ export class DraftManager {
       cursor.continue()
     }
     await done
-    this.set({ entries: entries.sort((a, b) => b.updatedAt - a.updatedAt) })
+    if (!this.erased) this.set({ entries: entries.sort((a, b) => b.updatedAt - a.updatedAt) })
   }
   private async read(id: string): Promise<unknown> {
     const db = await this.db
@@ -190,4 +205,15 @@ export function getDraftManager(scope: string, sessions: WorkspaceSessions) {
   if (manager && manager.scope !== scope) throw new Error('工作区身份已变化，请保留草稿后重新加载页面')
   manager ??= new DraftManager(scope, sessions)
   return manager
+}
+
+export async function eraseLocalDrafts(scope: string) {
+  if (manager?.scope === scope) await manager.stopAfterErase(true)
+  const db = await openDatabase()
+  try {
+    const transaction = db.transaction('drafts', 'readwrite', { durability: 'strict' }), done = transactionDone(transaction)
+    const cursorRequest = transaction.objectStore('drafts').index('scope').openCursor(IDBKeyRange.only(scope))
+    cursorRequest.onsuccess = () => { const cursor = cursorRequest.result; if (cursor) { cursor.delete(); cursor.continue() } }
+    await done
+  } finally { db.close() }
 }

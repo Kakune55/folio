@@ -137,6 +137,31 @@ func (t *trafficMeter) reset(accountID int64) error {
 	return nil
 }
 
+func (t *trafficMeter) eraseAccount(accountID int64, erase func(*sql.Tx) error) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tx, err := t.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = erase(tx); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM traffic_usage WHERE account_id=?", accountID); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	for key := range t.pending {
+		if key.accountID == accountID {
+			delete(t.pending, key)
+		}
+	}
+	return nil
+}
+
 func (t *trafficMeter) run(stop <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	ticker := time.NewTicker(30 * time.Second)
@@ -224,7 +249,7 @@ func privateTrafficCategory(pattern string) (trafficCategory, bool) {
 	switch pattern {
 	case "POST /api/v1/uploads", "GET /api/v1/files/download", "GET /api/v1/files/preview":
 		return trafficAttachments, true
-	case "GET /api/v1/exports", "GET /api/v1/exports/image":
+	case "GET /api/v1/exports", "GET /api/v1/exports/image", "GET /api/v1/workspace/archive":
 		return trafficExports, true
 	case "POST /api/v1/shares", "PUT /api/v1/shares/{id}":
 		return trafficNotes, true

@@ -412,6 +412,62 @@
         ]
       }
     },
+    "/workspace/archive": {
+      "get": {
+        "operationId": "exportWorkspaceArchive",
+        "summary": "导出工作区 ZIP",
+        "description": "流式导出本人工作区的原始文件与相对目录，不含链接、特殊文件、回收站、历史快照及应用元数据。不保证整个工作区为同一时间点；不支持 Range。实际传输计入 exports；浏览器可先预检鉴权及额度。",
+        "tags": ["存储"],
+        "security": [{"accessToken": []}, {"sessionCookie": []}],
+        "x-folio-permissions": {"files": "read"},
+        "parameters": [{"name": "X-Folio-Traffic-Check", "in": "header", "schema": {"type": "string", "const": "1"}}],
+        "responses": {
+          "200": {"description": "工作区 ZIP", "headers": {"Content-Disposition": {"description": "attachment；文件名 folio-<用户名>-<YYYYMMDD>.zip，非 ASCII 名称使用 RFC 5987 filename*", "schema": {"type": "string"}}}, "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}},
+          "204": {"description": "仅预检，不导出正文"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "409": {"$ref": "#/components/responses/409"},
+          "429": {"$ref": "#/components/responses/TrafficExceeded"},
+          "500": {"$ref": "#/components/responses/500"},
+          "503": {"$ref": "#/components/responses/503"}
+        }
+      }
+    },
+    "/user/erase/verify": {
+      "post": {
+        "operationId": "verifyEraseAccountData",
+        "summary": "核验当前密码以确认抹除账号数据",
+        "description": "仅验证，不删除任何数据。每个账号只保留最新一次确认，凭证绑定当前登录会话，服务重启即失效。",
+        "x-folio-browser-only": true,
+        "security": [{"sessionCookie": [], "csrfToken": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "maxLength": 1024}}}}}},
+        "responses": {
+          "200": {"description": "核验成功", "content": {"application/json": {"schema": {"type": "object", "required": ["proof"], "properties": {"proof": {"type": "string"}}}}}},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"description": "密码错误（invalid_password）或来源／CSRF 校验失败", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"$ref": "#/components/responses/409"},
+          "429": {"$ref": "#/components/responses/429"}
+        }
+      }
+    },
+    "/user/erase": {
+      "post": {
+        "operationId": "eraseAccountData",
+        "summary": "抹除本人账号数据",
+        "description": "服务端再次校验密码。只接受验证后满 60 秒且不超过 5 分钟的凭证；符合时效的凭证只可提交一次。删除工作区、回收、历史、分享、搜索索引及流量数据；保留账号、会话、访问令牌及配额。抹除执行期间同账号其他写入返回 409。",
+        "x-folio-browser-only": true,
+        "security": [{"sessionCookie": [], "csrfToken": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password", "proof"], "properties": {"password": {"type": "string", "maxLength": 1024}, "proof": {"type": "string"}}}}}},
+        "responses": {
+          "204": {"description": "已抹除"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"description": "凭证缺失、无效或不在有效时间（erase_not_verified）、密码错误（invalid_password）或来源／CSRF 校验失败", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"$ref": "#/components/responses/409"},
+          "429": {"$ref": "#/components/responses/429"},
+          "500": {"description": "erase_failed：操作未完成，部分文件可能已经删除", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/workspace/usage": {
       "get": {
         "operationId": "getUsage",

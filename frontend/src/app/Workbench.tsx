@@ -355,7 +355,7 @@ export default function Workbench({ onLogout, workspaceId, principal, imageTrust
   }, [loadComparison, setNotice])
 
   useEffect(() => {
-    const beforeUnload = (event: BeforeUnloadEvent) => { if (uploading || uploads.length || workspace.list().some((session) => session.composing || session.dirty || session.pendingUploads > 0 || session.state === 'saving')) event.preventDefault() }
+    const beforeUnload = (event: BeforeUnloadEvent) => { if (!workspace.isErased() && (uploading || uploads.length || workspace.list().some((session) => session.composing || session.dirty || session.pendingUploads > 0 || session.state === 'saving'))) event.preventDefault() }
     const keydown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return
       if (location.pathname !== '/') return

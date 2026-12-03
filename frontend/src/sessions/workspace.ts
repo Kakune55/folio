@@ -30,6 +30,7 @@ export class WorkspaceSessions {
   private reservations = new Set<string>()
   private transport?: SaveTransport
   private suspended = false
+  private erased = false
   private bufferListeners = new Set<() => void>()
   constructor(files: FileInput[] = [], transport?: SaveTransport) { this.transport = transport; files.forEach((file) => this.add(file)) }
   add(file: FileInput) {
@@ -218,6 +219,8 @@ export class WorkspaceSessions {
   }
   setMode(path: string, mode: EditorMode) { const session = this.get(path); if (session.mode === mode) return; session.mode = mode; this.emit() }
   suspend() { this.suspended = true; for (const timer of this.timers.values()) clearTimeout(timer); this.timers.clear() }
+  markErased() { this.erased = true; this.suspend() }
+  isErased() { return this.erased }
   restoreDraft(file: FileInput & { original: string }, conflict: boolean) {
     if (this.has(file.path) || this.isLocked(file.path)) throw new Error('该文件已有标签页，请先保存并关闭，或把恢复稿另存为新文件')
     const session = this.add(file)

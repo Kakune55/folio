@@ -54,6 +54,9 @@ export type MoveLinkPlan = { id: string; count: number; files: { source: string;
 export type MoveLinkResult = { path: string; status: 'updated' | 'skipped' | 'failed'; reason?: string; backupId?: string; revision?: string }
 
 export const api = {
+  checkWorkspaceArchive: () => request<void>('/workspace/archive', { headers: { 'X-Folio-Traffic-Check': '1' } }),
+  verifyErase: (password: string, signal: AbortSignal) => request<{ proof: string }>('/user/erase/verify', { method: 'POST', body: JSON.stringify({ password }), signal }),
+  eraseWorkspace: (password: string, proof: string) => request<void>('/user/erase', { method: 'POST', body: JSON.stringify({ password, proof }) }),
   tokens: () => request<{ entries: AccessToken[] }>('/user/tokens'),
   createToken: (name: string, expiresAt: number, permissions: TokenPermissions) => request<AccessToken & { token: string }>('/user/tokens', { method: 'POST', body: JSON.stringify({ name, expiresAt, permissions }) }),
   deleteToken: (id: number) => request('/user/tokens/' + id, { method: 'DELETE' }),
@@ -117,6 +120,7 @@ export function downloadBlob(path: string, blob: Blob) {
 function workspaceFileURL(route: string, path: string) { return `/api/v1/${route}?path=${encodeURIComponent(path)}${workspaceScope ? `&workspace=${encodeURIComponent(workspaceScope)}` : ''}` }
 export const fileURL = (path: string, preview = false) => workspaceFileURL(preview ? 'files/preview' : 'files/download', path)
 export const exportImageURL = (path: string) => workspaceFileURL('exports/image', path)
+export const workspaceArchiveURL = () => `/api/v1/workspace/archive${workspaceScope ? `?workspace=${encodeURIComponent(workspaceScope)}` : ''}`
 export async function uploadFile(file: File, directory: string, onProgress?: (percent: number) => void, imageOnly = false, signal?: AbortSignal): Promise<FileMetadata> {
   const [settings, usage] = await Promise.all([
     request<{ limits: UploadLimits }>('/settings', { signal }),
