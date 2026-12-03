@@ -758,6 +758,7 @@ button.diff-number:hover { color: var(--foreground); text-decoration: underline;
 .setting-panel-heading h2 { margin: 0; }
 .setting-panel-content { padding: 20px; }
 .data-panel-content hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0 0; }
+.data-panel-content h3 { margin: 20px 0 12px; font-size: 13px; font-weight: 600; color: var(--muted-foreground); }
 .setting-panel h3 { font-size: 14px; margin: 24px 0 8px; }
 .setting-description { font-size: 12px; line-height: 1.8; color: var(--muted-foreground); margin: 8px 0 16px; overflow-wrap: anywhere; }
 .account-identity { display: flex; align-items: center; gap: 12px; font-weight: 600; margin: 0; }
