@@ -381,7 +381,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .tabs-row { min-height: 44px; }
   .tabs { flex: 1; min-width: 0; }
   .mobile-editor-actions .button-icon { width: 40px; height: 40px; }
-  .statusbar { min-height: 32px; height: auto; flex-shrink: 0; padding-bottom: max(0px, calc(env(safe-area-inset-bottom) - 12px)); }
+  .statusbar { min-height: 32px; height: auto; flex-shrink: 0; padding-bottom: max(0px, calc(env(safe-area-inset-bottom) - 8px)); padding-inline: max(10px, calc(env(safe-area-inset-bottom) * .7), env(safe-area-inset-left)) max(10px, calc(env(safe-area-inset-bottom) * .7), env(safe-area-inset-right)); }
   .mode-switch .button { min-height: 40px; }
   .notice { flex-wrap: wrap; gap: 6px; }
   .notice > span { flex: 1 1 180px; min-width: 0; }
