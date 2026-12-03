@@ -15,6 +15,7 @@
 .image-preview-actions .button, .image-preview-heading .button { color: var(--foreground); min-height: 36px; }
 .image-preview-actions .button:hover, .image-preview-heading .button:hover { background: var(--surface-hover); }
 .image-preview-actions .button[aria-pressed='true'] { background: var(--surface-hover); color: var(--foreground); }
+.image-preview-actions .button-primary, .image-preview-actions .button-primary:hover { color: var(--background); background: var(--foreground); }
 .image-preview-dimensions { padding-inline: 8px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .image-preview-hint { width: max-content; max-width: 100%; margin: 8px auto 0; padding: 3px 8px; border-radius: 4px; background: rgb(5 8 13 / .85); color: var(--muted-foreground); font-size: 11px; }
 .image-preview-stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; cursor: grab; outline: none; }
