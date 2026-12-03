@@ -49,6 +49,9 @@ test('保存两次后按原文比较和恢复，未保存修改时禁止恢复',
   await expect(diff.locator('.diff-equal').filter({ hasText: '# 发布计划' })).toBeVisible()
   await diff.getByRole('button', { name: '折叠 2 行' }).press('Enter')
   await expect(diff.locator('.diff-equal').filter({ hasText: '# 发布计划' })).toHaveCount(0)
+  await diff.getByRole('button', { name: '在编辑器中定位第 7 行', exact: true }).click()
+  await expect(editor).toBeFocused()
+  expect(await page.evaluate(() => document.getSelection()?.anchorNode?.parentElement?.closest('.cm-line')?.textContent)).toContain('补充已验证的回滚步骤')
   if (process.env.FOLIO_DIFF_SCREENSHOTS) {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await page.screenshot({ path: '/tmp/diff-history-dark.png' })

@@ -20,7 +20,7 @@ function timeLabel(value: string) {
   return relative.format(-Math.floor(seconds / 86400), 'day')
 }
 
-export function HistoryPanel({ session, onRestore }: { session: Session; onRestore: (id: string) => Promise<void> }) {
+export function HistoryPanel({ session, onRestore, onLine }: { session: Session; onRestore: (id: string) => Promise<void>; onLine?: (line: number) => void }) {
   const [offset, setOffset] = useState(0)
   const [selected, setSelected] = useState('')
   const [restoring, setRestoring] = useState(false)
@@ -45,7 +45,7 @@ export function HistoryPanel({ session, onRestore }: { session: Session; onResto
     {chosen && <section className="history-comparison" aria-label="历史版本对比">
       {content.isPending && <p role="status">正在读取快照…</p>}
       {content.isError && <p role="alert">{content.error.message} <Button onClick={() => { void list.refetch(); void content.refetch() }}>重试</Button></p>}
-      {content.data && <><DiffView key={chosen.id} before={content.data.content} after={original} label="版本行差异" />
+      {content.data && <><DiffView key={chosen.id} before={content.data.content} after={original} label="版本行差异" onLine={session.dirty ? undefined : onLine} />
         <div className="history-restore"><Button variant="primary" title="恢复会保留当前保存版，并清空编辑器撤销历史。" disabled={!!blocked || restoring} onClick={async () => {
           setRestoring(true); setFailure('')
           try { await onRestore(chosen.id); changePage(0); void list.refetch() }

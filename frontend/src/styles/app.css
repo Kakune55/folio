@@ -635,6 +635,8 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .diff-line { display: flex; white-space: pre; }
 .diff-line code { font: inherit; padding: 0 12px 0 0; }
 .diff-number { flex: 0 0 5ch; text-align: right; padding-right: 5px; color: var(--muted-foreground); background: color-mix(in srgb, var(--diff-row-bg, var(--sidebar)) 65%, var(--background)); user-select: none; font-variant-numeric: tabular-nums; }
+button.diff-number { border: 0; margin: 0; font: inherit; line-height: inherit; cursor: pointer; }
+button.diff-number:hover { color: var(--foreground); text-decoration: underline; }
 .diff-sign { flex: 0 0 3ch; text-align: center; user-select: none; color: var(--diff-row-fg); }
 .diff-delete { --diff-row-bg: var(--diff-delete-bg); --diff-row-fg: var(--diff-delete-fg); background: var(--diff-row-bg); }
 .diff-insert { --diff-row-bg: var(--diff-insert-bg); --diff-row-fg: var(--diff-insert-fg); background: var(--diff-row-bg); }

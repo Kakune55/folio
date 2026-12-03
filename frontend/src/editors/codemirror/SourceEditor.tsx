@@ -67,6 +67,8 @@ function tableNavigationKeys(options: { canEdit: () => boolean; onBoundary: () =
 
 export type EditorFeedback = { workspaceId: string; positionKey?: string; onWordCount?: (id: string, generation: number, count: WordCount) => void }
 
+const revealedUpdates = new Set<string>()
+
 export default function SourceEditor({ session, sessions, onBlocked, bridge, searchTarget, onSearchLocated, navigationTarget, formatbarVisible = true, workspaceId, positionKey, onWordCount }: EditorFeedback & { navigationTarget?: HTMLElement | null; formatbarVisible?: boolean; session: Session; sessions: WorkspaceSessions; onBlocked?: (message: string) => void; bridge?: EditorBridge; searchTarget?: SearchTarget; onSearchLocated?: SearchLocated }) {
   const [navigationView, setNavigationView] = useState<EditorView | null>(null)
   const editorView = useRef<EditorView | null>(null)
@@ -256,7 +258,18 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
       const description = LanguageDescription.matchFilename(languages, session.path)
       if (description) void description.load().then((support) => { if (!disposed) view.dispatch({ effects: language.reconfigure(support) }) }).catch(() => onBlocked?.('语言高亮加载失败，当前仍可编辑纯文本。'))
     }
-    if (saved) {
+    // 远程变更后首次挂载时定位到第一处改动；同一次变更只定位一次。
+    const firstMark = session.externalUpdate && !revealedUpdates.has(session.externalUpdate.id) ? session.externalUpdate.marks[0] : undefined
+    if (firstMark && session.externalUpdate) {
+      const updateId = session.externalUpdate.id
+      const line = view.state.doc.line(Math.min(Math.max(1, firstMark.line), view.state.doc.lines))
+      restoreFrame.current = requestAnimationFrame(() => {
+        restoreFrame.current = null
+        revealedUpdates.add(updateId)
+        // 已在可视区时不滚动；否则留出约三分之一视口的上下文。
+        view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: 'nearest', yMargin: Math.round(view.scrollDOM.clientHeight / 3) }) })
+      })
+    } else if (saved) {
       const position = saved
       restoreFrame.current = requestAnimationFrame(() => {
         restoreFrame.current = null
