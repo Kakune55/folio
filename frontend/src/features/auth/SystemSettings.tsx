@@ -80,7 +80,7 @@ export function SystemSettings({ principal }: { principal: Principal }) {
           <label htmlFor="user-traffic-quota">每周流量</label><div className="quota-input"><input id="user-traffic-quota" type="number" min="0" step="any" value={trafficQuota} onChange={(e) => setTrafficQuota(e.target.value)} /><select aria-label="每周流量单位" value={trafficUnit} onChange={(e) => setTrafficUnit(Number(e.target.value))}><option value={1024 ** 2}>MB</option><option value={1024 ** 3}>GB</option><option value={1024 ** 4}>TB</option></select>
             {editing && editing !== 'new' && <Dialog.Root open={resetTraffic} onOpenChange={open => { if (!busy) { setResetTraffic(open); setTrafficError('') } }}>
               <Dialog.Trigger asChild><Button variant="outline" type="button" disabled={busy}>重置流量</Button></Dialog.Trigger>
-              <Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content" aria-describedby={undefined}>
+              <Dialog.Portal><Dialog.Overlay className="dialog-overlay dialog-nested" /><DialogContent className="dialog-content dialog-nested" aria-describedby={undefined}>
                 <Dialog.Title>重置本周流量？</Dialog.Title>
                 {trafficError && <p className="form-error" role="alert">{trafficError}</p>}
                 <div className="dialog-actions"><Dialog.Close asChild><Button variant="outline" type="button" disabled={busy}>取消</Button></Dialog.Close><Button variant="primary" type="button" disabled={busy} onClick={async () => {

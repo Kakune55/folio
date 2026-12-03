@@ -61,8 +61,8 @@ function StoragePanel({ workspaceId }: { workspaceId: string }) {
 const trafficCategories = [ ['notes', '笔记', 'documents'], ['attachments', '附件', 'images'], ['shares', '分享', 'shares'], ['exports', '导出', 'other'], ['api', 'API', 'index'] ] as const
 function TrafficStorage({ traffic }: { traffic: TrafficUsage }) {
   const percent = Math.min(100, traffic.used / traffic.quota * 100)
-  return <section aria-labelledby="traffic-heading"><h3 id="traffic-heading">本周流量</h3>
-    <div className="storage-total"><strong>{formatBytes(traffic.used)}</strong><span>/ {formatBytes(traffic.quota)}</span></div>
+  return <section className="storage-traffic" aria-labelledby="traffic-heading"><h3 id="traffic-heading">本周流量</h3>
+    <div className="storage-total"><strong>{formatBytes(traffic.used)}</strong><span>已使用，共 {formatBytes(traffic.quota)}</span></div>
     <div className="storage-composition" role="progressbar" aria-label="本周流量使用率" aria-valuenow={Math.round(percent * 10) / 10}><span className="storage-color-documents" style={{ width: `${percent}%` }} /></div>
     <ul className="storage-categories">{trafficCategories.map(([key, label, color]) => <li key={key}><span><i className={`storage-color-${color}`} />{label}</span><strong>{formatBytes(traffic.categories[key])}</strong></li>)}</ul>
   </section>

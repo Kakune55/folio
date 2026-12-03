@@ -183,6 +183,10 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .status-divider { border-left: 1px solid var(--border); padding-left: 10px; margin-left: 10px; }
 .dialog-overlay { position: fixed; inset: 0; background: #0006; z-index: 30; }
 .dialog-content { --dialog-position: translate(-50%, -50%); position: fixed; top: 50%; left: 50%; transform: var(--dialog-position); width: min(460px, calc(100vw - 32px)); max-height: 85dvh; overflow: auto; padding: 28px; background: var(--background); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 50px #0003; z-index: 31; font-size: 13px; line-height: 1.8; }
+.dialog-overlay.dialog-nested { z-index: 32; }
+.dialog-content.dialog-nested { z-index: 33; }
+.storage-traffic { margin-top: 28px; }
+.storage-traffic > h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
 .dialog-overlay[data-state='open'] { animation: motion-fade-in var(--motion-base) var(--ease-out) both; }
 .dialog-overlay[data-state='closed'] { animation: motion-fade-out var(--motion-fast) var(--ease-in) both; }
 .dialog-content[data-state='open'] { animation: motion-dialog-in var(--motion-base) var(--ease-out) both; }
