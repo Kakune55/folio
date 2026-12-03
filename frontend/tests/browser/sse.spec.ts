@@ -82,7 +82,9 @@ test('Agent 更新即时加载、黄绿标记与删除红三角、接受清除�
     expect(writes).toEqual([])
     const disk = await (await agent.get(url)).json()
     await page.context().setOffline(true)
-    await expect(page.getByText(/实时通知.*(?:断开|暂停)/)).toBeVisible()
+    // 离线只显示统一的离线横幅，不重复提示实时通知断开。
+    await expect(page.getByText('离线，无法连接服务器', { exact: true })).toBeVisible()
+    await expect(page.getByText(/实时通知.*(?:断开|暂停)/)).toHaveCount(0)
     expect((await agent.put(url, { headers: { 'If-Match': `"${disk.revision}"` }, data: { content: next + '离线期间的新内容\n' } })).status()).toBe(200)
     await page.context().setOffline(false)
     await expect(editor).toContainText('离线期间的新内容', { timeout: 6000 })
@@ -494,10 +496,12 @@ for (const mode of ['source', 'rich'] as const) {
           await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme)
           await expect(peek).toBeVisible()
           if (mode === 'source') {
-            const line = await editor.locator('.cm-line').filter({ hasText: '共同中行' }).boundingBox()
-            const number = await page.locator('.cm-lineNumbers .cm-gutterElement').filter({ hasText: /^3$/ }).boundingBox()
-            expect(line).not.toBeNull(); expect(number).not.toBeNull()
-            expect(Math.abs(line!.y - number!.y)).toBeLessThan(4)
+            // 行内详情插入后 gutter 在下一轮测量才更新，轮询等待布局稳定。
+            await expect.poll(async () => {
+              const line = await editor.locator('.cm-line').filter({ hasText: '共同中行' }).boundingBox()
+              const number = await page.locator('.cm-lineNumbers .cm-gutterElement').filter({ hasText: /^3$/ }).boundingBox()
+              return line && number ? Math.abs(line.y - number.y) : Infinity
+            }).toBeLessThan(4)
           }
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
           await page.screenshot({ path: `${output}/peek-${mode}-${width}-${theme}.png`, animations: 'disabled', caret: 'hide' })
