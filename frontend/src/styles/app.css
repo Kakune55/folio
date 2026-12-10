@@ -1022,3 +1022,23 @@ button.diff-number:hover { color: var(--foreground); text-decoration: underline;
   .sidebar-hidden .tabs-row { padding-left: 42px; transition: padding-left var(--motion-base) var(--ease-out); }
 }
 .explorer-heading:has(.explorer-tools) { justify-content: flex-end; }
+.kind-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.kind-option { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 8px 12px; background: transparent; border: 1px solid var(--border); border-radius: 8px; color: var(--muted-foreground); font: inherit; font-size: 13px; cursor: pointer; transition: background-color .18s ease, border-color .18s ease, color .18s ease, transform .18s ease; }
+.kind-option svg { transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+.kind-option:hover { background: var(--surface-hover); color: var(--foreground); }
+.kind-option:active { transform: scale(.97); }
+.kind-option[aria-checked="true"] { border-color: var(--foreground); background: var(--surface-hover); color: var(--foreground); }
+.kind-option[aria-checked="true"] svg { transform: translateY(-2px) scale(1.15); }
+.kind-option:focus-visible { outline: 2px solid var(--foreground); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .kind-option, .kind-option svg { transition: none; } }
+.separator-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .26s ease, opacity .2s ease; }
+.separator-collapse[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
+.separator-inner { overflow: hidden; min-height: 0; }
+.separator-label { font-size: 12px; margin: 16px 0 6px; }
+.separator-list { display: flex; gap: 6px; padding: 1px; }
+.separator-option { flex: 1; padding: 6px 4px; background: transparent; border: 1px solid var(--border); border-radius: 6px; color: var(--muted-foreground); font: inherit; font-size: 12px; cursor: pointer; transition: background-color .18s ease, border-color .18s ease, color .18s ease, transform .18s ease; }
+.separator-option:hover { background: var(--surface-hover); color: var(--foreground); }
+.separator-option:active { transform: scale(.97); }
+.separator-option[aria-checked="true"] { border-color: var(--foreground); background: var(--surface-hover); color: var(--foreground); }
+.separator-option:focus-visible { outline: 2px solid var(--foreground); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .separator-collapse, .separator-option { transition: none; } }

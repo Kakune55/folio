@@ -151,6 +151,7 @@ function EntryRow({ entry, ...props }: TreeProps & { depth: number; entry: Entry
   const [error, setError] = useState('')
   const directory = entry.kind === 'directory'
   const drag = useEntryDrag()
+  const dropPath = directory ? entry.path : entry.path.split('/').slice(0, -1).join('/')
   useEffect(() => {
     if (!directory || expanded || drag.target !== entry.path) return
     const timer = setTimeout(() => { setMotion(null); setExpanded(true) }, 600)
@@ -196,7 +197,7 @@ function EntryRow({ entry, ...props }: TreeProps & { depth: number; entry: Entry
         try { await props.onRename(renameEntry, name); setRenaming(false); const parent = entry.path.split('/').slice(0, -1).join('/'); const destination = parent ? `${parent}/${name}` : name; focusEntry(nav, destination) } catch (problem) { setError(problem instanceof Error ? problem.message : '重命名失败') } finally { setBusy(false) }
       }}><input aria-label={`重命名 ${entry.name}`} value={name} disabled={busy} maxLength={255} autoFocus onFocus={(event) => { const dot = !directory ? name.lastIndexOf('.') : -1; event.target.setSelectionRange(0, dot > 0 ? dot : name.length) }} onChange={(event) => setName(event.target.value)} /><Button variant="primary" size="icon" type="submit" aria-label="确认重命名" disabled={busy}><Check size={13} /></Button><Button size="icon" type="button" aria-label="取消重命名" disabled={busy} onClick={(event) => { setRenaming(false); focusEntry(event.currentTarget.closest('nav'), entry.path) }}><X size={13} /></Button></form> : <>
         {directory && <button className="entry-expander" style={{ left: 4 + props.depth * 14 }} aria-label={`${expanded ? '收起' : '展开'} ${entry.name}`} onPointerDown={event => event.stopPropagation()} onClick={toggleExpanded}><ChevronRight size={13} className={expanded ? 'expanded' : ''} /></button>}
-        <button data-entry-path={entry.path} draggable={!touchInput && !props.disabled && !drag.busy && !busy && !(selected && choices.length > 1)} onDragStart={(event) => { props.selection.context(entry); drag.start(event, entry) }} onDragEnd={drag.end} onDragOver={directory ? (event) => drag.over(event, entry.path) : undefined} onDragLeave={directory ? drag.leave : undefined} onDrop={directory ? (event) => { if (drag.drop(event, entry.path)) changeExpanded(true) } : undefined} onKeyDown={(event) => {
+        <button data-entry-path={entry.path} draggable={!touchInput && !props.disabled && !drag.busy && !busy && !(selected && choices.length > 1)} onDragStart={(event) => { props.selection.context(entry); drag.start(event, entry) }} onDragEnd={drag.end} onDragOver={(event) => drag.over(event, dropPath)} onDragLeave={drag.leave} onDrop={(event) => { if (drag.drop(event, dropPath) && directory) changeExpanded(true) }} onKeyDown={(event) => {
           if (event.altKey || event.ctrlKey || event.metaKey) return
           if (event.key === 'F2') { event.preventDefault(); if (choices.length === 1) { props.selection.context(entry); startRename() } }
           if (event.key === 'Delete') { event.preventDefault(); props.onDelete(choices) }

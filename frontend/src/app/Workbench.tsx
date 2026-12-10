@@ -59,6 +59,9 @@ import { imageMarkdown, relativeFileLink, resolveFileLink } from '../editors/bri
 import type { EditorBridge } from '../editors/bridge'
 import { ImagePreviewDialog, type ImagePreviewFile } from '../viewers/ImagePreviewDialog'
 import { notify } from '../stores/notifications'
+import { defaultName, kindOfName, renameForKind, renameForSeparator, separatorOfName, stemLength, type FileKind, type Separator } from '../features/explorer/file-kinds'
+const separatorOptions: { separator: Separator; title: string }[] = [{ separator: 'tab', title: '制表符' }, { separator: 'comma', title: '逗号' }, { separator: 'semicolon', title: '分号' }, { separator: 'pipe', title: '竖线' }]
+const fileKindOptions = [{ kind: 'note', icon: FileText, title: '笔记' }, { kind: 'table', icon: Table2, title: '表格' }, { kind: 'other', icon: Braces, title: '其他' }] as const
 
 const basename = (path: string) => path.split('/').at(-1) ?? path
 const isSessionBusy = (session: Session) => session.composing || session.pendingUploads > 0 || session.locked || session.state === 'saving'
@@ -388,7 +391,10 @@ export default function Workbench({ onLogout, workspaceId, principal, imageTrust
   }, [uploading, uploads.length, closeFile, openFile, handleSave])
 
 
-  const startCreate = (kind: 'file' | 'directory', parent = directory) => { setCreateParent(parent); setCreateError(''); setName(kind === 'file' ? '未命名.md' : '新建文件夹'); setCreateKind(kind) }
+  const startCreate = (kind: 'file' | 'directory', parent = directory) => { setCreateParent(parent); setCreateError(''); setName(kind === 'file' ? defaultName('note') : '新建文件夹'); setCreateKind(kind) }
+  const nameInput = useRef<HTMLInputElement>(null)
+  const chooseSeparator = (separator: Separator) => { const next = renameForSeparator(name, separator); setName(next); requestAnimationFrame(() => { const input = nameInput.current; if (input) { input.focus(); input.setSelectionRange(0, stemLength(next)) } }) }
+  const chooseKind = (kind: FileKind) => { const next = renameForKind(name, kind); setName(next); requestAnimationFrame(() => { const input = nameInput.current; if (input) { input.focus(); input.setSelectionRange(0, stemLength(next)) } }) }
   const finishComparison = () => { comparisonSequence.current++; setSaveAsOpen(false); setComparison(undefined) }
   const closeComparison = () => { if (!comparisonAction.current && !saveAsOpen) finishComparison() }
   const checkComparison = (target: NonNullable<typeof comparison>) => {
@@ -589,7 +595,7 @@ export default function Workbench({ onLogout, workspaceId, principal, imageTrust
           await client.invalidateQueries({ queryKey: ['tree'] }); setCreateKind(null)
         } catch (error) { setCreateError(error instanceof Error ? error.message : '创建失败') }
         finally { setBusy(false) }
-      }}><label htmlFor="entry-name">名称</label><input id="entry-name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={255} autoFocus onFocus={(event) => event.target.select()} />{createError && <p className="form-error" role="alert">{createError}</p>}<div className="dialog-actions"><Button type="button" disabled={busy} onClick={() => setCreateKind(null)}>取消</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? '正在创建…' : '创建'}</Button></div></form>
+      }}>{createKind === 'file' && <div className="kind-list" role="radiogroup" aria-label="文件类型">{fileKindOptions.map(({ kind, icon: Icon, title }) => <button key={kind} type="button" role="radio" aria-checked={kindOfName(name) === kind} className="kind-option" onClick={() => chooseKind(kind)}><Icon size={16} aria-hidden="true" /><span>{title}</span></button>)}</div>}{createKind === 'file' && <div className="separator-collapse" data-open={kindOfName(name) === 'table'} inert={kindOfName(name) !== 'table'}><div className="separator-inner"><div className="separator-label">分隔符</div><div className="separator-list" role="radiogroup" aria-label="分隔符">{separatorOptions.map(({ separator, title }) => <button key={separator} type="button" role="radio" aria-checked={separatorOfName(name) === separator} className="separator-option" onClick={() => chooseSeparator(separator)}>{title}</button>)}</div></div></div>}<label htmlFor="entry-name">名称</label><input id="entry-name" ref={nameInput} value={name} onChange={(event) => setName(event.target.value)} required maxLength={255} autoFocus onFocus={(event) => event.target.setSelectionRange(0, createKind === 'file' ? stemLength(name) : name.length)} />{createError && <p className="form-error" role="alert">{createError}</p>}<div className="dialog-actions"><Button type="button" disabled={busy} onClick={() => setCreateKind(null)}>取消</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? '正在创建…' : '创建'}</Button></div></form>
     </DialogContent></Dialog.Portal></Dialog.Root>
 
     <Dialog.Root open={!!comparison} onOpenChange={(value) => { if (!value) closeComparison() }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><DialogContent className="dialog-content conflict-dialog" inert={!comparison} onOpenAutoFocus={event => { event.preventDefault(); useMineButton.current?.focus() }}><DialogExitSnapshot open={!!comparison}><Dialog.Title>文件版本发生冲突</Dialog.Title>
