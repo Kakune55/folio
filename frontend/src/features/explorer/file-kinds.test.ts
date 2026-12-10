@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultName, kindOfName, renameForKind, renameForSeparator, separatorOfName, stemLength } from './file-kinds'
+import { defaultName, kindOfName, renameForKind, renameForSeparator, separatorOfName, stemLength, uniqueName } from './file-kinds'
 
 describe('新建文件类型', () => {
   it('按扩展名识别类型', () => {
@@ -33,5 +33,11 @@ describe('新建文件类型', () => {
     expect(separatorOfName('a.md')).toBeNull()
     expect(renameForSeparator('销售.tsv', 'comma')).toBe('销售.csv')
     expect(renameForSeparator('销售.tsv', 'semicolon')).toBe('销售.ssv')
+  })
+  it('重名时追加序号', () => {
+    expect(uniqueName('未命名.md', new Set())).toBe('未命名.md')
+    expect(uniqueName('未命名.md', new Set(['未命名.md']))).toBe('未命名 2.md')
+    expect(uniqueName('未命名.md', new Set(['未命名.MD', '未命名 2.md']))).toBe('未命名 3.md')
+    expect(uniqueName('新建文件夹', new Set(['新建文件夹']))).toBe('新建文件夹 2')
   })
 })

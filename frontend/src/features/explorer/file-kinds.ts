@@ -55,3 +55,16 @@ export function renameForSeparator(name: string, separator: Separator): string {
   const stem = dot > 0 ? name.slice(0, dot) : name
   return `${stem || '未命名'}.${separatorExtension[separator]}`
 }
+
+/** 与同目录已有名称冲突时在主名后追加序号（“未命名 2.md”）；大小写不敏感，兼容大小写不敏感的文件系统。 */
+export function uniqueName(name: string, existing: ReadonlySet<string>): string {
+  const taken = new Set(Array.from(existing, (value) => value.toLowerCase()))
+  if (!taken.has(name.toLowerCase())) return name
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const extension = dot > 0 ? name.slice(dot) : ''
+  for (let index = 2; ; index++) {
+    const candidate = `${stem} ${index}${extension}`
+    if (!taken.has(candidate.toLowerCase())) return candidate
+  }
+}

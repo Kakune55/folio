@@ -27,4 +27,5 @@ td,th{border:1px solid var(--line);text-align:left;padding:.35em .75em} th{backg
 @media print{html{font-size:10.5pt;line-height:1.65}body{max-width:none;padding:0}
 h1,h2,h3,h4,h5,h6{break-after:avoid;line-height:1.3;margin:1.3em 0 .45em} h1{font-size:1.65em} h2{font-size:1.35em} h3{font-size:1.15em} h4,h5,h6{font-size:1em}
 h1:first-child{margin-top:0} p{orphans:3;widows:3;margin-bottom:.8em} blockquote{color:var(--muted)}
-pre,figure,img,tr{break-inside:avoid} pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9em} .table-scroll,.math-display,.diagram{overflow:visible} table{width:auto} thead{display:table-header-group}}
+*{print-color-adjust:exact;-webkit-print-color-adjust:exact} a{text-decoration-color:color-mix(in srgb,var(--link) 40%,transparent)} img{max-height:235mm;object-fit:contain} p:has(>img:only-child){break-after:avoid-page}
+pre,figure,img,tr{break-inside:avoid} pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9em} .table-scroll,.math-display,.diagram{overflow:visible} table{width:auto;font-size:.86em} td,th{padding:.3em .5em} thead{display:table-header-group}}
