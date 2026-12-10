@@ -12,6 +12,17 @@ export function printHTML(html: string) {
       if (!target || !frame.contentDocument?.querySelector('main')) {
         frame.remove(); reject(new Error('打印页面加载失败')); return
       }
+      // 页边距由内容自身提供：@page 设为 0 以避开浏览器自带的页眉页脚（日期、标题、地址），
+      // 上下边距用重复的表头／表尾占位，使每页一致。
+      const doc = frame.contentDocument
+      const style = doc.createElement('style')
+      style.textContent = '@page{size:A4;margin:0}@media print{body{padding:0 18mm}.print-sheet{width:100%;min-width:0;max-width:none;font-size:1em;border-collapse:collapse}.print-sheet>thead>tr>td>div,.print-sheet>tfoot>tr>td>div{height:16mm}.print-sheet>thead>tr>td,.print-sheet>tfoot>tr>td,.print-sheet>tbody>tr>td{border:0;padding:0}}'
+      doc.head.append(style)
+      const sheet = doc.createElement('table'); sheet.className = 'print-sheet'
+      const spacer = (tag: 'thead' | 'tfoot') => { const part = doc.createElement(tag); part.innerHTML = '<tr><td><div></div></td></tr>'; return part }
+      const body = doc.createElement('tbody'); const row = body.appendChild(doc.createElement('tr')); const cell = row.appendChild(doc.createElement('td'))
+      cell.append(...Array.from(doc.body.childNodes))
+      sheet.append(spacer('thead'), spacer('tfoot'), body); doc.body.append(sheet)
       // afterprint 也在取消时触发；为未派发事件的浏览器保留兜底清理。
       const cleanup = setTimeout(() => frame.remove(), 5 * 60 * 1000)
       const remove = () => { clearTimeout(cleanup); frame.remove() }

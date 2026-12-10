@@ -1,6 +1,6 @@
 :root{color-scheme:light;--bg:#fff;--fg:#24272d;--muted:#565e6e;--line:#d8dce4;--code:#f4f6f8;--link:#2057a7;--green:#276344;--purple:#7a3c99;--gold:#855800;--red:#a42e3a}
 @media screen and (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#17191e;--fg:#e4e7ee;--muted:#b4bdcb;--line:#414752;--code:#21252d;--link:#9cc1ff;--green:#8cdaad;--purple:#d9aaf8;--gold:#f2c675;--red:#ffa5ab}}
-html{background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,sans-serif;overflow-wrap:anywhere}
+html{background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
 body{box-sizing:border-box;max-width:808px;margin:auto;padding:32px 24px 56px}
 h1,h2,h3,h4,h5,h6{line-height:1.25;margin:1.45em 0 .5em}
 h1:first-child{margin-top:0} h1{font-size:2em} h2{font-size:1.5em}
@@ -24,5 +24,7 @@ td,th{border:1px solid var(--line);text-align:left;padding:.35em .75em} th{backg
 .task{list-style:none} .task>input,.task>p>input{margin:0 .4em 0 -1.25em;accent-color:var(--link)}
 .math-display{display:block;margin:0 0 1em} .export-warning{color:var(--muted);font-size:.875em;margin-top:1.5em}
 @page{size:A4;margin:16mm 18mm}
-@media print{html{font-size:11pt}body{max-width:none;padding:0}h1,h2,h3,h4,h5,h6{break-after:avoid}p{orphans:3;widows:3}
-pre,table,figure,img{break-inside:avoid} pre{white-space:pre-wrap;overflow-wrap:anywhere} .table-scroll,.math-display,.diagram{overflow:visible} table{width:auto} thead{display:table-header-group}}
+@media print{html{font-size:10.5pt;line-height:1.65}body{max-width:none;padding:0}
+h1,h2,h3,h4,h5,h6{break-after:avoid;line-height:1.3;margin:1.3em 0 .45em} h1{font-size:1.65em} h2{font-size:1.35em} h3{font-size:1.15em} h4,h5,h6{font-size:1em}
+h1:first-child{margin-top:0} p{orphans:3;widows:3;margin-bottom:.8em} blockquote{color:var(--muted)}
+pre,figure,img,tr{break-inside:avoid} pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9em} .table-scroll,.math-display,.diagram{overflow:visible} table{width:auto} thead{display:table-header-group}}
