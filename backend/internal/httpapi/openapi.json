@@ -121,7 +121,7 @@
       "get": {
         "operationId": "getShareChallenge",
         "summary": "获取公开分享的 ALTCHA 挑战",
-        "description": "仅在启用 FOLIO_SHARE_CHALLENGE 时可用。计算 SHA-256(salt + number 的十进制表示)，number 从 0 到 maxnumber（含）。挑战有效期为 5 分钟，重启后失效。",
+        "description": "仅在启用 FOLIO_SHARE_CHALLENGE 时可用。计算 SHA-256(salt + number 的十进制表示)，number 从 0 到 maxnumber（含）。挑战有效期为 2 分钟，重启后失效。",
         "tags": ["公开分享"],
         "security": [],
         "x-folio-permissions": {},
@@ -137,7 +137,7 @@
                 "challenge": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                 "salt": {"type": "string", "pattern": "^[0-9a-f]{32}\\?expires=[0-9]{19}$", "description": "随机十六进制盐；expires 是左侧补零至 19 位的 Unix 秒数。"},
                 "signature": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-                "maxnumber": {"type": "integer", "const": 100000}
+                "maxnumber": {"type": "integer", "const": 500000}
               }
             }}}
           },

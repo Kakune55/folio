@@ -77,7 +77,7 @@ func TestShareChallengeHTTP(t *testing.T) {
 			shareChallenge
 			MaxNumber int `json:"maxnumber"`
 		}
-		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &issued) != nil || issued.Algorithm != "SHA-256" || issued.MaxNumber != 100000 {
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &issued) != nil || issued.Algorithm != "SHA-256" || issued.MaxNumber != 500000 {
 			t.Fatal(w.Code, w.Header(), w.Body.String())
 		}
 		for number := 0; number <= issued.MaxNumber; number++ {
@@ -111,7 +111,7 @@ func TestShareChallengeHTTP(t *testing.T) {
 	incorrect.Signature = hex.EncodeToString(make([]byte, sha256.Size))
 	checkRejected(enter(password, encode(incorrect)))
 	incorrect = valid
-	wrongNumber := (*valid.Number + 1) % 100001
+	wrongNumber := (*valid.Number + 1) % (shareChallengeMaxNumber + 1)
 	incorrect.Number = &wrongNumber
 	checkRejected(enter(password, encode(incorrect)))
 	incorrect = valid

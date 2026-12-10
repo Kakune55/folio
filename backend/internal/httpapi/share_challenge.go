@@ -19,8 +19,8 @@ import (
 
 const (
 	shareChallengeAlgorithm = "SHA-256"
-	shareChallengeMaxNumber = 100000
-	shareChallengeLifetime  = 5 * time.Minute
+	shareChallengeMaxNumber = 500000
+	shareChallengeLifetime  = 2 * time.Minute
 	shareChallengeSeedBytes = 16
 	// 秒数与答案直接拼接参与哈希；固定秒数字段宽度，防止在两者之间移动数字来延长有效期。
 	shareChallengeExpiryDigits = 19
