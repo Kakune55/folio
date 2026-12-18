@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func newRemote(t *testing.T) (*S3Backend, *s3test.Server, S3Options) {
+func newRemote(t testing.TB) (*S3Backend, *s3test.Server, S3Options) {
 	t.Helper()
 
 	fake := &s3test.Server{Objects: map[string]s3test.Object{}}

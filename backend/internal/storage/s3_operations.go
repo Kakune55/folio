@@ -152,7 +152,7 @@ func (r *S3Store) resume(op s3Operation, journal, tag string) error {
 			if se != nil {
 				return fail("file_changed")
 			}
-			if err = r.copyItem(item, source); err != nil {
+			if _, err = r.copyItem(item, source); err != nil {
 				return err
 			}
 			target, err = r.head(item.Target, 1<<30)

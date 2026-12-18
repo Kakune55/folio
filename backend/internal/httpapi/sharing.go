@@ -3,8 +3,8 @@ package httpapi
 import (
 	"bytes"
 	"errors"
+	"io"
 	"log"
-	"mime"
 	"net"
 	"net/http"
 	"path"
@@ -216,18 +216,38 @@ func (a *api) registerSharing(mux *http.ServeMux) {
 			return
 		}
 		defer a.Shares.EndWork()
-		file, record, err := a.Shares.File(id, shareCookie(r, id), r.PathValue("file"))
+		action := r.PathValue("action")
+		file, record, err := a.Shares.OpenPublic(r.Context(), id, shareCookie(r, id), r.PathValue("file"), action)
 		if err != nil {
 			shareError(w, err)
 			return
 		}
-		switch r.PathValue("action") {
+		if file.Stream != nil {
+			defer file.Stream.Close()
+		}
+		switch action {
 		case "metadata":
 			writeJSON(w, 200, file.Metadata)
 		case "content":
 			if file.Metadata.Viewer != "text" && file.Metadata.Viewer != "markdown" && file.Metadata.Viewer != "table" {
 				writeError(w, 415, "unsupported_file_type", "此文件仅支持下载或附件预览", nil)
 				return
+			}
+			if file.Stream != nil {
+				body, e := file.Stream.Open(0, file.Metadata.Size)
+				if e != nil {
+					shareError(w, e)
+					return
+				}
+				defer body.Close()
+				var buf bytes.Buffer
+				buf.Grow(int(file.Metadata.Size))
+				n, e := io.Copy(struct{ io.Writer }{&buf}, io.LimitReader(body, file.Metadata.Size+1))
+				if e != nil || n != file.Metadata.Size {
+					shareError(w, &storage.Error{Code: "file_changed"})
+					return
+				}
+				file.Data = buf.Bytes()
 			}
 			rendered := ""
 			if file.Metadata.Viewer == "markdown" {
@@ -239,21 +259,16 @@ func (a *api) registerSharing(mux *http.ServeMux) {
 			}
 			writeJSON(w, 200, map[string]any{"metadata": file.Metadata, "content": string(file.Data), "html": rendered})
 		case "preview", "download":
-			preview := r.PathValue("action") == "preview"
-			media := "application/octet-stream"
-			disposition := "attachment"
-			if preview {
-				if file.Metadata.Viewer != "image" && file.Metadata.Viewer != "pdf" {
-					writeError(w, 415, "preview_unavailable", "此文件不支持安全预览", nil)
-					return
-				}
-				media = file.Metadata.MediaType
-				disposition = "inline"
+			preview := action == "preview"
+			if preview && file.Metadata.Viewer != "image" && file.Metadata.Viewer != "pdf" {
+				writeError(w, 415, "preview_unavailable", "此文件不支持安全预览", nil)
+				return
 			}
-			w.Header().Set("Content-Type", media)
-			w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": path.Base(file.Path)}))
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox; frame-ancestors 'none'")
-			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+			setFileHeaders(w, preview, file.Metadata)
+			if file.Stream != nil {
+				serveTransfer(w, r, file.Stream, time.Time{})
+				return
+			}
 			http.ServeContent(w, r, path.Base(file.Path), time.Time{}, bytes.NewReader(file.Data))
 		default:
 			writeError(w, 404, "not_found", "分享操作不存在", nil)

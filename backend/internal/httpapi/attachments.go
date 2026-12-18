@@ -124,7 +124,8 @@ func (a *api) serveFile(w http.ResponseWriter, r *http.Request, preview bool) {
 			return
 		}
 		setFileHeaders(w, preview, transfer.Metadata)
-		serveTransfer(w, r, transfer)
+		modified, _ := time.Parse(time.RFC3339Nano, transfer.Metadata.Mtime)
+		serveTransfer(w, r, transfer, modified)
 		return
 	}
 	file, metadata, err := a.Workspace.ReadDownload(name, preview, int64(^uint64(0)>>1)-1)

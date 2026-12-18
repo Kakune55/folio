@@ -11,15 +11,15 @@ import (
 )
 
 // 暂存只持有私有文件描述符。支持删除已打开文件的平台即刻移除目录项。
-func (b *S3Backend) spool() (*os.File, func(), error) {
+func spool(slots chan struct{}) (*os.File, func(), error) {
 	select {
-	case b.uploads <- struct{}{}:
+	case slots <- struct{}{}:
 	default:
 		return nil, nil, fail("operation_in_progress")
 	}
 	f, err := os.CreateTemp("", "folio-s3-*")
 	if err != nil {
-		<-b.uploads
+		<-slots
 		return nil, nil, fail("storage_unavailable")
 	}
 	linked := os.Remove(f.Name()) != nil
@@ -30,7 +30,7 @@ func (b *S3Backend) spool() (*os.File, func(), error) {
 				log.Printf("清理 S3 暂存文件失败：%v", err)
 			}
 		}
-		<-b.uploads
+		<-slots
 	}, nil
 }
 
@@ -53,7 +53,7 @@ func (r *S3Store) UploadConditional(dir, name string, reader io.Reader, imageOnl
 	r.uploading++
 	r.mu.Unlock()
 	defer func() { r.mu.Lock(); r.uploading--; r.mu.Unlock() }()
-	f, cleanup, err := r.backend.spool()
+	f, cleanup, err := spool(r.backend.uploads)
 	if err != nil {
 		return nil, "", err
 	}

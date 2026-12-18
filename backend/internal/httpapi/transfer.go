@@ -13,9 +13,8 @@ import (
 
 // ServeContent 负责条件请求、范围解析和 416。等它确定响应区间后再打开上游，
 // 确保 HEAD/304 不读正文、版本冲突可在发出成功状态前报告。
-func serveTransfer(w http.ResponseWriter, r *http.Request, t *storage.Transfer) {
+func serveTransfer(w http.ResponseWriter, r *http.Request, t *storage.Transfer, modified time.Time) {
 	m := t.Metadata
-	modified, _ := time.Parse(time.RFC3339Nano, m.Mtime)
 	source := &transferSource{transfer: t}
 	section := io.NewSectionReader(source, 0, m.Size)
 	// 多段响应由 ServeContent 在另一协程逐段读取，不共用单段游标。

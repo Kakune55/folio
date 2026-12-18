@@ -70,7 +70,7 @@ func TestS3AccountsDownloadSharingAndSearch(t *testing.T) {
 	if response.Code != 206 || response.Body.Len() != 3 {
 		t.Fatal("Range 不可用", response.Code, response.Body.String())
 	}
-	f, _, got, err := openMCPDownload(entry.store, "note.md", 1000)
+	f, _, got, err := openMCPDownload(t.Context(), entry.store, "note.md", 1000)
 	if err != nil || got != rev {
 		t.Fatal(got, err)
 	}
@@ -239,5 +239,96 @@ func TestS3TransferRangesAndMetadata(t *testing.T) {
 		if w.Code != tc.status || fake.GetBytes-start != tc.cost || (tc.want != "" && w.Body.String() != tc.want) {
 			t.Fatalf("%s %s: status=%d bytes=%d upstream=%d", tc.method, tc.span, w.Code, w.Body.Len(), fake.GetBytes-start)
 		}
+	}
+}
+
+func TestS3VerifiedShareAndTicket(t *testing.T) {
+	e := newMCPDownloadEnv(t)
+	fake := &s3test.Server{Objects: map[string]s3test.Object{}}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	backend, err := storage.NewS3(t.Context(), storage.S3Options{AccessKey: "test", SecretKey: "test", Bucket: "bucket", Endpoint: srv.URL, PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	w, err := backend.OpenUser(e.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := "%PDF-1.7\n" + strings.Repeat("abcdef0123456789", 1<<18)
+	_, rev, err := w.UploadConditional("", "raw.bin", strings.NewReader(data), false, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.service.workspace = func(int64) (storage.Workspace, string, error) { return w, e.workspaceID, nil }
+	ticket, info := e.issue(t)
+	if info["revision"] != rev || info["mediaType"] != "application/pdf" {
+		t.Fatal("签发版本或类型错误")
+	}
+	if resp := e.get(ticket, "GET", ""); resp.Code != 200 || resp.Body.String() != data {
+		t.Fatal(resp.Code, resp.Body.Len())
+	}
+	stale, _ := e.issue(t)
+	shares, err := sharing.Open(e.auth.Database(), func(int64) (storage.Workspace, bool, error) { return w, true, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shares.Close()
+	mux := http.NewServeMux()
+	a := api{Options: Options{Shares: shares}}
+	a.registerSharing(mux)
+	makeShare := func(mode string) (*sharing.Record, string) {
+		rec, err := shares.Save(e.user.ID, "", sharing.Input{Title: "文档", Root: "raw.bin", Mode: mode, Files: []storage.BundleFile{{Path: "raw.bin", Revision: rev}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, grant, err := shares.Enter(rec.ID, "", "", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec, grant
+	}
+	live, liveGrant := makeShare("live")
+	before := fake.Copies
+	snapshot, snapGrant := makeShare("snapshot")
+	if fake.Copies-before != 2 {
+		t.Fatal("快照没有经过条件暂存和发布")
+	}
+	request := func(rec *sharing.Record, grant string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/api/v1/public/shares/"+rec.ID+"/files/"+rec.Files[0].ID+"/preview", nil)
+		req.AddCookie(&http.Cookie{Name: "folio_share_access", Value: grant})
+		req.Header.Set("Range", "bytes=513-522")
+		resp := httptest.NewRecorder()
+		mux.ServeHTTP(resp, req)
+		return resp
+	}
+	start := fake.GetBytes
+	if resp := request(live, ""); resp.Code != 403 || fake.GetBytes != start {
+		t.Fatal("未授权访问读取了对象", resp.Code)
+	}
+	if resp := request(live, liveGrant); resp.Code != 206 || resp.Body.String() != data[513:523] || fake.GetBytes-start != 522 {
+		t.Fatal(resp.Code, resp.Body.Len(), fake.GetBytes-start)
+	}
+	if _, err = w.Write("raw.bin", "changed", rev, false); err != nil {
+		t.Fatal(err)
+	}
+	if resp := e.get(stale, "GET", ""); resp.Code != 412 || downloadErrorCode(t, resp, "changed") != "revision_conflict" {
+		t.Fatal("旧票据未被拒绝", resp.Code)
+	}
+	if resp := request(snapshot, snapGrant); resp.Code != 206 || resp.Body.String() != data[513:523] {
+		t.Fatal("快照随来源改变", resp.Code)
+	}
+	// 即便对象服务返回相同 ETag，请求范围外的字节损坏也必须阻止交付。
+	fake.Mu.Lock()
+	obj := fake.Objects[snapshot.Payload+"/raw.bin"]
+	if len(obj.Data) != len(data) {
+		fake.Mu.Unlock()
+		t.Fatal("没有找到待注入损坏的快照对象")
+	}
+	obj.Data[len(obj.Data)-1] ^= 1
+	fake.Mu.Unlock()
+	if resp := request(snapshot, snapGrant); resp.Code != 412 || resp.Header().Get("Content-Range") != "" {
+		t.Fatal("交付了损坏的快照片段", resp.Code)
 	}
 }

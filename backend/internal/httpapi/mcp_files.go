@@ -38,15 +38,14 @@ type mcpUploadInput struct {
 }
 
 func (a *api) registerMCPFiles(s *mcp.Server, r *http.Request, access *auth.AccessToken) {
-	addMCPTool(s, access, "updateContent", "PUT", "/files/content", "整篇替换文本；必须先用同令牌readContent读完expectedRevision的全文，可固定版本分段读完。仅读片段或查版本不能整篇覆盖；读取记录10分钟有效，过期/重启/逐出须重读。仍执行版本、路径、类型与配额校验，超时不得盲重试。", true, func(_ context.Context, in mcpUpdateInput) (any, error) {
+	addMCPTool(s, access, "updateContent", "PUT", "/files/content", "整篇替换文本；必须先用同令牌readContent读完expectedRevision的全文，可固定版本分段读完。仅读片段或查版本不能整篇覆盖；读取记录10分钟有效，过期/重启/逐出须重读。仍执行版本、路径、类型与配额校验，超时不得盲重试。", true, func(ctx context.Context, in mcpUpdateInput) (any, error) {
 		if err := mcpRevision(in.ExpectedRevision); err != nil {
 			return nil, err
 		}
-		current, _, currentRevision, err := openMCPDownload(a.Workspace, in.Path, a.Workspace.Limits().Text)
+		_, currentRevision, err := mcpDownloadInfo(ctx, a.Workspace, in.Path, a.Workspace.Limits().Text)
 		if err != nil {
 			return nil, err
 		}
-		current.Close()
 		if currentRevision != in.ExpectedRevision {
 			return nil, &storage.Error{Code: "revision_conflict", Revision: currentRevision}
 		}
@@ -57,7 +56,7 @@ func (a *api) registerMCPFiles(s *mcp.Server, r *http.Request, access *auth.Acce
 		a.indexChange(r, err, in.Path)
 		return map[string]any{"path": in.Path, "revision": revision, "size": len(in.Content)}, err
 	})
-	addMCPTool(s, access, "downloadFile", "GET", "/files/download", "读取原始附件字节，默认inline最多4MiB：图片为MCP图片内容，其他文件为内嵌资源，不在文本中重复base64。delivery=url签发60秒单次下载地址，最多100MiB且受附件限额限制；兑付重查令牌/工作区/版本。不支持Range，URL是敏感凭据，客户端未必免fetch审批。", false, func(_ context.Context, in mcpDownloadInput) (any, error) {
+	addMCPTool(s, access, "downloadFile", "GET", "/files/download", "读取原始附件字节，默认inline最多4MiB：图片为MCP图片内容，其他文件为内嵌资源，不在文本中重复base64。delivery=url签发60秒单次下载地址，最多100MiB且受附件限额限制；兑付重查令牌/工作区/版本。不支持Range，URL是敏感凭据，客户端未必免fetch审批。", false, func(ctx context.Context, in mcpDownloadInput) (any, error) {
 		if err := rejectMCPTraffic(r); err != nil {
 			return nil, err
 		}
@@ -65,12 +64,12 @@ func (a *api) registerMCPFiles(s *mcp.Server, r *http.Request, access *auth.Acce
 			if a.MCPDownloads == nil {
 				return nil, &mcpProblem{status: 503, code: "download_unavailable", message: "单次下载服务未配置，请使用inline"}
 			}
-			return a.MCPDownloads.issue(a.Origin, a.OwnerID, access, in.Path)
+			return a.MCPDownloads.issue(ctx, a.Origin, a.OwnerID, access, in.Path)
 		}
 		if in.Delivery != "" && in.Delivery != "inline" {
 			return nil, mcpInputProblem("delivery", "inline or url", "delivery 仅支持 inline 或 url")
 		}
-		file, metadata, revision, err := openMCPDownload(a.Workspace, in.Path, mcpAttachmentByteLimit)
+		file, metadata, revision, err := openMCPDownload(ctx, a.Workspace, in.Path, mcpAttachmentByteLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -96,7 +95,7 @@ func (a *api) registerMCPFiles(s *mcp.Server, r *http.Request, access *auth.Acce
 		}
 		return &mcp.CallToolResult{StructuredContent: info, Content: content}, nil
 	})
-	addMCPTool(s, access, "uploadFile", "POST", "/uploads", "上传完整原始附件，标准base64解码后最多4MiB。默认create同名不覆盖；replace必须携带原文件expectedRevision，原子条件替换，失败保留原件。UTF-8可读目标须同令牌先读完该版本，不能靠预览分类或base64绕过。执行现有类型/像素/配额/路径验证，不自动创建父目录。", true, func(_ context.Context, in mcpUploadInput) (any, error) {
+	addMCPTool(s, access, "uploadFile", "POST", "/uploads", "上传完整原始附件，标准base64解码后最多4MiB。默认create同名不覆盖；replace必须携带原文件expectedRevision，原子条件替换，失败保留原件。UTF-8可读目标须同令牌先读完该版本，不能靠预览分类或base64绕过。执行现有类型/像素/配额/路径验证，不自动创建父目录。", true, func(ctx context.Context, in mcpUploadInput) (any, error) {
 		if err := rejectMCPTraffic(r); err != nil {
 			return nil, err
 		}
@@ -129,11 +128,10 @@ func (a *api) registerMCPFiles(s *mcp.Server, r *http.Request, access *auth.Acce
 			return nil, &storage.Error{Code: "too_large"}
 		}
 		if !create {
-			current, metadata, revision, err := openMCPDownload(a.Workspace, in.Path, min(a.Workspace.Limits().Attachment, int64(100<<20)))
+			metadata, revision, err := mcpDownloadInfo(ctx, a.Workspace, in.Path, min(a.Workspace.Limits().Attachment, int64(100<<20)))
 			if err != nil {
 				return nil, err
 			}
-			current.Close()
 			if revision != in.ExpectedRevision {
 				return nil, &storage.Error{Code: "revision_conflict", Revision: revision}
 			}

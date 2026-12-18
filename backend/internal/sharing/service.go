@@ -283,6 +283,38 @@ func (s *Service) List(owner int64, offset, limit int) ([]Record, int, error) {
 	}
 	return out, total, rows.Err()
 }
+
+// 远端工作区可以只分析版本和类型，发布时再根据已确认的原文版本复制。
+type snapshotSource interface {
+	DownloadInfo(context.Context, string, int64) (*storage.Metadata, string, error)
+	PublishSelected(string, []storage.BundleFile, func() error) error
+}
+
+func scanFile(store storage.Workspace, name string, include bool) (storage.BundleFile, error) {
+	if remote, ok := store.(snapshotSource); ok {
+		m, rev, err := remote.DownloadInfo(context.Background(), name, storage.BundleLimit)
+		if err != nil {
+			return storage.BundleFile{}, err
+		}
+		file := storage.BundleFile{Path: name, Revision: rev, Metadata: m}
+		if include && m.Viewer == "markdown" {
+			text, err := store.Read(name)
+			if err != nil {
+				return storage.BundleFile{}, err
+			}
+			if text.Revision != rev {
+				return storage.BundleFile{}, &storage.Error{Code: "revision_conflict"}
+			}
+			file.Data = []byte(text.Content)
+		}
+		return file, nil
+	}
+	files, err := store.ReadBundle([]storage.BundleFile{{Path: name}})
+	if err != nil {
+		return storage.BundleFile{}, err
+	}
+	return files[0], nil
+}
 func ScanFiles(store storage.Workspace, root string, include bool) (Scan, error) {
 	out := Scan{Files: []storage.BundleFile{}, Warnings: []string{}}
 	queue := []string{root}
@@ -298,7 +330,7 @@ func ScanFiles(store storage.Workspace, root string, include bool) (Scan, error)
 		if len(seen) > storage.BundleFileLimit {
 			return out, problem(413, "递归引用超过 256 个文件，请减少分享范围")
 		}
-		files, err := store.ReadBundle([]storage.BundleFile{{Path: name}})
+		file, err := scanFile(store, name, include)
 		if err != nil {
 			if name == root {
 				return out, err
@@ -306,7 +338,6 @@ func ScanFiles(store storage.Workspace, root string, include bool) (Scan, error)
 			out.Warnings = append(out.Warnings, "「"+name+"」无法包含，请检查文件类型、权限、大小或是否存在")
 			continue
 		}
-		file := files[0]
 		total += file.Metadata.Size
 		if total > storage.BundleLimit {
 			return out, problem(413, "分享包超过 128 MiB，请减少分享范围")
@@ -418,25 +449,36 @@ func (s *Service) Save(owner int64, id string, input Input) (*Record, error) {
 		if e != nil {
 			return nil, e
 		}
-		allowed := map[string]bool{}
+		allowed := map[string]storage.BundleFile{}
 		for _, f := range scan.Files {
-			allowed[f.Path] = true
+			allowed[f.Path] = f
 		}
 		rootIncluded := false
+		if len(input.Files) > storage.BundleFileLimit {
+			return nil, &storage.Error{Code: "too_large"}
+		}
 		for _, f := range input.Files {
-			if !allowed[f.Path] || f.Revision == "" {
-				return nil, problem(400, "清单包含未确认文件，请重新分析")
+			candidate, ok := allowed[f.Path]
+			if !ok || f.Revision == "" {
+				return nil, problem(400, "清单包含未确认文件或重复条目，请重新分析")
 			}
+			if f.Revision != candidate.Revision {
+				return nil, &storage.Error{Code: "revision_conflict"}
+			}
+			delete(allowed, f.Path)
 			if f.Path == input.Root {
 				rootIncluded = true
 			}
+			bundle = append(bundle, candidate)
 		}
 		if !rootIncluded {
 			return nil, problem(400, "分享必须包含主文件")
 		}
-		bundle, err = store.ReadBundle(input.Files)
-		if err != nil {
-			return nil, err
+		if _, remote := store.(snapshotSource); !remote {
+			bundle, err = store.ReadBundle(input.Files)
+			if err != nil {
+				return nil, err
+			}
 		}
 		record.Files = []File{}
 		for _, f := range bundle {
@@ -469,7 +511,11 @@ func (s *Service) Save(owner int64, id string, input Input) (*Record, error) {
 	if bundle != nil && input.Mode == "snapshot" {
 		name := s.ownerDir(owner) + "/" + record.ID + "-" + record.Version
 		record.Payload = name
-		err = store.PublishSnapshot(path.Base(name), bundle, commit)
+		if remote, ok := store.(snapshotSource); ok {
+			err = remote.PublishSelected(path.Base(name), bundle, commit)
+		} else {
+			err = store.PublishSnapshot(path.Base(name), bundle, commit)
+		}
 	} else {
 		err = commit()
 	}
@@ -701,36 +747,111 @@ func (s *Service) Manifest(id, token string) (*Record, error) {
 	defer s.mu.Unlock()
 	return s.authorized(id, token)
 }
-func (s *Service) read(r *Record, fileID string) (storage.BundleFile, error) {
-	var selected *File
-	for i := range r.Files {
-		if r.Files[i].ID == fileID {
-			selected = &r.Files[i]
-			break
+
+// 访客只提交不透明的文件 ID；路径、载荷所属用户和版本全部来自已授权清单。
+type fileSource struct {
+	store    storage.Workspace
+	snapshot string
+	entry    storage.BundleFile
+}
+
+func (s *Service) selectFile(r *Record, id string) (fileSource, error) {
+	for _, f := range r.Files {
+		if f.ID != id {
+			continue
 		}
+		store, enabled, err := s.source(r.Owner)
+		if err != nil {
+			return fileSource{}, err
+		}
+		if !enabled {
+			return fileSource{}, problem(410, "分享者账号已停用")
+		}
+		src := fileSource{store: store, entry: storage.BundleFile{Path: f.Path}}
+		switch r.Mode {
+		case "snapshot":
+			if !validPayload(r.Payload) || path.Dir(r.Payload) != s.ownerDir(r.Owner) {
+				return fileSource{}, errors.New("分享载荷越出所属用户内部目录")
+			}
+			src.snapshot = path.Base(r.Payload)
+			src.entry.Revision = f.Revision
+		case "live":
+		default:
+			return fileSource{}, problem(410, "分享模式无效")
+		}
+		return src, nil
 	}
-	if selected == nil {
-		return storage.BundleFile{}, problem(404, "此文件未包含在分享中")
-	}
-	store, _, err := s.source(r.Owner)
-	if err != nil {
-		return storage.BundleFile{}, err
-	}
-	selectedFiles := []storage.BundleFile{{Path: selected.Path}}
+	return fileSource{}, problem(404, "此文件未包含在分享中")
+}
+func (src fileSource) read() (storage.BundleFile, error) {
+	selected := []storage.BundleFile{src.entry}
 	var files []storage.BundleFile
-	if r.Mode == "snapshot" {
-		if !validPayload(r.Payload) || path.Dir(r.Payload) != s.ownerDir(r.Owner) {
-			return storage.BundleFile{}, errors.New("分享载荷越出所属用户内部目录")
-		}
-		selectedFiles[0].Revision = selected.Revision
-		files, err = store.ReadSnapshot(path.Base(r.Payload), selectedFiles)
+	var err error
+	if src.snapshot != "" {
+		files, err = src.store.ReadSnapshot(src.snapshot, selected)
 	} else {
-		files, err = store.ReadBundle(selectedFiles)
+		files, err = src.store.ReadBundle(selected)
 	}
 	if err != nil {
 		return storage.BundleFile{}, err
 	}
 	return files[0], nil
+}
+func (s *Service) read(r *Record, id string) (storage.BundleFile, error) {
+	src, err := s.selectFile(r, id)
+	if err != nil {
+		return storage.BundleFile{}, err
+	}
+	return src.read()
+}
+
+type PublicFile struct {
+	storage.BundleFile
+	Stream *storage.Transfer
+}
+
+func (s *Service) OpenPublic(ctx context.Context, id, token, fileID, action string) (PublicFile, *Record, error) {
+	s.mu.Lock()
+	r, err := s.authorized(id, token)
+	if err != nil {
+		s.mu.Unlock()
+		return PublicFile{}, nil, err
+	}
+	src, err := s.selectFile(r, fileID)
+	if err != nil {
+		s.mu.Unlock()
+		return PublicFile{}, nil, err
+	}
+	switch action {
+	case "metadata", "content", "download", "preview":
+	default:
+		s.mu.Unlock()
+		return PublicFile{}, nil, problem(404, "分享操作不存在")
+	}
+	remote, ok := src.store.(interface {
+		OpenShared(context.Context, string, storage.BundleFile, string) (*storage.Transfer, error)
+	})
+	if !ok {
+		defer s.mu.Unlock()
+		file, err := src.read()
+		return PublicFile{BundleFile: file}, r, err
+	}
+	// 远端大文件校验不能锁住整个实例的分享管理；交付前复查资格和清单版本。
+	s.mu.Unlock()
+	stream, err := remote.OpenShared(ctx, src.snapshot, src.entry, action)
+	if err != nil {
+		return PublicFile{}, nil, err
+	}
+	current, err := s.Manifest(id, token)
+	if err != nil || current.Version != r.Version || current.Owner != r.Owner {
+		stream.Close()
+		if err == nil {
+			err = problem(403, "分享已变化，请重新进入")
+		}
+		return PublicFile{}, nil, err
+	}
+	src.entry.Metadata = stream.Metadata
+	return PublicFile{BundleFile: src.entry, Stream: stream}, r, nil
 }
 func (s *Service) File(id, token, fileID string) (storage.BundleFile, *Record, error) {
 	s.mu.Lock()

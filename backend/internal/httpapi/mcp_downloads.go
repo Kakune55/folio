@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -90,7 +91,7 @@ func (s *mcpDownloads) validate(ownerID, tokenID int64, workspaceID string) (sto
 	return store, nil
 }
 
-func (s *mcpDownloads) issue(origin string, ownerID int64, access *auth.AccessToken, name string) (map[string]any, error) {
+func (s *mcpDownloads) issue(ctx context.Context, origin string, ownerID int64, access *auth.AccessToken, name string) (map[string]any, error) {
 	origin, err := downloadOrigin(origin)
 	if err != nil {
 		return nil, err
@@ -102,11 +103,10 @@ func (s *mcpDownloads) issue(origin string, ownerID int64, access *auth.AccessTo
 	if err != nil {
 		return nil, err
 	}
-	file, metadata, revision, err := openMCPDownload(store, name, mcpDownloadLimit)
+	metadata, revision, err := mcpDownloadInfo(ctx, store, name, mcpDownloadLimit)
 	if err != nil {
 		return nil, err
 	}
-	file.Close()
 	var nonce [32]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return nil, &mcpProblem{status: 500, code: "internal_error", message: "无法生成下载票据，请重试或使用 inline"}
@@ -128,9 +128,37 @@ func (s *mcpDownloads) issue(origin string, ownerID int64, access *auth.AccessTo
 	return map[string]any{"url": origin + "/api/v1/public/mcp-download/" + secret, "path": name, "revision": revision, "size": metadata.Size, "mediaType": metadata.MediaType, "expiresAt": expires.Unix()}, nil
 }
 
+func mcpDownloadInfo(ctx context.Context, store storage.Workspace, name string, maxBytes int64) (*storage.Metadata, string, error) {
+	if remote, ok := store.(interface {
+		DownloadInfo(context.Context, string, int64) (*storage.Metadata, string, error)
+	}); ok {
+		m, rev, err := remote.DownloadInfo(ctx, name, min(maxBytes, int64(mcpDownloadLimit)))
+		if err != nil {
+			return nil, "", downloadReadError(err)
+		}
+		return m, rev, nil
+	}
+	file, m, rev, err := openMCPDownload(ctx, store, name, maxBytes)
+	if err != nil {
+		return nil, "", err
+	}
+	file.Close()
+	return m, rev, nil
+}
+
 // openMCPDownload 返回同一个安全描述符及其原始字节版本，成功时位于文件开头，由调用者关闭。
-func openMCPDownload(store storage.Workspace, name string, maxBytes int64) (*storage.Download, *storage.Metadata, string, error) {
-	file, metadata, err := store.ReadDownload(name, false, min(maxBytes, store.Limits().Attachment, int64(mcpDownloadLimit)))
+func openMCPDownload(ctx context.Context, store storage.Workspace, name string, maxBytes int64) (*storage.Download, *storage.Metadata, string, error) {
+	limit := min(maxBytes, store.Limits().Attachment, int64(mcpDownloadLimit))
+	var file *storage.Download
+	var metadata *storage.Metadata
+	var err error
+	if remote, ok := store.(interface {
+		ReadDownloadContext(context.Context, string, bool, int64) (*storage.Download, *storage.Metadata, error)
+	}); ok {
+		file, metadata, err = remote.ReadDownloadContext(ctx, name, false, limit)
+	} else {
+		file, metadata, err = store.ReadDownload(name, false, limit)
+	}
 	if err != nil {
 		return nil, nil, "", downloadReadError(err)
 	}
@@ -210,7 +238,7 @@ func (s *mcpDownloads) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	file, metadata, revision, err := openMCPDownload(store, ticket.path, mcpDownloadLimit)
+	file, metadata, revision, err := openMCPDownload(r.Context(), store, ticket.path, mcpDownloadLimit)
 	if err != nil {
 		fail(err)
 		return

@@ -38,6 +38,7 @@ type S3Backend struct {
 	httpClient *http.Client
 	opts       S3Options
 	uploads    chan struct{}
+	downloads  chan struct{}
 	mu         sync.Mutex
 	users      map[int64]*S3Store
 	db         *sql.DB
@@ -81,7 +82,7 @@ func NewS3(ctx context.Context, opts S3Options) (*S3Backend, error) {
 	if err != nil {
 		return nil, errors.New("S3 客户端配置无效，请检查 endpoint、地域及凭据格式")
 	}
-	return &S3Backend{uploads: make(chan struct{}, 4), client: client, httpClient: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, opts: opts, users: map[int64]*S3Store{}}, nil
+	return &S3Backend{uploads: make(chan struct{}, 4), downloads: make(chan struct{}, 4), client: client, httpClient: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, opts: opts, users: map[int64]*S3Store{}}, nil
 }
 func (b *S3Backend) OpenUser(id int64) (Workspace, error) {
 	if id <= 0 {
@@ -617,28 +618,6 @@ func metadataBytes(name string, data []byte, mtime time.Time, l Limits) (*Metada
 	}
 	return m, nil
 }
-func (r *S3Store) ReadDownload(name string, preview bool, maxBytes int64) (*Download, *Metadata, error) {
-	if err := ValidPath(name, false); err != nil {
-		return nil, nil, err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err := r.ready(); err != nil {
-		return nil, nil, err
-	}
-	data, o, err := r.get(name, min(maxBytes, r.limits.Attachment))
-	if err != nil {
-		return nil, nil, err
-	}
-	m, err := metadataBytes(name, data, o.Modified, r.limits)
-	if err != nil {
-		return nil, nil, err
-	}
-	if preview && m.Viewer != "image" && m.Viewer != "pdf" {
-		return nil, nil, fail("preview_unavailable")
-	}
-	return &Download{memoryDownload{bytes.NewReader(data)}, digest(data)}, m, nil
-}
 func (r *S3Store) Upload(dir, name string, reader io.Reader, imageOnly bool) (*Metadata, error) {
 	m, _, err := r.UploadConditional(dir, name, reader, imageOnly, "", true)
 	return m, err
@@ -851,6 +830,16 @@ func (r *S3Store) RemoveSnapshot(name string) error {
 	return r.removePrefix(".folio/shares/" + name + "/")
 }
 func (r *S3Store) PublishSnapshot(name string, files []BundleFile, commit func() error) error {
+	for _, f := range files {
+		if digest(f.Data) != f.Revision {
+			return fail("revision_conflict")
+		}
+	}
+	return r.PublishSelected(name, files, commit)
+}
+
+// PublishSelected 从工作区复制已确认版本，不接收客户端提供的候选字节。
+func (r *S3Store) PublishSelected(name string, files []BundleFile, commit func() error) error {
 	if err := snapshotName(name); err != nil {
 		return err
 	}
@@ -859,34 +848,38 @@ func (r *S3Store) PublishSnapshot(name string, files []BundleFile, commit func()
 	if err := r.ready(); err != nil {
 		return err
 	}
-	for _, selected := range files {
-		if ValidPath(selected.Path, false) != nil {
-			return fail("path_invalid")
-		}
-		data, _, err := r.get(selected.Path, r.limits.Attachment)
-		if err != nil {
-			return err
-		}
-		if selected.Revision == "" || digest(data) != selected.Revision || digest(selected.Data) != selected.Revision {
-			return fail("revision_conflict")
-		}
-	}
-	if err := r.publish(".folio/shares/"+name, files); err != nil {
+	if err := r.publish(".folio/shares/"+name, files, true); err != nil {
 		return err
 	}
 	return commit()
 }
-func (r *S3Store) publish(destination string, files []BundleFile) error {
+func (r *S3Store) publish(destination string, files []BundleFile, fromWorkspace bool) error {
 	if len(files) == 0 || len(files) > BundleFileLimit {
 		return fail("too_large")
 	}
 	var n int64
 	seen := map[string]bool{}
+	var sources []s3Object
 	for _, f := range files {
 		if ValidPath(f.Path, false) != nil || seen[f.Path] {
 			return fail("path_invalid")
 		}
 		seen[f.Path] = true
+		if fromWorkspace {
+			if f.Revision == "" {
+				return fail("revision_conflict")
+			}
+			o, err := r.head(f.Path, min(r.limits.Attachment, BundleLimit-n))
+			if err != nil {
+				return err
+			}
+			if err = r.verifyObject(o, f.Revision); err != nil {
+				return err
+			}
+			n += o.Size
+			sources = append(sources, o)
+			continue
+		}
 		n += int64(len(f.Data))
 		m, _ := metadataBytes(f.Path, f.Data, time.Time{}, r.limits)
 		limit := r.limits.Attachment
@@ -920,18 +913,27 @@ func (r *S3Store) publish(destination string, files []BundleFile) error {
 	}
 	op := s3Operation{ID: nonce(), Kind: "publish", TargetPrefix: destination}
 	op.SourcePrefix = ".folio/staging/" + op.ID
-	for _, f := range files {
-		op.Items = append(op.Items, s3Item{Target: destination + "/" + f.Path, Hash: digest(f.Data)})
-	}
-	// 先把完整候选写入私有暂存前缀；恢复日志发布后才能对外复制。
+	// 日志接管前，失败只清理本次成功写入的暂存对象，绝不删除原件。
 	for i, f := range files {
-		source := ".folio/staging/" + op.ID + "/" + strconv.Itoa(i)
-		tag, e := r.put(source, f.Data, "")
-		if e != nil {
-			return e
+		source := op.SourcePrefix + "/" + strconv.Itoa(i)
+		var tag, hash string
+		var err error
+		if fromWorkspace {
+			hash = f.Revision
+			tag, err = r.copyItem(s3Item{Source: f.Path, Target: source, SourceETag: sources[i].ETag, Hash: hash}, sources[i])
+		} else {
+			hash = digest(f.Data)
+			tag, err = r.put(source, f.Data, "")
 		}
-		op.Items[i].Source = source
-		op.Items[i].SourceETag = tag
+		if err != nil {
+			for _, item := range op.Items {
+				if e := r.del(item.Source, item.SourceETag); e != nil {
+					err = errors.Join(err, e)
+				}
+			}
+			return err
+		}
+		op.Items = append(op.Items, s3Item{Source: source, SourceETag: tag, Target: destination + "/" + f.Path, Hash: hash})
 	}
 	return r.run(op)
 }
@@ -951,7 +953,7 @@ func (r *S3Store) ImportBundle(dir string, files []BundleFile) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err = r.publish(dir, files); err != nil {
+	if err = r.publish(dir, files, false); err != nil {
 		return "", err
 	}
 	return dir, r.history.complete(action)

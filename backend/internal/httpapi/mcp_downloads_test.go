@@ -75,7 +75,7 @@ func newMCPDownloadEnv(t *testing.T) *mcpDownloadEnv {
 
 func (e *mcpDownloadEnv) issue(t *testing.T) (string, map[string]any) {
 	t.Helper()
-	result, err := e.service.issue("https://files.example:8443", e.user.ID, &e.token, "raw.bin")
+	result, err := e.service.issue(t.Context(), "https://files.example:8443", e.user.ID, &e.token, "raw.bin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,24 +200,24 @@ func TestMCPDownloadConditionalRequestStillReturnsBytes(t *testing.T) {
 func TestMCPDownloadIssueChecksCurrentPrincipal(t *testing.T) {
 	e := newMCPDownloadEnv(t)
 	for _, access := range []*auth.AccessToken{nil, {ID: e.token.ID, WorkspaceID: "wrong"}, {ID: -1, WorkspaceID: e.workspaceID}} {
-		if _, err := e.service.issue("https://files.example", e.user.ID, access, "raw.bin"); err == nil {
+		if _, err := e.service.issue(t.Context(), "https://files.example", e.user.ID, access, "raw.bin"); err == nil {
 			t.Fatal("未验证签发令牌")
 		}
 	}
-	if _, err := e.service.issue("https://files.example", e.user.ID+1, &e.token, "raw.bin"); err == nil {
+	if _, err := e.service.issue(t.Context(), "https://files.example", e.user.ID+1, &e.token, "raw.bin"); err == nil {
 		t.Fatal("可跨账号签发")
 	}
 	write, _, err := e.auth.CreateAccessToken(e.user.ID, e.workspaceID, "写入", 0, auth.TokenPermissions{Files: "write", Search: "none", Trash: "none"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.issue("https://files.example", e.user.ID, &write, "raw.bin"); err != nil {
+	if _, err := e.service.issue(t.Context(), "https://files.example", e.user.ID, &write, "raw.bin"); err != nil {
 		t.Fatal("write权限不能读取", err)
 	}
 	if err := e.auth.DeleteAccessToken(e.user.ID, e.token.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.issue("https://files.example", e.user.ID, &e.token, "raw.bin"); err == nil {
+	if _, err := e.service.issue(t.Context(), "https://files.example", e.user.ID, &e.token, "raw.bin"); err == nil {
 		t.Fatal("旧principal可在撤销后签发")
 	}
 }
@@ -304,18 +304,18 @@ func TestMCPDownloadRevalidation(t *testing.T) {
 func TestMCPDownloadOriginAndUnsafePaths(t *testing.T) {
 	e := newMCPDownloadEnv(t)
 	for _, origin := range []string{"", "//files.example", "ftp://files.example", "https://user:password@files.example", "https://files.example/", "https://files.example/path", "https://files.example?x=1", "https://files.example?", "https://files.example#fragment", "https://files.example#", "https://", "https://files.example:abc", "https://files.example:99999", "https://files.example:", "https://files.example\\evil"} {
-		if _, err := e.service.issue(origin, e.user.ID, &e.token, "raw.bin"); err == nil {
+		if _, err := e.service.issue(t.Context(), origin, e.user.ID, &e.token, "raw.bin"); err == nil {
 			t.Fatalf("接受非法Origin: %q", origin)
 		}
 	}
 	for _, origin := range []string{"http://localhost:9099", "https://files.example", "http://[::1]:9099"} {
-		if _, err := e.service.issue(origin, e.user.ID, &e.token, "raw.bin"); err != nil {
+		if _, err := e.service.issue(t.Context(), origin, e.user.ID, &e.token, "raw.bin"); err != nil {
 			t.Fatal(origin, err)
 		}
 	}
 	t.Run("symlink", func(t *testing.T) {
 		mcpDownloadSymlink(t, filepath.Join(e.dir, "raw.bin"), filepath.Join(e.dir, "link.bin"))
-		if _, err := e.service.issue("https://files.example", e.user.ID, &e.token, "link.bin"); err == nil {
+		if _, err := e.service.issue(t.Context(), "https://files.example", e.user.ID, &e.token, "link.bin"); err == nil {
 			t.Fatal("符号链接通过安全检查")
 		}
 	})
@@ -326,7 +326,7 @@ func TestMCPDownloadOriginAndUnsafePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"", "../outside", "/etc/passwd", "a/../../raw.bin", "hard.bin", "directory"} {
-		if _, err := e.service.issue("https://files.example", e.user.ID, &e.token, name); err == nil {
+		if _, err := e.service.issue(t.Context(), "https://files.example", e.user.ID, &e.token, name); err == nil {
 			t.Fatalf("不安全路径通过: %q", name)
 		}
 	}
@@ -343,7 +343,7 @@ func TestMCPDownloadBoundedCacheAndRead(t *testing.T) {
 			first = ticket
 		}
 	}
-	if _, err := e.service.issue("https://files.example", e.user.ID, &e.token, "raw.bin"); err == nil {
+	if _, err := e.service.issue(t.Context(), "https://files.example", e.user.ID, &e.token, "raw.bin"); err == nil {
 		t.Fatal("缓存未限制")
 	}
 	if len(e.service.tickets) != 128 {
@@ -365,7 +365,7 @@ func TestMCPDownloadBoundedCacheAndRead(t *testing.T) {
 	if err := os.Truncate(filepath.Join(e.dir, "large.bin"), mcpDownloadLimit+1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.issue("https://files.example", e.user.ID, &e.token, "large.bin"); err == nil {
+	if _, err := e.service.issue(t.Context(), "https://files.example", e.user.ID, &e.token, "large.bin"); err == nil {
 		t.Fatal("超过100MiB仍可签发")
 	}
 	limits := e.store.Limits()
@@ -376,10 +376,10 @@ func TestMCPDownloadBoundedCacheAndRead(t *testing.T) {
 	if err := e.store.SetLimits(limits); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.issue("https://files.example", e.user.ID, &e.token, "raw.bin"); err == nil {
+	if _, err := e.service.issue(t.Context(), "https://files.example", e.user.ID, &e.token, "raw.bin"); err == nil {
 		t.Fatal("未应用工作区附件上限")
 	}
-	if file, _, _, err := openMCPDownload(e.store, "raw.bin", 3); err == nil || file != nil {
+	if file, _, _, err := openMCPDownload(t.Context(), e.store, "raw.bin", 3); err == nil || file != nil {
 		t.Fatal("helper未关闭超限描述符")
 	}
 }
