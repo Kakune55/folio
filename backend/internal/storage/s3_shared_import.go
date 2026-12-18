@@ -9,8 +9,8 @@ import (
 	"strconv"
 )
 
-// ImportShared 只接收授权清单。读取来源期间不持有接收方锁，允许转存自己的分享。
-func (r *S3Store) ImportShared(dir string, src *S3Store, snapshot string, files []BundleFile, root bool, relocate func(string, []byte) ([]byte, error)) (_ string, err error) {
+// ImportSharedContext 只接收授权清单。读取来源期间不持有接收方锁，允许转存自己的分享。
+func (r *S3Store) ImportSharedContext(ctx context.Context, dir string, src *S3Store, snapshot string, files []BundleFile, root bool, relocate func(string, []byte) ([]byte, error), authorize func() error) (_ string, err error) {
 	if err = ValidPath(dir, false); err != nil {
 		return "", err
 	}
@@ -53,7 +53,7 @@ func (r *S3Store) ImportShared(dir string, src *S3Store, snapshot string, files 
 		}
 		seen[name] = true
 		key := op.SourcePrefix + "/" + strconv.Itoa(i)
-		item, n, e := r.stageShared(src, prefix, f, key, dir+"/"+name, limits, BundleLimit-total, root, relocate)
+		item, n, e := r.stageShared(ctx, src, prefix, f, key, dir+"/"+name, limits, BundleLimit-total, root, relocate)
 		if e != nil {
 			return "", e
 		}
@@ -67,8 +67,14 @@ func (r *S3Store) ImportShared(dir string, src *S3Store, snapshot string, files 
 			}
 		}
 	}
+	if err = authorize(); err != nil {
+		return "", err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err = ctx.Err(); err != nil {
+		return "", err
+	}
 	if err = r.historyReady(); err != nil {
 		return "", err
 	}
@@ -79,6 +85,9 @@ func (r *S3Store) ImportShared(dir string, src *S3Store, snapshot string, files 
 		return "", err
 	}
 	if err = r.checkQuota(total); err != nil {
+		return "", err
+	}
+	if err = ctx.Err(); err != nil {
 		return "", err
 	}
 	action, err := r.history.relocate("new", "", dir)
@@ -92,8 +101,8 @@ func (r *S3Store) ImportShared(dir string, src *S3Store, snapshot string, files 
 	return dir, r.history.complete(action)
 }
 
-func (r *S3Store) stageShared(src *S3Store, prefix string, f BundleFile, key, target string, l Limits, remaining int64, root bool, relocate func(string, []byte) ([]byte, error)) (s3Item, int64, error) {
-	d, m, hash, err := src.verified(context.Background(), prefix, f.Path, min(remaining, l.Attachment), true)
+func (r *S3Store) stageShared(ctx context.Context, src *S3Store, prefix string, f BundleFile, key, target string, l Limits, remaining int64, root bool, relocate func(string, []byte) ([]byte, error)) (s3Item, int64, error) {
+	d, m, hash, err := src.verified(ctx, prefix, f.Path, min(remaining, l.Attachment), true)
 	if err != nil {
 		return s3Item{}, 0, err
 	}
@@ -120,6 +129,9 @@ func (r *S3Store) stageShared(src *S3Store, prefix string, f BundleFile, key, ta
 	}
 	if n > min(remaining, attachmentLimit(target, header, l)) {
 		return s3Item{}, 0, fail("too_large")
+	}
+	if err = ctx.Err(); err != nil {
+		return s3Item{}, 0, err
 	}
 	tag, err := r.putReader(key, data, n, "")
 	return s3Item{Source: key, SourceETag: tag, Target: target, Hash: hash}, n, err

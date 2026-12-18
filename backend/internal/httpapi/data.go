@@ -54,16 +54,17 @@ func eraseConflict(w http.ResponseWriter) {
 }
 
 func (a *Accounts) guardAccount(w http.ResponseWriter, id int64) (func(), bool) {
-	entry, err := a.get(id)
+	entry, release, err := a.acquire(id)
 	if err != nil {
 		userError(w, err)
 		return nil, false
 	}
 	if !entry.gate.TryRLock() {
+		release()
 		eraseConflict(w)
 		return nil, false
 	}
-	return entry.gate.RUnlock, true
+	return func() { entry.gate.RUnlock(); release() }, true
 }
 
 func (a *api) registerData(mux *http.ServeMux) {
@@ -198,7 +199,7 @@ func (a *api) eraseData(w http.ResponseWriter, r *http.Request, verify bool) {
 	}
 	// 一旦开始删除，不因浏览器断开而放弃剩余清理；数据库记录在同一事务内删除。
 	changed = true
-	err = a.Shares.WithEraseLock(func() error {
+	err = a.Shares.WithEraseLock(p.ID, func() error {
 		if err := entry.store.EraseData(); err != nil {
 			return fmt.Errorf("删除工作区文件：%w", err)
 		}

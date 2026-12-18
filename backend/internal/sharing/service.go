@@ -85,10 +85,66 @@ type Service struct {
 	work       chan struct{}
 	waiting    chan struct{}
 	mu         sync.Mutex
+	owners     map[int64]*ownerLock
 	passwordMu sync.Mutex
 	db         *sql.DB
-	source     func(int64) (storage.Workspace, bool, error)
+	source     func(int64) (storage.Workspace, bool, func(), error)
 	attempts   map[string]attempt
+}
+
+type ownerLock struct {
+	sync.Mutex
+	refs int
+}
+
+// 一个操作只持有一把账号锁；跨账号转存在锁外准备，发布前再复核。
+func (s *Service) lockOwner(owner int64) func() {
+	s.mu.Lock()
+	if s.owners == nil {
+		s.owners = map[int64]*ownerLock{}
+	}
+	l := s.owners[owner]
+	if l == nil {
+		l = &ownerLock{}
+		s.owners[owner] = l
+	}
+	l.refs++
+	s.mu.Unlock()
+	l.Lock()
+	return func() {
+		l.Unlock()
+		s.mu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(s.owners, owner)
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) lockRecord(id string) (*Record, func(), error) {
+	if !validShareID(id) {
+		return nil, nil, problem(404, "分享不存在或已失效")
+	}
+	var owner int64
+	err := s.db.QueryRow("SELECT owner FROM shares WHERE id=?", id).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, problem(404, "分享不存在或已失效")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	unlock := s.lockOwner(owner)
+	r, err := s.load(id)
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	if r.Owner != owner {
+		unlock()
+		return nil, nil, problem(404, "分享不存在或已失效")
+	}
+	return r, unlock, nil
 }
 
 func random() string {
@@ -130,6 +186,12 @@ func validToken(value string) bool {
 }
 
 func Open(db *sql.DB, source func(int64) (storage.Workspace, bool, error)) (*Service, error) {
+	return OpenLeased(db, func(id int64) (storage.Workspace, bool, func(), error) {
+		w, enabled, err := source(id)
+		return w, enabled, func() {}, err
+	})
+}
+func OpenLeased(db *sql.DB, source func(int64) (storage.Workspace, bool, func(), error)) (*Service, error) {
 	err := InitSchema(db)
 	if err != nil {
 		return nil, err
@@ -181,10 +243,11 @@ func (s *Service) Close() error {
 }
 func (s *Service) ownerDir(owner int64) string { return layout.OwnerDir(owner) + "/shares" }
 func (s *Service) Usage(owner int64) (int64, error) {
-	store, _, err := s.source(owner)
+	store, _, release, err := s.source(owner)
 	if err != nil {
 		return 0, err
 	}
+	defer release()
 	return store.SnapshotUsage()
 }
 func (s *Service) load(id string) (*Record, error) {
@@ -228,7 +291,7 @@ func (s *Service) save(r *Record) error {
 }
 
 // 新建必须使用 INSERT，不能通过 UPSERT 覆盖同 ID 的已有分享。
-// 调用方持有 s.mu；载荷路径是独立存储位置，重试 ID 不改写或移动载荷。
+// 调用方持有分享者锁；载荷路径是独立存储位置，重试 ID 不改写或移动载荷。
 func (s *Service) insertNew(record *Record, nextID func() string) error {
 	for range 8 {
 		raw, err := json.Marshal(record)
@@ -251,8 +314,7 @@ func (s *Service) insertNew(record *Record, nextID func() string) error {
 	return problem(503, "无法生成分享链接，请重试")
 }
 func (s *Service) List(owner int64, offset, limit int) ([]Record, int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockOwner(owner)()
 	if err := s.cleanExpiredLocked(time.Now().Unix(), owner); err != nil {
 		return nil, 0, fmt.Errorf("清理到期分享失败，请稍后重试：%w", err)
 	}
@@ -380,8 +442,7 @@ func (s *Service) Save(owner int64, id string, input Input) (*Record, error) {
 	if err := validate(input); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockOwner(owner)()
 	var record *Record
 	var err error
 	if id != "" {
@@ -424,10 +485,11 @@ func (s *Service) Save(owner int64, id string, input Input) (*Record, error) {
 	if input.Mode == "live" && ((input.Files != nil && len(input.Files) != 1) || (input.Files == nil && len(record.Files) != 1)) {
 		return nil, problem(400, "包含附件的分享只能使用快照模式")
 	}
-	store, enabled, err := s.source(owner)
+	store, enabled, release, err := s.source(owner)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	if !enabled {
 		return nil, problem(403, "账号已禁用")
 	}
@@ -495,11 +557,16 @@ func (s *Service) Save(owner int64, id string, input Input) (*Record, error) {
 		record.Salt = nil
 		record.Hash = nil
 		if record.Protected {
+			if !s.passwordMu.TryLock() {
+				return nil, problem(429, "正在验证其他分享请求，请稍后重试")
+			}
 			record.Salt = make([]byte, 16)
 			if _, err = rand.Read(record.Salt); err != nil {
+				s.passwordMu.Unlock()
 				return nil, err
 			}
 			record.Hash = argon2.IDKey([]byte(*input.Password), record.Salt, 3, 64*1024, 1, 32)
+			s.passwordMu.Unlock()
 		}
 	}
 	commit := func() error {
@@ -545,16 +612,16 @@ func (s *Service) removePayload(name string) error {
 	}
 
 	owner, _ := strconv.ParseInt(strings.Split(name, "/")[0], 10, 64)
-	store, _, err := s.source(owner)
+	store, _, release, err := s.source(owner)
 	if err != nil {
 		return err
 	}
+	defer release()
 	return store.RemoveSnapshot(path.Base(name))
 }
 
 func (s *Service) Delete(owner int64, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockOwner(owner)()
 	r, err := s.load(id)
 	if err != nil {
 		return err
@@ -565,7 +632,7 @@ func (s *Service) Delete(owner int64, id string) error {
 	return s.deleteRecord(r)
 }
 
-// 调用方持有 s.mu；清理失败保留记录，下一轮可继续重试。
+// 调用方持有分享者锁；清理失败保留记录，下一轮可继续重试。
 func (s *Service) deleteRecord(r *Record) error {
 	id := r.ID
 	var err error
@@ -590,10 +657,11 @@ func (s *Service) available(r *Record) error {
 	if r.Disabled || (r.ExpiresAt != 0 && time.Now().Unix() >= r.ExpiresAt) {
 		return problem(410, "分享已暂停或过期")
 	}
-	store, enabled, err := s.source(r.Owner)
+	store, enabled, release, err := s.source(r.Owner)
 	if err != nil {
 		return err
 	}
+	defer release()
 	if !enabled {
 		return problem(410, "分享者账号已停用")
 	}
@@ -609,12 +677,11 @@ func (s *Service) available(r *Record) error {
 	return nil
 }
 func (s *Service) Info(id string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, err := s.load(id)
+	r, unlock, err := s.lockRecord(id)
 	if err != nil {
 		return false, err
 	}
+	defer unlock()
 	if err = s.available(r); err != nil {
 		return false, err
 	}
@@ -639,19 +706,18 @@ func (s *Service) grant(r *Record, token string) (bool, error) {
 	return version == r.Version && expires > time.Now().Unix(), nil
 }
 func (s *Service) Enter(id, password, existing, remote string) (*Record, string, error) {
+	r, unlock, err := s.lockRecord(id)
+	if err != nil {
+		return nil, "", err
+	}
+	defer unlock()
+	if err = s.available(r); err != nil {
+		return nil, "", err
+	}
 	if !s.passwordMu.TryLock() {
 		return nil, "", problem(429, "正在验证其他分享请求，请稍后重试")
 	}
 	defer s.passwordMu.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, err := s.load(id)
-	if err != nil {
-		return nil, "", err
-	}
-	if err = s.available(r); err != nil {
-		return nil, "", err
-	}
 	existingGrant, grantErr := s.grant(r, existing)
 	if grantErr != nil {
 		return nil, "", grantErr
@@ -725,31 +791,34 @@ func (s *Service) Enter(id, password, existing, remote string) (*Record, string,
 	delete(s.attempts, key)
 	return r, token, nil
 }
-func (s *Service) authorized(id, token string) (*Record, error) {
-	r, err := s.load(id)
-	if err != nil {
-		return nil, err
-	}
-	if err = s.available(r); err != nil {
-		return nil, err
+func (s *Service) authorized(r *Record, token string) error {
+	if err := s.available(r); err != nil {
+		return err
 	}
 	valid, grantErr := s.grant(r, token)
 	if grantErr != nil {
-		return nil, grantErr
+		return grantErr
 	}
 	if !valid {
-		return nil, problem(403, "请重新进入分享或输入访问密码")
+		return problem(403, "请重新进入分享或输入访问密码")
 	}
-	return r, nil
+	return nil
 }
 func (s *Service) Manifest(id, token string) (*Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.authorized(id, token)
+	r, unlock, err := s.lockRecord(id)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if err = s.authorized(r, token); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // 访客只提交不透明的文件 ID；路径、载荷所属用户和版本全部来自已授权清单。
 type fileSource struct {
+	release  func()
 	store    storage.Workspace
 	snapshot string
 	entry    storage.BundleFile
@@ -760,14 +829,7 @@ func (s *Service) selectFile(r *Record, id string) (fileSource, error) {
 		if f.ID != id {
 			continue
 		}
-		store, enabled, err := s.source(r.Owner)
-		if err != nil {
-			return fileSource{}, err
-		}
-		if !enabled {
-			return fileSource{}, problem(410, "分享者账号已停用")
-		}
-		src := fileSource{store: store, entry: storage.BundleFile{Path: f.Path}}
+		src := fileSource{entry: storage.BundleFile{Path: f.Path}}
 		switch r.Mode {
 		case "snapshot":
 			if !validPayload(r.Payload) || path.Dir(r.Payload) != s.ownerDir(r.Owner) {
@@ -779,6 +841,15 @@ func (s *Service) selectFile(r *Record, id string) (fileSource, error) {
 		default:
 			return fileSource{}, problem(410, "分享模式无效")
 		}
+		store, enabled, release, err := s.source(r.Owner)
+		if err != nil {
+			return fileSource{}, err
+		}
+		if !enabled {
+			release()
+			return fileSource{}, problem(410, "分享者账号已停用")
+		}
+		src.store, src.release = store, release
 		return src, nil
 	}
 	return fileSource{}, problem(404, "此文件未包含在分享中")
@@ -802,6 +873,7 @@ func (s *Service) read(r *Record, id string) (storage.BundleFile, error) {
 	if err != nil {
 		return storage.BundleFile{}, err
 	}
+	defer src.release()
 	return src.read()
 }
 
@@ -811,62 +883,72 @@ type PublicFile struct {
 }
 
 func (s *Service) OpenPublic(ctx context.Context, id, token, fileID, action string) (PublicFile, *Record, error) {
-	s.mu.Lock()
-	r, err := s.authorized(id, token)
+	r, err := s.Manifest(id, token)
 	if err != nil {
-		s.mu.Unlock()
 		return PublicFile{}, nil, err
 	}
 	src, err := s.selectFile(r, fileID)
 	if err != nil {
-		s.mu.Unlock()
 		return PublicFile{}, nil, err
 	}
+	defer src.release()
 	switch action {
 	case "metadata", "content", "download", "preview":
 	default:
-		s.mu.Unlock()
 		return PublicFile{}, nil, problem(404, "分享操作不存在")
 	}
 	remote, ok := src.store.(interface {
 		OpenShared(context.Context, string, storage.BundleFile, string) (*storage.Transfer, error)
 	})
 	if !ok {
-		defer s.mu.Unlock()
 		file, err := src.read()
+		if err == nil {
+			err = s.recheck(r, token)
+		}
+		if err != nil {
+			return PublicFile{}, nil, err
+		}
 		return PublicFile{BundleFile: file}, r, err
 	}
 	// 远端大文件校验不能锁住整个实例的分享管理；交付前复查资格和清单版本。
-	s.mu.Unlock()
 	stream, err := remote.OpenShared(ctx, src.snapshot, src.entry, action)
 	if err != nil {
 		return PublicFile{}, nil, err
 	}
-	current, err := s.Manifest(id, token)
-	if err != nil || current.Version != r.Version || current.Owner != r.Owner {
+	if err = s.recheck(r, token); err != nil {
 		stream.Close()
-		if err == nil {
-			err = problem(403, "分享已变化，请重新进入")
-		}
 		return PublicFile{}, nil, err
 	}
 	src.entry.Metadata = stream.Metadata
 	return PublicFile{BundleFile: src.entry, Stream: stream}, r, nil
 }
-func (s *Service) File(id, token, fileID string) (storage.BundleFile, *Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, err := s.authorized(id, token)
+func (s *Service) recheck(r *Record, token string) error {
+	current, err := s.Manifest(r.ID, token)
 	if err != nil {
+		return err
+	}
+	if current.Version != r.Version || current.Owner != r.Owner {
+		return problem(403, "分享已变化，请重新进入")
+	}
+	return nil
+}
+func (s *Service) File(id, token, fileID string) (storage.BundleFile, *Record, error) {
+	r, unlock, err := s.lockRecord(id)
+	if err != nil {
+		return storage.BundleFile{}, nil, err
+	}
+	defer unlock()
+	if err = s.authorized(r, token); err != nil {
 		return storage.BundleFile{}, nil, err
 	}
 	f, err := s.read(r, fileID)
 	return f, r, err
 }
 func (s *Service) Import(id, token, fileID string, receiver int64, directory string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, err := s.authorized(id, token)
+	return s.ImportContext(context.Background(), id, token, fileID, receiver, directory)
+}
+func (s *Service) ImportContext(ctx context.Context, id, token, fileID string, receiver int64, directory string) (string, error) {
+	r, err := s.Manifest(id, token)
 	if err != nil {
 		return "", err
 	}
@@ -881,12 +963,32 @@ func (s *Service) Import(id, token, fileID string, receiver int64, directory str
 	if err != nil {
 		return "", err
 	}
-	store, enabled, err := s.source(receiver)
+	defer src.release()
+	store, enabled, release, err := s.source(receiver)
 	if err != nil {
 		return "", err
 	}
+	defer release()
 	if !enabled {
 		return "", problem(403, "接收账号已禁用")
+	}
+	// 授权复核是转存的提交边界。不要在接收方持锁时回调分享服务。
+	check := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.recheck(r, token); err != nil {
+			return err
+		}
+		_, enabled, done, err := s.source(receiver)
+		if err != nil {
+			return err
+		}
+		done()
+		if !enabled {
+			return problem(403, "接收账号已禁用")
+		}
+		return ctx.Err()
 	}
 	if dst, ok := store.(*storage.S3Store); ok {
 		if origin, ok := src.store.(*storage.S3Store); ok {
@@ -895,12 +997,15 @@ func (s *Service) Import(id, token, fileID string, receiver int64, directory str
 					files = append(files, storage.BundleFile{Path: f.Path, Revision: f.Revision})
 				}
 			}
-			return dst.ImportShared(directory, origin, src.snapshot, files, isRoot, Relocate)
+			return dst.ImportSharedContext(ctx, directory, origin, src.snapshot, files, isRoot, Relocate, check)
 		}
 	}
 	for _, f := range r.Files {
 		if !isRoot && f.ID != fileID {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
 		data, e := s.read(r, f.ID)
 		if e != nil {
@@ -920,8 +1025,10 @@ func (s *Service) Import(id, token, fileID string, receiver int64, directory str
 	if len(files) == 0 {
 		return "", problem(404, "文件未包含在分享中")
 	}
-	result, err := store.ImportBundle(directory, files)
-	return result, err
+	if err := check(); err != nil {
+		return "", err
+	}
+	return store.ImportBundle(directory, files)
 }
 
 // 排序只用于稳定展示；真实清单保留主文件在首位。

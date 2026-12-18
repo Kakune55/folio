@@ -157,7 +157,7 @@ func (a *api) registerMCPFiles(s *mcp.Server, r *http.Request, access *auth.Acce
 		if directory == "." {
 			directory = ""
 		}
-		metadata, revision, err := a.Workspace.UploadConditional(directory, path.Base(in.Path), bytes.NewReader(data), false, in.ExpectedRevision, create)
+		metadata, revision, err := a.Workspace.UploadConditionalContext(ctx, directory, path.Base(in.Path), bytes.NewReader(data), false, in.ExpectedRevision, create)
 		a.indexChange(r, err, in.Path)
 		if err != nil {
 			return nil, err

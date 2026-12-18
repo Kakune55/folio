@@ -576,6 +576,35 @@ func TestS3CopyRetainsAllSourcesOnConflict(t *testing.T) {
 	}
 }
 
+type cancelPartReader struct {
+	io.ReaderAt
+	cancel context.CancelFunc
+}
+
+func (r cancelPartReader) ReadAt(p []byte, off int64) (int, error) {
+	r.cancel()
+	return r.ReaderAt.ReadAt(p, off)
+}
+
+func TestS3MultipartRequestCanceled(t *testing.T) {
+	b, f, _ := newRemote(t)
+	w, err := b.OpenUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err = w.(*S3Store).prepareParts(ctx, "cancel.bin", cancelPartReader{strings.NewReader("data"), cancel}, 4)
+	if err != context.Canceled {
+		t.Fatal(err)
+	}
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	if f.Aborted != 1 || f.Completed != 0 || len(f.Uploads) != 0 {
+		t.Fatal("取消后未清理未完成分片")
+	}
+}
+
 func TestS3Multipart(t *testing.T) {
 	b, f, _ := newRemote(t)
 	w, err := b.OpenUser(1)
@@ -631,7 +660,7 @@ func TestS3MultipartConditions(t *testing.T) {
 		t.Fatal("未退回单次写入")
 	}
 	f.IgnoreComplete = false
-	u, err := r.prepareParts("x", strings.NewReader("abc"), 3)
+	u, err := r.prepareParts(t.Context(), "x", strings.NewReader("abc"), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,7 +673,7 @@ func TestS3MultipartConditions(t *testing.T) {
 	if string(f.Objects["folio/1/x"].Data) != "new" {
 		t.Fatal("合并覆盖并发创建的文件")
 	}
-	u, err = r.prepareParts("y", strings.NewReader("abc"), 3)
+	u, err = r.prepareParts(t.Context(), "y", strings.NewReader("abc"), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,7 +705,7 @@ func TestS3ImportShared(t *testing.T) {
 	move := func(string, []byte) ([]byte, error) { return []byte("updated"), nil }
 	check := func(want string) {
 		t.Helper()
-		_, err := dst.ImportShared("dir", src, "", files, true, move)
+		_, err := dst.ImportSharedContext(t.Context(), "dir", src, "", files, true, move, t.Context().Err)
 		code(t, err, want)
 		fake.Mu.Lock()
 		defer fake.Mu.Unlock()
@@ -693,7 +722,7 @@ func TestS3ImportShared(t *testing.T) {
 	dst.SetQuota(func() (int64, error) { return 7, nil })
 	check("quota_exceeded")
 	dst.SetQuota(func() (int64, error) { return 8, nil })
-	if _, err = dst.ImportShared("dir", src, "", files, true, move); err != nil {
+	if _, err = dst.ImportSharedContext(t.Context(), "dir", src, "", files, true, move, t.Context().Err); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := dst.EntryRevision("dir/a.md"); err != nil || got.Revision != digest([]byte("updated")) {

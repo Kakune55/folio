@@ -40,9 +40,8 @@ type S3Backend struct {
 	opts       S3Options
 	uploads    chan struct{}
 	downloads  chan struct{}
-	mu         sync.Mutex
-	users      map[int64]*S3Store
-	db         *sql.DB
+	userCache
+	db *sql.DB
 }
 type s3Object struct {
 	Name, ETag string
@@ -83,17 +82,15 @@ func NewS3(ctx context.Context, opts S3Options) (*S3Backend, error) {
 	if err != nil {
 		return nil, errors.New("S3 客户端配置无效，请检查 endpoint、地域及凭据格式")
 	}
-	return &S3Backend{uploads: make(chan struct{}, 4), downloads: make(chan struct{}, 4), client: client, httpClient: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, opts: opts, users: map[int64]*S3Store{}}, nil
+	return &S3Backend{uploads: make(chan struct{}, 4), downloads: make(chan struct{}, 4), client: client, httpClient: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, opts: opts}, nil
 }
 func (b *S3Backend) OpenUser(id int64) (Workspace, error) {
 	if id <= 0 {
 		return nil, fail("path_invalid")
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if r := b.users[id]; r != nil {
-		return r, nil
-	}
+	return b.open(id, b.openUser)
+}
+func (b *S3Backend) openUser(id int64) (Workspace, error) {
 	prefix := strconv.FormatInt(id, 10) + "/"
 	if b.opts.Prefix != "" {
 		prefix = b.opts.Prefix + "/" + prefix
@@ -138,7 +135,6 @@ func (b *S3Backend) OpenUser(id int64) (Workspace, error) {
 	if b.db != nil {
 		r.attachHistory(b.db, id)
 	}
-	b.users[id] = r
 	return r, nil
 }
 func nonce() string {

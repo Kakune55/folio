@@ -95,7 +95,7 @@ func (a *api) registerAttachments(mux *http.ServeMux) {
 			writeError(w, 400, "invalid_request", errUploadShape.Error(), nil)
 			return
 		}
-		metadata, err := a.Workspace.Upload(r.URL.Query().Get("directory"), name, &singleUpload{part: part, reader: reader}, r.URL.Query().Get("image") == "true")
+		metadata, _, err := a.Workspace.UploadConditionalContext(r.Context(), r.URL.Query().Get("directory"), name, &singleUpload{part: part, reader: reader}, r.URL.Query().Get("image") == "true", "", true)
 		a.indexChange(r, err, path.Join(r.URL.Query().Get("directory"), name))
 		if err != nil {
 			var tooLarge *http.MaxBytesError

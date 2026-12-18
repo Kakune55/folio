@@ -53,9 +53,9 @@ func (u *multipartUpload) complete(expected string) (string, error) {
 	return quotedETag(info.ETag), nil
 }
 
-func (r *S3Store) prepareParts(name string, data io.ReaderAt, size int64) (*multipartUpload, error) {
+func (r *S3Store) prepareParts(parent context.Context, name string, data io.ReaderAt, size int64) (*multipartUpload, error) {
 	u := &multipartUpload{core: minio.Core{Client: r.backend.client}, bucket: r.backend.opts.Bucket, key: r.prefix + name, parts: make([]minio.CompletePart, (size+partSize-1)/partSize)}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	id, err := u.core.NewMultipartUpload(ctx, u.bucket, u.key, minio.PutObjectOptions{})
 	cancel()
 	if err != nil {
@@ -65,7 +65,7 @@ func (r *S3Store) prepareParts(name string, data io.ReaderAt, size int64) (*mult
 		return nil, fail("storage_unavailable")
 	}
 	u.id = id
-	ctx, cancel = context.WithCancel(context.Background())
+	ctx, cancel = context.WithCancel(parent)
 	defer cancel()
 	var wg sync.WaitGroup
 	var once sync.Once
@@ -83,6 +83,9 @@ func (r *S3Store) prepareParts(name string, data io.ReaderAt, size int64) (*mult
 		})
 	}
 	wg.Wait()
+	if parent.Err() != nil {
+		first = parent.Err()
+	}
 	if first != nil {
 		u.abort()
 		return nil, first
@@ -129,7 +132,7 @@ func (r *S3Store) probeMultipart() bool {
 		}
 	}()
 	try := func(value, expected string) (string, error) {
-		u, e := r.prepareParts(name, strings.NewReader(value), int64(len(value)))
+		u, e := r.prepareParts(context.Background(), name, strings.NewReader(value), int64(len(value)))
 		if e != nil {
 			return "", e
 		}

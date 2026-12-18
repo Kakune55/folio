@@ -9,9 +9,8 @@ import (
 )
 
 // WithEraseLock 避免后台到期清理与快照抹除交错。
-func (s *Service) WithEraseLock(erase func() error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *Service) WithEraseLock(owner int64, erase func() error) error {
+	defer s.lockOwner(owner)()
 	return erase()
 }
 
@@ -39,8 +38,6 @@ func (s *Service) expirationLoop() {
 	}
 }
 func (s *Service) cleanExpired(now int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.cleanExpiredLocked(now, 0)
 }
 func (s *Service) cleanExpiredLocked(now, owner int64) error {
@@ -64,13 +61,38 @@ func (s *Service) cleanExpiredLocked(now, owner int64) error {
 	}
 	var failures []error
 	for _, id := range ids {
-		record, e := s.load(id)
-		if e == nil {
-			e = s.deleteRecord(record)
-		}
+		e := s.expireOne(id, owner, now)
 		if e != nil {
 			failures = append(failures, fmt.Errorf("分享 %s：%w", id, e))
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func (s *Service) expireOne(id string, owner, now int64) error {
+	var record *Record
+	var err error
+	if owner == 0 {
+		var unlock func()
+		record, unlock, err = s.lockRecord(id)
+		if err == nil {
+			defer unlock()
+		}
+	} else {
+		record, err = s.load(id)
+	}
+	var missing *Error
+	if errors.As(err, &missing) && missing.Status == 404 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if owner != 0 && record.Owner != owner {
+		return errors.New("分享所属账号已变化")
+	}
+	if record.ExpiresAt == 0 || record.ExpiresAt > now {
+		return nil
+	}
+	return s.deleteRecord(record)
 }

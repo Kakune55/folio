@@ -56,7 +56,7 @@
 | POST `/admin/users/{id}/traffic/reset` | 只清除该用户本周流量，204 |
 | POST `/admin/users/{id}/password` | `{password}`，独立重置，撤销指定账号会话／令牌 |
 | GET／PUT `/admin/settings` | `{limits:{Text,Image,PDF,Attachment,ImagePixels},indexLimit}` |
-| GET `/admin/status` | Go／平台、uptime、CPU、Goroutines、已打开工作区及内存／GC 指标 |
+| GET `/admin/status` | Go／平台、uptime、CPU、Goroutines、已打开工作区及内存／GC 指标；`workspaceStats` 为累计打开、失败、等待和逐出统计（耗时为秒），`sqliteCore` 和 `sqliteReaders` 为核心库与鉴权只读池的 Go `sql.DBStats`（`WaitDuration` 为累计纳秒） |
 | GET `/admin/disk` | 显式统计 workspace／appData 的字节、条目及卷容量 |
 | GET／POST `/user/tokens` | 列出本人元数据／生成令牌；完整 token 仅生成响应一次返回 |
 | DELETE `/user/tokens/{id}` | 删除本人令牌，其他账号或不存在均 404 |

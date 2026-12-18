@@ -164,6 +164,52 @@ func TestSnapshotRecursiveAuthorizationAndImport(t *testing.T) {
 		t.Fatal("删除未释放快照配额")
 	}
 }
+
+type blockedRead struct {
+	storage.Workspace
+	started, resume chan struct{}
+}
+
+func (b *blockedRead) ReadBundle(files []storage.BundleFile) ([]storage.BundleFile, error) {
+	close(b.started)
+	<-b.resume
+	return b.Workspace.ReadBundle(files)
+}
+func TestShareRevokeDuringImport(t *testing.T) {
+	s, stores, _ := fixture(t)
+	write(t, stores[1], "source.md", "original")
+	r, err := s.Save(1, "", input(t, stores[1], "source.md", "live", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, grant, err := s.Enter(r.ID, "", "", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &blockedRead{stores[1], make(chan struct{}), make(chan struct{})}
+	stores[1] = b
+	resume := sync.OnceFunc(func() { close(b.resume) })
+	defer resume()
+	done := make(chan error, 1)
+	go func() { _, err := s.Import(r.ID, grant, r.Files[0].ID, 2, "copy"); done <- err }()
+	<-b.started
+	deleted := make(chan error, 1)
+	go func() { deleted <- s.Delete(1, r.ID) }()
+	select {
+	case err = <-deleted:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("转存阻塞撤销")
+	}
+	resume()
+	status(t, <-done, 404)
+	if _, err = stores[2].Read("copy/source.md"); err == nil {
+		t.Fatal("撤销后仍发布文件")
+	}
+}
+
 func TestLiveCannotIncludeAttachmentsAndLatestFile(t *testing.T) {
 	s, stores, enabled := fixture(t)
 	store := stores[1]
@@ -300,7 +346,7 @@ func TestGrantRestartPasswordRateLimitAndSnapshotIntegrity(t *testing.T) {
 	if e = s.Close(); e != nil {
 		t.Fatal(e)
 	}
-	reopened, e := Open(s.db, source)
+	reopened, e := OpenLeased(s.db, source)
 	if e != nil {
 		t.Fatal(e)
 	}

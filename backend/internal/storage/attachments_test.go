@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/color"
@@ -185,6 +186,31 @@ type attachmentHookReader struct {
 func (r *attachmentHookReader) Read(p []byte) (int, error) {
 	r.once.Do(r.hook)
 	return r.Reader.Read(p)
+}
+
+func TestAttachmentUploadCancelBeforePublish(t *testing.T) {
+	local, _ := testStore(t)
+	b, _, _ := newRemote(t)
+	remote, err := b.OpenUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, store := range []Workspace{local, remote} {
+		rev, err := store.Write("keep.txt", "old", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		_, _, err = store.UploadConditionalContext(ctx, "", "keep.txt", &attachmentHookReader{Reader: strings.NewReader("new"), hook: cancel}, false, rev, false)
+		cancel()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		got, err := store.Read("keep.txt")
+		if err != nil || got.Revision != rev {
+			t.Fatal("取消后覆盖了原件", got, err)
+		}
+	}
 }
 
 func TestAttachmentUploadRechecksVersionAndQuota(t *testing.T) {

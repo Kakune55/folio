@@ -20,31 +20,40 @@ import (
 )
 
 type accountWorkspace struct {
-	events  *changeHub
-	handler http.Handler
-	store   storage.Workspace
-	index   *search.Index
-	id      string
-	gate    sync.RWMutex
-	erase   eraseChallenge
+	refs     int
+	lastUsed time.Time
+	events   *changeHub
+	handler  http.Handler
+	store    storage.Workspace
+	index    *search.Index
+	id       string
+	gate     sync.RWMutex
+	erase    eraseChallenge
 }
 type Accounts struct {
-	eventsStopped bool
-	shares        *sharing.Service
-	started       time.Time
-	diskMu        sync.Mutex
-	mu            sync.Mutex
-	cfg           config.Config
-	auth          *auth.Service
-	assets        fs.FS
-	backend       storage.Factory
-	entries       map[int64]*accountWorkspace
-	base          http.Handler
-	downloads     *mcpDownloads
-	traffic       *trafficMeter
-	trafficStop   func()
-	handler       http.Handler
-	now           func() time.Time
+	closeOnce      sync.Once
+	closeErr       error
+	pending        map[int64]*workspaceOpen
+	workspaceStats workspaceStats
+	closing        bool
+	requests       sync.WaitGroup
+	stopIdle       func()
+	eventsStopped  bool
+	shares         *sharing.Service
+	started        time.Time
+	diskMu         sync.Mutex
+	mu             sync.Mutex
+	cfg            config.Config
+	auth           *auth.Service
+	assets         fs.FS
+	backend        storage.Factory
+	entries        map[int64]*accountWorkspace
+	base           http.Handler
+	downloads      *mcpDownloads
+	traffic        *trafficMeter
+	trafficStop    func()
+	handler        http.Handler
+	now            func() time.Time
 
 	shareChallenges *shareChallenges
 }
@@ -92,16 +101,16 @@ func newAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service, now fu
 		cfg.IndexLimit = saved.IndexLimit
 	}
 	a := &Accounts{started: time.Now(), now: now, cfg: cfg, auth: accounts, assets: assets, backend: backend, entries: map[int64]*accountWorkspace{}, traffic: newTrafficMeter(accounts.Database(), now, cfg.TrafficReset)}
-	a.shares, err = sharing.Open(accounts.Database(), func(id int64) (storage.Workspace, bool, error) {
+	a.shares, err = sharing.OpenLeased(accounts.Database(), func(id int64) (storage.Workspace, bool, func(), error) {
 		user, e := a.auth.User(id)
 		if e != nil {
-			return nil, false, e
+			return nil, false, nil, e
 		}
-		entry, e := a.get(id)
+		entry, release, e := a.acquire(id)
 		if e != nil {
-			return nil, false, e
+			return nil, false, nil, e
 		}
-		return entry.store, user.Enabled, nil
+		return entry.store, user.Enabled, release, nil
 	})
 	if err != nil {
 		backend.Close()
@@ -134,6 +143,7 @@ func newAccounts(assets fs.FS, cfg config.Config, accounts *auth.Service, now fu
 	a.trafficStop = sync.OnceFunc(func() { close(stop); <-done })
 	go a.traffic.run(stop, done)
 	a.handler = meterTransfer(http.HandlerFunc(a.dispatch), a.traffic)
+	a.startIdle()
 	return a, nil
 }
 func (a *Accounts) options() Options {
@@ -144,19 +154,15 @@ func (a *Accounts) options() Options {
 		}
 		return entry.id, nil
 	}, UserUsage: func(id int64) (storage.Usage, error) {
-		entry, err := a.get(id)
+		entry, release, err := a.acquire(id)
 		if err != nil {
 			return storage.Usage{}, err
 		}
+		defer release()
 		return entry.store.Usage()
 	}}
 }
-func (a *Accounts) get(id int64) (*accountWorkspace, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if entry := a.entries[id]; entry != nil {
-		return entry, nil
-	}
+func (a *Accounts) openWorkspace(id int64, limits storage.Limits, indexLimit int64) (*accountWorkspace, error) {
 	if _, err := a.auth.User(id); err != nil {
 		return nil, err
 	}
@@ -164,37 +170,38 @@ func (a *Accounts) get(id int64) (*accountWorkspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = store.SetLimits(a.cfg.Limits); err != nil {
-		store.Close()
-		return nil, err
+	if err = store.SetLimits(limits); err != nil {
+		return nil, errors.Join(err, a.backend.CloseUser(id))
 	}
 	store.SetQuota(func() (int64, error) { u, e := a.auth.User(id); return u.Quota, e })
-	index, err := search.OpenUser(a.cfg.AppData, id, store, a.cfg.IndexLimit)
+	index, err := search.OpenUser(a.cfg.AppData, id, store, indexLimit)
 	if err != nil {
-		store.Close()
-		return nil, err
+		return nil, errors.Join(err, a.backend.CloseUser(id))
 	}
 	store.SetIndexUsage(index.Usage)
 	identity, err := store.Identity()
 	if err != nil {
-		index.Close()
-		store.Close()
-		return nil, err
+		return nil, errors.Join(err, index.Close(), a.backend.CloseUser(id))
 	}
 	options := a.options()
 	options.Workspace = store
 	options.Search = index
 	options.Events = newChangeHub()
-	if a.eventsStopped {
-		options.Events.close()
-	}
 	options.OwnerID = id
 	options.WorkspaceID = a.auth.WorkspaceID(fmt.Sprintf("user:%d:%s", id, identity))
 	entry := &accountWorkspace{events: options.Events, handler: New(a.assets, options), store: store, index: index, id: options.WorkspaceID}
-	a.entries[id] = entry
 	return entry, nil
 }
 func (a *Accounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	if a.closing {
+		a.mu.Unlock()
+		http.Error(w, "服务正在关闭", http.StatusServiceUnavailable)
+		return
+	}
+	a.requests.Add(1)
+	a.mu.Unlock()
+	defer a.requests.Done()
 	if a.handler == nil {
 		a.dispatch(w, r)
 		return
@@ -223,13 +230,14 @@ func (a *Accounts) dispatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err == nil && (r.URL.Path != "/mcp" || access != nil) {
-			entry, err := a.get(p.ID)
+			entry, release, err := a.acquire(p.ID)
 			if err != nil {
 				log.Printf("用户工作区打开失败：%v", err)
 				w.Header().Set("Cache-Control", "no-store")
 				writeError(w, 503, "workspace_unavailable", "工作区打开失败，请重试或联系管理员", nil)
 				return
 			}
+			defer release()
 			// SSE 不修改数据且会长期保持连接；真正的抹除在鉴权后取得独占锁。
 			if !((r.Method == http.MethodPost && r.URL.Path == "/api/v1/user/erase") || r.URL.Path == "/api/v1/workspace/events") {
 				if !entry.gate.TryRLock() {
@@ -246,6 +254,18 @@ func (a *Accounts) dispatch(w http.ResponseWriter, r *http.Request) {
 	a.base.ServeHTTP(w, r)
 }
 func (a *Accounts) Close() error {
+	a.closeOnce.Do(func() { a.closeErr = a.closeResources() })
+	return a.closeErr
+}
+func (a *Accounts) closeResources() error {
+	a.mu.Lock()
+	a.closing = true
+	a.mu.Unlock()
+	a.StopEvents()
+	if a.stopIdle != nil {
+		a.stopIdle()
+	}
+	a.requests.Wait()
 	if a.shareChallenges != nil {
 		a.shareChallenges.stop()
 	}
@@ -258,11 +278,11 @@ func (a *Accounts) Close() error {
 	defer a.mu.Unlock()
 	a.eventsStopped = true
 	var err error
-	for _, e := range a.entries {
+	for id, e := range a.entries {
 		if e.events != nil {
 			e.events.close()
 		}
-		err = errors.Join(err, e.index.Close(), e.store.Close())
+		err = errors.Join(err, e.index.Close(), a.backend.CloseUser(id))
 	}
 	return errors.Join(err, shareErr, a.backend.Close())
 }

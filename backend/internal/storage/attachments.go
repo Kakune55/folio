@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -201,6 +202,12 @@ func (s *Store) attachmentVersion(name string, limit int64) (string, os.FileInfo
 
 // UploadConditional 保留上传原始字节；create 不覆盖，replace 必须匹配 expectedRevision。
 func (s *Store) UploadConditional(directory, name string, reader io.Reader, imageOnly bool, expectedRevision string, create bool) (*Metadata, string, error) {
+	return s.UploadConditionalContext(context.Background(), directory, name, reader, imageOnly, expectedRevision, create)
+}
+func (s *Store) UploadConditionalContext(ctx context.Context, directory, name string, reader io.Reader, imageOnly bool, expectedRevision string, create bool) (*Metadata, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if err := ValidPath(directory, true); err != nil {
 		return nil, "", err
 	}
@@ -309,6 +316,9 @@ func (s *Store) UploadConditional(directory, name string, reader io.Reader, imag
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err = ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if err = s.history.ready(); err != nil {
 		return nil, "", err
 	}

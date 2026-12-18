@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -35,6 +36,12 @@ func spool(slots chan struct{}) (*os.File, func(), error) {
 }
 
 func (r *S3Store) UploadConditional(dir, name string, reader io.Reader, imageOnly bool, revision string, create bool) (*Metadata, string, error) {
+	return r.UploadConditionalContext(context.Background(), dir, name, reader, imageOnly, revision, create)
+}
+func (r *S3Store) UploadConditionalContext(ctx context.Context, dir, name string, reader io.Reader, imageOnly bool, revision string, create bool) (*Metadata, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if ValidPath(dir, true) != nil || strings.Contains(name, "/") || ValidPath(name, false) != nil {
 		return nil, "", fail("path_invalid")
 	}
@@ -85,8 +92,11 @@ func (r *S3Store) UploadConditional(dir, name string, reader io.Reader, imageOnl
 	publish := func(expected string) (string, error) {
 		return r.putReader(full, io.NewSectionReader(f, 0, n), n, expected)
 	}
+	if err = ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if n >= 2*partSize && r.supportsMultipart() {
-		upload, e := r.prepareParts(full, f, n)
+		upload, e := r.prepareParts(ctx, full, f, n)
 		if e != nil {
 			return nil, "", e
 		}
@@ -96,12 +106,20 @@ func (r *S3Store) UploadConditional(dir, name string, reader io.Reader, imageOnl
 	// 接收和验证期间允许保存其他文件；提交前重新检查配置、版本、配额和恢复状态。
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err = ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if limits != r.limits {
 		return nil, "", fail("operation_in_progress")
 	}
 	if err = r.historyReady(); err != nil {
 		return nil, "", err
 	}
-	rev, err := r.commit(full, publish, n, "sha256:"+hex.EncodeToString(sum.Sum(nil)), revision, create, HistoryAPI)
+	rev, err := r.commit(full, func(expected string) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return publish(expected)
+	}, n, "sha256:"+hex.EncodeToString(sum.Sum(nil)), revision, create, HistoryAPI)
 	return m, rev, err
 }

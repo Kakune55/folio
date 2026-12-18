@@ -25,12 +25,42 @@ type DiskUsage struct {
 }
 type Factory interface {
 	OpenUser(int64) (Workspace, error)
+	CloseUser(int64) error
 	DiskUsage(context.Context) (DiskUsage, error)
 	Close() error
 }
+
+// 每个账号独立初始化。失败只移除本次尝试，后续访问可重新打开。
+type userCache struct{ users sync.Map }
+type userOpen struct{ load func() (Workspace, error) }
+
+func (c *userCache) open(id int64, init func(int64) (Workspace, error)) (Workspace, error) {
+	v, ok := c.users.Load(id)
+	if !ok {
+		v, _ = c.users.LoadOrStore(id, &userOpen{sync.OnceValues(func() (Workspace, error) { return init(id) })})
+	}
+	w, err := v.(*userOpen).load()
+	if err != nil {
+		c.users.CompareAndDelete(id, v)
+	}
+	return w, err
+}
+
+// 调用方须先停止该账号的新访问并等待现有使用者释放工作区。
+func (c *userCache) CloseUser(id int64) error {
+	v, ok := c.users.LoadAndDelete(id)
+	if !ok {
+		return nil
+	}
+	w, err := v.(*userOpen).load()
+	if err != nil {
+		return err
+	}
+	return w.Close()
+}
+
 type LocalBackend struct {
-	mu        sync.Mutex
-	users     map[int64]*Store
+	userCache
 	directory string
 	root      *os.Root
 	db        *sql.DB
@@ -78,7 +108,7 @@ func NewLocal(directory, appData string, db *sql.DB) (*LocalBackend, error) {
 		return nil, err
 	}
 	ok = true
-	return &LocalBackend{directory: directory, root: root, users: map[int64]*Store{}, db: db}, nil
+	return &LocalBackend{directory: directory, root: root, db: db}, nil
 }
 func BindBackend(db *sql.DB, identity string) error {
 	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS workspace_backend(id INTEGER PRIMARY KEY CHECK(id=1),identity TEXT NOT NULL)"); err != nil {
@@ -109,11 +139,9 @@ func BindBackend(db *sql.DB, identity string) error {
 	return nil
 }
 func (b *LocalBackend) OpenUser(id int64) (Workspace, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if s := b.users[id]; s != nil {
-		return s, nil
-	}
+	return b.open(id, b.openUser)
+}
+func (b *LocalBackend) openUser(id int64) (Workspace, error) {
 	s, err := OpenManaged(b.directory, id)
 	if err != nil {
 		return nil, err
@@ -125,7 +153,6 @@ func (b *LocalBackend) OpenUser(id int64) (Workspace, error) {
 	}
 	s.trash = bin
 	s.attachHistory(b.db, id)
-	b.users[id] = s
 	return s, nil
 }
 func (b *LocalBackend) Close() error { return b.root.Close() }

@@ -65,6 +65,7 @@ func (a *api) registerSystem(mux *http.ServeMux) {
 		runtime.ReadMemStats(&mem)
 		manager.mu.Lock()
 		indexes, files := len(manager.entries), 0
+		stats := manager.workspaceStats
 		for _, entry := range manager.entries {
 			files += entry.index.Status().Files
 		}
@@ -77,7 +78,12 @@ func (a *api) registerSystem(mux *http.ServeMux) {
 		if mem.LastGC > 0 {
 			sinceGC = float64(time.Now().UnixNano()-int64(mem.LastGC)) / 1e9
 		}
-		writeJSON(w, 200, map[string]any{"goVersion": runtime.Version(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "uptime": time.Since(manager.started).Seconds(), "goroutines": runtime.NumGoroutine(), "cpus": runtime.NumCPU(), "openWorkspaces": indexes, "indexedFiles": files, "memory": mem, "lastPauseNs": lastPause, "sinceGC": sinceGC})
+		writeJSON(w, 200, map[string]any{
+			"goVersion": runtime.Version(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "uptime": time.Since(manager.started).Seconds(),
+			"goroutines": runtime.NumGoroutine(), "cpus": runtime.NumCPU(), "openWorkspaces": indexes, "indexedFiles": files,
+			"memory": mem, "lastPauseNs": lastPause, "sinceGC": sinceGC,
+			"workspaceStats": stats, "sqliteCore": manager.auth.Database().Stats(), "sqliteReaders": manager.auth.ReaderStats(),
+		})
 	}))
 	// 磁盘目录统计由显式操作触发，不随运行时状态轮询。
 	mux.HandleFunc("GET /api/v1/admin/disk", a.administrator(func(w http.ResponseWriter, r *http.Request) {

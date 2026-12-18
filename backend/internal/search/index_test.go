@@ -48,6 +48,36 @@ func find(t *testing.T, index *Index, q, mode string) Response {
 	return results
 }
 
+func TestIndexUpdateWhileRebuildSlotsBusy(t *testing.T) {
+	index, store, _ := setup(t)
+	ready(t, index, "")
+	before := index.Status().IndexedAt
+	for range cap(fullScans) {
+		fullScans <- struct{}{}
+		defer func() { <-fullScans }()
+	}
+	if _, err := store.Write("new.md", "关键词", "", true); err != nil {
+		t.Fatal(err)
+	}
+	index.Changed("new.md")
+	ready(t, index, before)
+	// 关闭排队中的索引不需要等其他账号让出名额。
+	queued, err := Open(t.TempDir(), store, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- queued.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待全量索引名额时无法关闭")
+	}
+}
+
 func TestQueryTruncationStableSnapshot(t *testing.T) {
 	index, store, root := setup(t)
 	if err := store.Mkdir("换行测试"); err != nil {

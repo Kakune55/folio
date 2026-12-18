@@ -48,7 +48,7 @@ type scanRequest struct {
 }
 type Index struct {
 	requested, completed uint64
-	store                storage.Workspace
+	store                storage.IndexSource
 	filename             string
 	bodyLimit            atomic.Int64
 	dbMu                 sync.RWMutex
@@ -68,7 +68,7 @@ const DefaultBodyLimit int64 = 5 << 20
 
 var ErrUnavailable = errors.New("搜索索引暂时不可用，文件编辑不受影响；可尝试重建索引")
 
-func Open(directory string, store storage.Workspace, bodyLimit int64) (*Index, error) {
+func Open(directory string, store storage.IndexSource, bodyLimit int64) (*Index, error) {
 	if bodyLimit < 1 || bodyLimit > 100<<20 {
 		return nil, errors.New("索引正文限制必须介于 1 字节和 100 MiB")
 	}
@@ -199,6 +199,10 @@ func (i *Index) take() (scanRequest, bool) {
 	clear(i.pendingPaths)
 	return request, true
 }
+
+// 限制跨账号全量核对的并发；日常路径更新不排在重建队列之后。
+var fullScans = make(chan struct{}, 2)
+
 func (i *Index) run(ctx context.Context) {
 	defer close(i.done)
 	for {
@@ -246,6 +250,14 @@ func (i *Index) recoverCache() error {
 	return err
 }
 func (i *Index) scan(ctx context.Context, full bool, paths []string) {
+	if full || paths == nil {
+		select {
+		case fullScans <- struct{}{}:
+			defer func() { <-fullScans }()
+		case <-ctx.Done():
+			return
+		}
+	}
 	i.scanMu.Lock()
 	defer i.scanMu.Unlock()
 	previous := i.Status()
@@ -596,7 +608,7 @@ func (i *Index) SetBodyLimit(limit int64) {
 }
 
 // OpenUser 将本地索引目录的创建与安全检查留在索引模块。
-func OpenUser(appData string, id int64, store storage.Workspace, limit int64) (*Index, error) {
+func OpenUser(appData string, id int64, store storage.IndexSource, limit int64) (*Index, error) {
 	root, err := os.OpenRoot(appData)
 	if err != nil {
 		return nil, err
