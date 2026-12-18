@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 )
 
 // ExportLocalUser 仅供停服迁移使用；目标由调用方确认为空或为同一次迁移的未完成副本。
@@ -62,44 +64,9 @@ func (b *S3Backend) ExportLocalUser(directory string, id int64, report ProgressF
 		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
 			expected[parent+"/"] = digest(nil)
 		}
-		data, info, e := r.get(o.Name, 1<<30)
-		if e != nil {
-			return e
-		}
-		if info.ETag != o.ETag || info.Size != o.Size {
-			return fail("file_changed")
-		}
-		if strings.HasSuffix(o.Name, "/") {
-			if len(data) != 0 {
-				return fail("unsupported_file_type")
-			}
-			if err = transferDir(target.root, name); err != nil {
-				return err
-			}
-			expected[o.Name] = digest(nil)
-		} else {
-			if strings.HasPrefix(name, ".folio/trash/") && strings.HasSuffix(name, "/record.json") {
-				rec, e := transferTrashRecord(data, name)
-				if e != nil {
-					return e
-				}
-				// 目录版本含本地权限位，重新计算恢复校验；正文、附件与快照字节不变。
-				if rec.Kind == "directory" {
-					rev, _, e := revisionOf(rootOpener(target.root), path.Dir(name)+"/payload")
-					if e != nil {
-						return e
-					}
-					rec.Revision = rev
-					data, e = json.Marshal(rec)
-					if e != nil {
-						return e
-					}
-				}
-			}
-			if err = writeTransferFile(target.root, name, data); err != nil {
-				return err
-			}
-			expected[name] = digest(data)
+		expected[o.Name], err = r.exportEntry(target.root, o)
+		if err != nil {
+			return err
 		}
 		done++
 		reportTransfer(report, id, "复制", done, total)
@@ -141,6 +108,11 @@ func validTransferPath(name string) error {
 	}
 	return ValidPath(name, false)
 }
+
+// 回收目录的 payload 内也可能有用户自己的 record.json。
+func isTransferRecord(name string) bool {
+	return strings.HasPrefix(name, ".folio/trash/") && strings.Count(name, "/") == 3 && strings.HasSuffix(name, "/record.json")
+}
 func transferTrashRecord(data []byte, name string) (trash.Record, error) {
 	var rec trash.Record
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -175,6 +147,52 @@ func transferDir(root *os.Root, name string) error {
 	}
 	return nil
 }
+func (r *S3Store) exportEntry(root *os.Root, o s3Object) (string, error) {
+	if o.Size > 1<<30 {
+		return "", fail("too_large")
+	}
+	name := o.Name
+	if strings.HasSuffix(name, "/") {
+		if o.Size != 0 {
+			return "", fail("unsupported_file_type")
+		}
+		return digest(nil), transferDir(root, strings.TrimSuffix(name, "/"))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if isTransferRecord(name) {
+		if o.Size > 65536 {
+			return "", fail("too_large")
+		}
+		data, err := r.readPart(ctx, o, o.Size)
+		if err != nil {
+			return "", err
+		}
+		rec, err := transferTrashRecord(data, name)
+		if err != nil {
+			return "", err
+		}
+		// 目录版本含本地权限位，重新计算恢复校验；正文、附件与快照字节不变。
+		if rec.Kind == "directory" {
+			rec.Revision, _, err = revisionOf(rootOpener(root), path.Dir(name)+"/payload")
+			if err != nil {
+				return "", err
+			}
+			data, err = json.Marshal(rec)
+			if err != nil {
+				return "", err
+			}
+		}
+		return digest(data), writeTransferFile(root, name, data)
+	}
+	body, err := r.openPart(ctx, o, 0, o.Size)
+	if err != nil {
+		return "", err
+	}
+	defer body.Close()
+	return writeTransferStream(root, name, body, o.Size)
+}
+
 func readTransferFile(root *os.Root, name string) ([]byte, error) {
 	f, err := fileio.Open(root, name, os.O_RDONLY, 0)
 	if err != nil {
@@ -184,56 +202,69 @@ func readTransferFile(root *os.Root, name string) ([]byte, error) {
 	if err = fileio.CheckSingleLink(f); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, (1<<30)+1))
+	data, err := io.ReadAll(io.LimitReader(f, 65536+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > 1<<30 {
+	if len(data) > 65536 {
 		return nil, fail("too_large")
 	}
 	return data, nil
 }
 func writeTransferFile(root *os.Root, name string, data []byte) error {
+	_, err := writeTransferStream(root, name, bytes.NewReader(data), int64(len(data)))
+	return err
+}
+func writeTransferStream(root *os.Root, name string, src io.Reader, size int64) (string, error) {
 	if err := transferDir(root, path.Dir(name)); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := root.Lstat(name); err == nil {
-		existing, e := readTransferFile(root, name)
+		f, e := fileio.Open(root, name, os.O_RDONLY, 0)
 		if e != nil {
-			return e
+			return "", e
 		}
-		if !bytes.Equal(existing, data) {
-			return errors.New("目标文件与源内容不同，拒绝覆盖")
+		defer f.Close()
+		existing, e := transferFileHash(f)
+		if e != nil {
+			return "", e
 		}
-		return nil
+		hash, e := streamDigest(io.Discard, src, size)
+		if e != nil {
+			return "", e
+		}
+		if existing != hash {
+			return "", errors.New("目标文件与源内容不同，拒绝覆盖")
+		}
+		return hash, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return "", err
 	}
 	parent, err := root.OpenRoot(path.Dir(name))
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer parent.Close()
 	hash := sha256.Sum256([]byte(name))
 	temp := ".folio-tmp-migrate-" + hex.EncodeToString(hash[:])
 	if err = parent.Remove(temp); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return "", err
 	}
 	f, err := parent.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer parent.Remove(temp)
-	_, err = f.Write(data)
+	result, err := streamDigest(f, src, size)
 	if err == nil {
 		err = f.Sync()
 	}
 	err = errors.Join(err, f.Close())
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err = fileio.Rename(parent, temp, parent, path.Base(name)); err != nil {
-		return err
+		return "", err
 	}
-	return fileio.SyncRoot(parent)
+	return result, fileio.SyncRoot(parent)
 }

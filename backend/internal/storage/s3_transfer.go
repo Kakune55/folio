@@ -176,12 +176,21 @@ func (r *S3Store) hashObject(ctx context.Context, o s3Object) (string, error) {
 		return "", err
 	}
 	defer body.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(body, o.Size+1))
-	if err != nil {
+	hash, err := streamDigest(io.Discard, body, o.Size)
+	if err != nil && !isCode(err, "file_changed") {
 		return "", s3Error(err, false, false)
 	}
-	if n != o.Size {
+	return hash, err
+}
+
+// 必须读到 EOF，短读、超长或 SDK 校验失败均不能发布候选。
+func streamDigest(dst io.Writer, src io.Reader, size int64) (string, error) {
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(dst, h), io.LimitReader(src, size+1))
+	if err != nil {
+		return "", err
+	}
+	if n != size {
 		return "", fail("file_changed")
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil

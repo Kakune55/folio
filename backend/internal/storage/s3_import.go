@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"folio/internal/fileio"
-	"folio/internal/trash"
 	"io"
 	"os"
 	"path"
@@ -62,66 +61,17 @@ func (b *S3Backend) ImportLocalUserProgress(directory string, id int64, report P
 	if err != nil {
 		return err
 	}
-	expected := map[string]string{}
-	for name, hash := range before {
-		expected[name] = hash
-	}
+	expected := make(map[string]string, len(before))
 	total, done := len(before)-1, 0
 	for _, name := range sortedKeys(before) {
 		if name == ".folio/layout" {
 			continue
 		}
-		var data []byte
-		if !strings.HasSuffix(name, "/") {
-			f, e := fileio.Open(source.root, name, os.O_RDONLY, 0)
-			if e != nil {
-				return e
-			}
-			if e = fileio.CheckSingleLink(f); e != nil {
-				f.Close()
-				return e
-			}
-			data, e = io.ReadAll(io.LimitReader(f, (1<<30)+1))
-			f.Close()
-			if e != nil {
-				return e
-			}
-			if len(data) > 1<<30 {
-				return fail("too_large")
-			}
-			if strings.HasPrefix(name, ".folio/trash/") && strings.HasSuffix(name, "/record.json") {
-				var rec trash.Record
-				decoder := json.NewDecoder(bytes.NewReader(data))
-				decoder.DisallowUnknownFields()
-				if decoder.Decode(&rec) != nil || decoder.Decode(new(any)) != io.EOF || rec.State != "ready" || !trash.ValidID(rec.ID) || rec.ID != path.Base(path.Dir(name)) || ValidPath(rec.Path, false) != nil || (rec.Kind != "file" && rec.Kind != "directory") {
-					return errors.New("存在损坏或未完成的本地回收记录，请先在 local 模式处理")
-				}
-				if rec.Kind == "directory" {
-					rev, _, e := r.payloadRevision(path.Dir(name) + "/payload")
-					if e != nil {
-						return e
-					}
-					rec.Revision = rev
-					data, e = json.Marshal(rec)
-					if e != nil {
-						return e
-					}
-					expected[name] = digest(data)
-				}
-			}
-		}
-		old, _, e := r.get(name, 1<<30)
-		if e == nil {
-			if digest(old) != digest(data) {
-				return errors.New("目标对象与原件不同，拒绝覆盖")
-			}
-		} else if isCode(e, "not_found") {
-			if _, e = r.put(name, data, ""); e != nil {
-				return e
-			}
-		} else {
+		hash, e := r.importEntry(source.root, name, before[name])
+		if e != nil {
 			return e
 		}
+		expected[name] = hash
 		done++
 		reportTransfer(report, id, "复制", done, total)
 	}
@@ -146,18 +96,25 @@ func (b *S3Backend) ImportLocalUserProgress(directory string, id int64, report P
 		if o.Name == ".folio/layout" {
 			continue
 		}
-		if _, ok := before[o.Name]; !ok {
+		if _, ok := expected[o.Name]; !ok {
 			return errors.New("迁移目标含额外对象，拒绝切换")
 		}
-		data, _, e := r.get(o.Name, 1<<30)
+		if o.Size > 1<<30 {
+			return fail("too_large")
+		}
+		hash, e := r.objectDigest(o)
 		if e != nil {
 			return e
 		}
-		if digest(data) != expected[o.Name] {
+		if hash != expected[o.Name] {
 			return errors.New("迁移对象校验失败")
 		}
+		delete(expected, o.Name)
 		verified++
 		reportTransfer(report, id, "校验", verified, total)
+	}
+	if len(expected) != 0 || verified != total {
+		return errors.New("迁移目标缺少对象，拒绝切换")
 	}
 	// 切换到核心库前先完成每个用户标记；核心库绑定仍阻止普通启动误用半份数据。
 	state["import"] = "done"
@@ -201,24 +158,99 @@ func localInventory(root *os.Root) (map[string]string, error) {
 			}
 			return nil
 		}
-		if err = fileio.CheckSingleLink(f); err != nil {
-			return err
-		}
-		if info.Size() > 1<<30 {
-			return fail("too_large")
-		}
-		data, err := io.ReadAll(io.LimitReader(f, (1<<30)+1))
+		hash, err := transferFileHash(f)
 		if err != nil {
 			return err
 		}
-		if len(data) > 1<<30 {
-			return fail("too_large")
-		}
-		result[name] = digest(data)
+		result[name] = hash
 		return nil
 	}
 	if err := walk("."); err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+// 记录文件可能要重算目录版本；其余文件直接从已验证的描述符上传。
+func (r *S3Store) importEntry(root *os.Root, name, want string) (string, error) {
+	var reader io.ReadSeeker = bytes.NewReader(nil)
+	var size int64
+	if isTransferRecord(name) {
+		data, err := readTransferFile(root, name)
+		if err != nil {
+			return "", err
+		}
+		if digest(data) != want {
+			return "", fail("file_changed")
+		}
+		rec, err := transferTrashRecord(data, name)
+		if err != nil {
+			return "", err
+		}
+		if rec.Kind == "directory" {
+			rec.Revision, _, err = r.payloadRevision(path.Dir(name) + "/payload")
+			if err != nil {
+				return "", err
+			}
+			data, err = json.Marshal(rec)
+			if err != nil {
+				return "", err
+			}
+			want = digest(data)
+		}
+		reader = bytes.NewReader(data)
+		size = int64(len(data))
+	} else if !strings.HasSuffix(name, "/") {
+		f, err := fileio.Open(root, name, os.O_RDONLY, 0)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		if err = fileio.CheckSingleLink(f); err != nil {
+			return "", err
+		}
+		info, err := regular(f)
+		if err != nil {
+			return "", err
+		}
+		size = info.Size()
+		if size > 1<<30 {
+			return "", fail("too_large")
+		}
+		reader = io.NewSectionReader(f, 0, size)
+	}
+	old, err := r.head(name, 1<<30)
+	if err == nil {
+		if old.Size != size {
+			return "", errors.New("目标对象与原件不同，拒绝覆盖")
+		}
+		if err = r.verifyObject(old, want); err != nil {
+			return "", err
+		}
+	} else if isCode(err, "not_found") {
+		if _, err = r.putReader(name, reader, size, ""); err != nil {
+			return "", err
+		}
+	} else {
+		return "", err
+	}
+	return want, nil
+}
+
+func transferFileHash(f *os.File) (string, error) {
+	if err := fileio.CheckSingleLink(f); err != nil {
+		return "", err
+	}
+	info, err := regular(f)
+	if err != nil {
+		return "", err
+	}
+	if info.Size() > 1<<30 {
+		return "", fail("too_large")
+	}
+	hash, err := streamDigest(io.Discard, f, info.Size())
+	if err != nil {
+		return "", err
+	}
+	return hash, unchanged(f, info)
 }

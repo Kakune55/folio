@@ -2,8 +2,6 @@ package storage
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"time"
 
@@ -65,15 +63,14 @@ func (r *S3Store) copyItem(item s3Item, source s3Object) error {
 		return err
 	}
 	defer body.Close()
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, source.Size+1))
+	hash, err := streamDigest(f, body, source.Size)
 	if err != nil {
 		return fail("storage_unavailable")
 	}
-	if n != source.Size || "sha256:"+hex.EncodeToString(h.Sum(nil)) != item.Hash {
+	if hash != item.Hash {
 		return fail("file_changed")
 	}
-	_, err = r.putReader(item.Target, io.NewSectionReader(f, 0, n), n, "")
+	_, err = r.putReader(item.Target, io.NewSectionReader(f, 0, source.Size), source.Size, "")
 	return err
 }
 

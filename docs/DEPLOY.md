@@ -100,7 +100,9 @@ AWS S3 可省略 endpoint；地域、前缀和路径风格见上表。工作区�
 ./bin/folio -storage-migrate s3 local
 ```
 
-命令使用 `FOLIO_WORKSPACE`、`FOLIO_APP_DATA` 和 S3 配置，显示复制与校验进度；失败可重试。成功后将 `FOLIO_STORAGE_BACKEND` 改为目标后端再启动，源数据保留。旧布局需先完成下节迁移。
+迁移命令使用 `FOLIO_WORKSPACE`、`FOLIO_APP_DATA` 和 S3 配置。文件边传输边校验，单个文件上限为 1 GiB，文件清单仍会占用内存。中断后可用相同命令重试，已有目标文件与源内容不符时会停止，不会覆盖。
+
+校验成功后，将 `FOLIO_STORAGE_BACKEND` 改为目标后端再启动。迁移会保留源数据。旧布局需先完成下节迁移。
 
 ## 升级与备份
 
