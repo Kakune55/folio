@@ -139,11 +139,16 @@ func TestS3StaticCredentialsRequiredWithoutAWSFallback(t *testing.T) {
 	}
 	t.Setenv("FOLIO_S3_ACCESS_KEY", "folio-key")
 	t.Setenv("FOLIO_S3_SECRET_KEY", "folio-secret")
+	t.Setenv("FOLIO_S3_EXCLUSIVE_WRITER", "invalid")
+	if _, err := S3FromEnv(); err == nil {
+		t.Fatal("接受了非法独占写入配置")
+	}
+	t.Setenv("FOLIO_S3_EXCLUSIVE_WRITER", "true")
 	opts, err := S3FromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if opts.AccessKey != "folio-key" || opts.SecretKey != "folio-secret" || opts.Region != "region-test" {
+	if !opts.ExclusiveWriter || opts.AccessKey != "folio-key" || opts.SecretKey != "folio-secret" || opts.Region != "region-test" {
 		t.Fatal("没有使用 Folio 显式凭据及地域")
 	}
 }

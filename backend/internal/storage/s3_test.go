@@ -575,3 +575,67 @@ func TestS3CopyRetainsAllSourcesOnConflict(t *testing.T) {
 		t.Fatal("冲突后删除了源对象或覆盖了目标")
 	}
 }
+
+func TestS3QuotaReconciliation(t *testing.T) {
+	for _, exclusive := range []bool{false, true} {
+		t.Run(fmt.Sprint(exclusive), func(t *testing.T) {
+			b, f, _ := newRemote(t)
+			b.opts.ExclusiveWriter = exclusive
+			store, err := b.OpenUser(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := store.(*S3Store)
+			var limit int64 = 10
+			var index int64
+			r.SetQuota(func() (int64, error) { return limit, nil })
+			r.SetIndexUsage(func() (int64, error) { return index, nil })
+			rev, err := r.Write("a.md", "1234", "", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages := f.Pages
+			rev, err = r.Write("a.md", "123456", rev, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if exclusive && f.Pages-pages != 1 {
+				t.Fatal("连续保存全量扫描", f.Pages-pages)
+			}
+			index = 4
+			_, err = r.Write("b.md", "b", "", true)
+			code(t, err, "quota_exceeded")
+			index = 0
+			limit = 6
+			_, err = r.Write("b.md", "b", "", true)
+			code(t, err, "quota_exceeded")
+			rev, err = r.Write("a.md", "12", rev, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = r.Write("b.md", "1234", "", true); err != nil {
+				t.Fatal(err)
+			}
+			rec, err := r.Trash("a.md", rev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = r.Write("c.md", "c", "", true)
+			code(t, err, "quota_exceeded")
+			if err = r.Purge(rec.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = r.Write("c.md", "c", "", true); err != nil {
+				t.Fatal(err)
+			}
+			f.Mu.Lock()
+			f.Objects["folio/1/external"] = f.Objects["folio/1/b.md"]
+			f.Mu.Unlock()
+			if exclusive {
+				r.measured = time.Now().Add(-2 * time.Minute)
+			}
+			_, err = r.Write("d.md", "d", "", true)
+			code(t, err, "quota_exceeded")
+		})
+	}
+}

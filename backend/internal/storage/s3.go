@@ -32,6 +32,7 @@ type S3Options struct {
 	Bucket, Prefix, Region, Endpoint string
 	AccessKey, SecretKey             string
 	PathStyle                        bool
+	ExclusiveWriter                  bool
 }
 type S3Backend struct {
 	client     *minio.Client
@@ -285,6 +286,9 @@ func (r *S3Store) probe() error {
 
 // S3Store 每用户一把锁。目录变更与版本捕获串行，已绑定版本的传输不占用用户锁。
 type S3Store struct {
+	// 只在显式独占写入时复用；不缓存账号限额和本地索引大小。
+	objectBytes      int64
+	measured         time.Time
 	mu               sync.Mutex
 	backend          *S3Backend
 	prefix, identity string
@@ -453,19 +457,26 @@ func (r *S3Store) Read(name string) (*Content, error) {
 	}
 	return &Content{Path: name, Kind: "text", Content: string(data), Encoding: "utf-8", Revision: digest(data), Size: o.Size, Mtime: o.Modified.UTC().Format(time.RFC3339Nano)}, nil
 }
-func (r *S3Store) usageLocked() (Usage, error) {
-	var u Usage
-	err := r.walkObjects(context.Background(), "", true, false, func(o s3Object) {
-		if strings.HasSuffix(o.Name, "/") {
-			return
+func (r *S3Store) usageLocked(fresh bool) (Usage, error) {
+	var err error
+	if fresh || !r.backend.opts.ExclusiveWriter || r.measured.IsZero() || time.Since(r.measured) >= time.Minute {
+		r.measured = time.Time{}
+		var used int64
+		err = r.walkObjects(context.Background(), "", true, false, func(o s3Object) {
+			if strings.HasSuffix(o.Name, "/") {
+				return
+			}
+			if public(o.Name) || strings.HasPrefix(o.Name, ".folio/shares/") || strings.HasPrefix(o.Name, ".folio/trash/") && (strings.Contains(o.Name, "/payload/") || strings.HasSuffix(o.Name, "/payload")) {
+				used += o.Size
+			}
+		})
+		if err != nil {
+			return Usage{}, err
 		}
-		if public(o.Name) || strings.HasPrefix(o.Name, ".folio/shares/") || strings.Contains(o.Name, "/payload/") || strings.HasSuffix(o.Name, "/payload") {
-			u.Used += o.Size
-		}
-	})
-	if err != nil {
-		return Usage{}, err
+		r.objectBytes = used
+		r.measured = time.Now()
 	}
+	u := Usage{Used: r.objectBytes}
 	if r.quota != nil {
 		u.Quota, err = r.quota()
 	}
@@ -480,7 +491,7 @@ func (r *S3Store) checkQuota(n int64) error {
 	if n <= 0 || r.quota == nil {
 		return nil
 	}
-	u, err := r.usageLocked()
+	u, err := r.usageLocked(false)
 	if err != nil {
 		return err
 	}
@@ -495,7 +506,7 @@ func (r *S3Store) Usage() (Usage, error) {
 	if err := r.ready(); err != nil {
 		return Usage{}, err
 	}
-	return r.usageLocked()
+	return r.usageLocked(true)
 }
 func (r *S3Store) write(name string, data []byte, revision string, create bool, source HistorySource) (string, error) {
 	return r.commit(name, bytes.NewReader(data), int64(len(data)), digest(data), revision, create, source)
@@ -565,10 +576,17 @@ func (r *S3Store) commit(name string, data io.ReadSeeker, size int64, next, revi
 		return "", err
 	}
 	if _, err = r.putReader(name, data, size, expected); err != nil {
+		r.measured = time.Time{}
 		if !isCode(err, "durability_uncertain") {
 			r.history.cancel(action)
 		}
 		return "", err
+	}
+	if !r.measured.IsZero() {
+		r.objectBytes += size - oldSize
+		if r.objectBytes < 0 {
+			r.measured = time.Time{}
+		}
 	}
 	return next, r.history.complete(action)
 }
@@ -827,6 +845,7 @@ func (r *S3Store) RemoveSnapshot(name string) error {
 	if err := r.ready(); err != nil {
 		return err
 	}
+	r.measured = time.Time{}
 	return r.removePrefix(".folio/shares/" + name + "/")
 }
 func (r *S3Store) PublishSnapshot(name string, files []BundleFile, commit func() error) error {
@@ -964,18 +983,12 @@ func (r *S3Store) StorageDetails(ctx context.Context) (StorageBreakdown, error) 
 	if err := r.ready(); err != nil {
 		return StorageBreakdown{}, err
 	}
-	all, err := r.objects()
-	if err != nil {
-		return StorageBreakdown{}, err
-	}
+	r.measured = time.Time{}
 	v := map[string]int64{}
 	var out StorageBreakdown
-	for _, o := range all {
-		if err = ctx.Err(); err != nil {
-			return out, err
-		}
+	err := r.walkObjects(ctx, "", true, false, func(o s3Object) {
 		if strings.HasSuffix(o.Name, "/") {
-			continue
+			return
 		}
 		key := "other"
 		switch {
@@ -995,9 +1008,12 @@ func (r *S3Store) StorageDetails(ctx context.Context) (StorageBreakdown, error) 
 				key = "media"
 			}
 		default:
-			continue
+			return
 		}
 		v[key] += o.Size
+	})
+	if err != nil {
+		return StorageBreakdown{}, err
 	}
 	if r.indexUsage != nil {
 		n, e := r.indexUsage()
@@ -1014,6 +1030,10 @@ func (r *S3Store) StorageDetails(ctx context.Context) (StorageBreakdown, error) 
 	}
 	if r.quota != nil {
 		out.Quota, err = r.quota()
+	}
+	if err == nil {
+		r.objectBytes = out.Used - v["index"]
+		r.measured = time.Now()
 	}
 	return out, err
 }

@@ -8,6 +8,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"time"
 
 	"folio/internal/fileio"
 
@@ -200,6 +201,7 @@ func (r *S3Store) EraseData() error {
 	if r.uploading != 0 {
 		return fail("operation_in_progress")
 	}
+	r.measured = time.Time{}
 	all, err := r.objects()
 	if err != nil {
 		return err

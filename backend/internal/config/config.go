@@ -182,5 +182,12 @@ func S3FromEnv() (storage.S3Options, error) {
 		}
 		o.PathStyle = v
 	}
+	if raw := os.Getenv("FOLIO_S3_EXCLUSIVE_WRITER"); raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			return o, errors.New("FOLIO_S3_EXCLUSIVE_WRITER 必须为 true 或 false")
+		}
+		o.ExclusiveWriter = v
+	}
 	return o, nil
 }

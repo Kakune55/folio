@@ -20,6 +20,7 @@ type s3Operation struct {
 }
 
 func (r *S3Store) run(op s3Operation) error {
+	r.measured = time.Time{}
 	data, err := json.Marshal(op)
 	if err != nil {
 		return err
@@ -41,6 +42,7 @@ func (r *S3Store) run(op s3Operation) error {
 	return nil
 }
 func (r *S3Store) recover() error {
+	r.measured = time.Time{}
 	all, err := r.under(".folio/operations/", true)
 	if err != nil {
 		return err
@@ -483,6 +485,7 @@ func (r *S3Store) Restore(id string) (string, error) {
 func (r *S3Store) Purge(id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.measured = time.Time{}
 	if err := r.historyReady(); err != nil {
 		return err
 	}

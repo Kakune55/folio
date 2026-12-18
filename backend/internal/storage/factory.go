@@ -178,15 +178,8 @@ func (b *S3Backend) DiskUsage(ctx context.Context) (DiskUsage, error) {
 	if r.prefix != "" {
 		r.prefix += "/"
 	}
-	all, err := r.objects()
 	u := DiskUsage{VolumeError: "对象存储不提供所在磁盘容量"}
-	for _, o := range all {
-		if e := ctx.Err(); e != nil {
-			return u, e
-		}
-		u.Files++
-		u.Bytes += o.Size
-	}
+	err := r.walkObjects(ctx, "", true, false, func(o s3Object) { u.Files++; u.Bytes += o.Size })
 	return u, err
 }
 func (b *S3Backend) Binding() string {

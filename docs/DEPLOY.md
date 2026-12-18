@@ -52,6 +52,7 @@ docker compose up -d
 | `FOLIO_STORAGE_BACKEND` | `local`（默认）或 `s3` |
 | `FOLIO_S3_BUCKET`／`FOLIO_S3_PREFIX` | S3 桶名与对象前缀（前缀可选） |
 | `FOLIO_S3_ENDPOINT` | 可选的 S3 兼容服务 HTTP(S) 地址，AWS S3 留空 |
+| `FOLIO_S3_EXCLUSIVE_WRITER` | 默认 `false`。仅当该前缀由单个 Folio 实例独占写入时，才可设为 `true` 启用增量配额统计 |
 | `FOLIO_S3_PATH_STYLE` | `false`，兼容服务按需设为 `true` |
 | `FOLIO_S3_REGION` | S3 地域，未设置时使用 `us-east-1` |
 | `FOLIO_S3_ACCESS_KEY`／`FOLIO_S3_SECRET_KEY` | S3 模式必填，访问密钥对 |
@@ -90,6 +91,8 @@ FOLIO_S3_SECRET_KEY=你的SecretKey
 ```
 
 AWS S3 可省略 endpoint；地域、前缀和路径风格见上表。工作区下载与预览按需从 S3 读取，兼容服务须支持条件 GET 和字节范围请求。
+
+默认每次增加用量前都会重新统计对象。开启独占写入后，普通保存按字节差额更新，账号配额和索引大小仍实时核对。重启、批量变更或统计超过一分钟后，下次增长写入会重新统计。其他工具或生命周期规则会修改对象时，请保持默认值，否则用量可能暂时不准确。
 
 请为系统临时目录预留磁盘空间，避免使用容量不足的内存盘。每个后端有两组独立的暂存名额：
 
