@@ -319,6 +319,12 @@ func TestS3VerifiedShareAndTicket(t *testing.T) {
 	if resp := request(snapshot, snapGrant); resp.Code != 206 || resp.Body.String() != data[513:523] {
 		t.Fatal("快照随来源改变", resp.Code)
 	}
+	if _, err := shares.Import(snapshot.ID, snapGrant, snapshot.Files[0].ID, e.user.ID, "转存"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.EntryRevision("转存/raw.bin"); err != nil || got.Revision != rev {
+		t.Fatal(got, err)
+	}
 	// 即便对象服务返回相同 ETag，请求范围外的字节损坏也必须阻止交付。
 	fake.Mu.Lock()
 	obj := fake.Objects[snapshot.Payload+"/raw.bin"]
@@ -328,6 +334,9 @@ func TestS3VerifiedShareAndTicket(t *testing.T) {
 	}
 	obj.Data[len(obj.Data)-1] ^= 1
 	fake.Mu.Unlock()
+	if _, err := shares.Import(snapshot.ID, snapGrant, snapshot.Files[0].ID, e.user.ID, "损坏"); err == nil {
+		t.Fatal("转存了损坏的快照")
+	}
 	if resp := request(snapshot, snapGrant); resp.Code != 412 || resp.Header().Get("Content-Range") != "" {
 		t.Fatal("交付了损坏的快照片段", resp.Code)
 	}

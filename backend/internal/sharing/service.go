@@ -877,6 +877,27 @@ func (s *Service) Import(id, token, fileID string, receiver int64, directory str
 			isRoot = true
 		}
 	}
+	src, err := s.selectFile(r, fileID)
+	if err != nil {
+		return "", err
+	}
+	store, enabled, err := s.source(receiver)
+	if err != nil {
+		return "", err
+	}
+	if !enabled {
+		return "", problem(403, "接收账号已禁用")
+	}
+	if dst, ok := store.(*storage.S3Store); ok {
+		if origin, ok := src.store.(*storage.S3Store); ok {
+			for _, f := range r.Files {
+				if isRoot || f.ID == fileID {
+					files = append(files, storage.BundleFile{Path: f.Path, Revision: f.Revision})
+				}
+			}
+			return dst.ImportShared(directory, origin, src.snapshot, files, isRoot, Relocate)
+		}
+	}
 	for _, f := range r.Files {
 		if !isRoot && f.ID != fileID {
 			continue
@@ -898,13 +919,6 @@ func (s *Service) Import(id, token, fileID string, receiver int64, directory str
 	}
 	if len(files) == 0 {
 		return "", problem(404, "文件未包含在分享中")
-	}
-	store, enabled, err := s.source(receiver)
-	if err != nil {
-		return "", err
-	}
-	if !enabled {
-		return "", problem(403, "接收账号已禁用")
 	}
 	result, err := store.ImportBundle(directory, files)
 	return result, err

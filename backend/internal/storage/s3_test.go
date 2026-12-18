@@ -576,6 +576,49 @@ func TestS3CopyRetainsAllSourcesOnConflict(t *testing.T) {
 	}
 }
 
+func TestS3ImportShared(t *testing.T) {
+	b, fake, _ := newRemote(t)
+	a, err := b.OpenUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := b.OpenUser(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, dst := a.(*S3Store), w.(*S3Store)
+	if _, err = src.Write("a.md", "original", "", true); err != nil {
+		t.Fatal(err)
+	}
+	files := []BundleFile{{Path: "a.md"}, {Path: "b.txt"}}
+	move := func(string, []byte) ([]byte, error) { return []byte("updated"), nil }
+	check := func(want string) {
+		t.Helper()
+		_, err := dst.ImportShared("dir", src, "", files, true, move)
+		code(t, err, want)
+		fake.Mu.Lock()
+		defer fake.Mu.Unlock()
+		for key := range fake.Objects {
+			if strings.HasPrefix(key, "folio/2/.folio/staging/") || strings.HasPrefix(key, "folio/2/dir/") {
+				t.Fatal(key)
+			}
+		}
+	}
+	check("not_found")
+	if _, err = src.Write("b.txt", "b", "", true); err != nil {
+		t.Fatal(err)
+	}
+	dst.SetQuota(func() (int64, error) { return 7, nil })
+	check("quota_exceeded")
+	dst.SetQuota(func() (int64, error) { return 8, nil })
+	if _, err = dst.ImportShared("dir", src, "", files, true, move); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := dst.EntryRevision("dir/a.md"); err != nil || got.Revision != digest([]byte("updated")) {
+		t.Fatal(got, err)
+	}
+}
+
 func TestS3QuotaReconciliation(t *testing.T) {
 	for _, exclusive := range []bool{false, true} {
 		t.Run(fmt.Sprint(exclusive), func(t *testing.T) {
