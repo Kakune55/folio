@@ -82,6 +82,17 @@ func (r *S3Store) UploadConditional(dir, name string, reader io.Reader, imageOnl
 	if imageOnly && m.Viewer != "image" {
 		return nil, "", fail("preview_unavailable")
 	}
+	publish := func(expected string) (string, error) {
+		return r.putReader(full, io.NewSectionReader(f, 0, n), n, expected)
+	}
+	if n >= 2*partSize && r.supportsMultipart() {
+		upload, e := r.prepareParts(full, f, n)
+		if e != nil {
+			return nil, "", e
+		}
+		defer upload.abort()
+		publish = upload.complete
+	}
 	// 接收和验证期间允许保存其他文件；提交前重新检查配置、版本、配额和恢复状态。
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -91,6 +102,6 @@ func (r *S3Store) UploadConditional(dir, name string, reader io.Reader, imageOnl
 	if err = r.historyReady(); err != nil {
 		return nil, "", err
 	}
-	rev, err := r.commit(full, io.NewSectionReader(f, 0, n), n, "sha256:"+hex.EncodeToString(sum.Sum(nil)), revision, create, HistoryAPI)
+	rev, err := r.commit(full, publish, n, "sha256:"+hex.EncodeToString(sum.Sum(nil)), revision, create, HistoryAPI)
 	return m, rev, err
 }

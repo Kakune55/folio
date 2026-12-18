@@ -298,6 +298,8 @@ type S3Store struct {
 	history          *versionHistory
 	blocked          bool
 	serverCopy       bool
+	multipartProbe   sync.Once
+	multipartOK      bool
 	uploading        int
 }
 
@@ -509,9 +511,9 @@ func (r *S3Store) Usage() (Usage, error) {
 	return r.usageLocked(true)
 }
 func (r *S3Store) write(name string, data []byte, revision string, create bool, source HistorySource) (string, error) {
-	return r.commit(name, bytes.NewReader(data), int64(len(data)), digest(data), revision, create, source)
+	return r.commit(name, func(expected string) (string, error) { return r.put(name, data, expected) }, int64(len(data)), digest(data), revision, create, source)
 }
-func (r *S3Store) commit(name string, data io.ReadSeeker, size int64, next, revision string, create bool, source HistorySource) (string, error) {
+func (r *S3Store) commit(name string, publish func(string) (string, error), size int64, next, revision string, create bool, source HistorySource) (string, error) {
 	var err error
 	expected := ""
 	oldSize := int64(0)
@@ -575,7 +577,7 @@ func (r *S3Store) commit(name string, data io.ReadSeeker, size int64, next, revi
 	if err != nil {
 		return "", err
 	}
-	if _, err = r.putReader(name, data, size, expected); err != nil {
+	if _, err = publish(expected); err != nil {
 		r.measured = time.Time{}
 		if !isCode(err, "durability_uncertain") {
 			r.history.cancel(action)

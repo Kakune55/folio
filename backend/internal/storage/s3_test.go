@@ -576,6 +576,88 @@ func TestS3CopyRetainsAllSourcesOnConflict(t *testing.T) {
 	}
 }
 
+func TestS3Multipart(t *testing.T) {
+	b, f, _ := newRemote(t)
+	w, err := b.OpenUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := w.(*S3Store)
+	if !r.supportsMultipart() {
+		t.Fatal("条件合并探测失败", f.Started, f.Completed, f.Aborted)
+	}
+	data := strings.Repeat("a", int(partSize)) + strings.Repeat("b", int(partSize)) + "end"
+	upload := func(name, rev string) (string, error) {
+		_, next, e := r.UploadConditional("", name, strings.NewReader(data), false, rev, rev == "")
+		return next, e
+	}
+	before := f.Completed
+	rev, err := upload("a.bin", "")
+	if err != nil || f.Completed != before+1 || string(f.Objects["folio/1/a.bin"].Data) != data {
+		t.Fatal(err, f.Completed)
+	}
+	if _, err = upload("a.bin", ""); !isCode(err, "target_exists") {
+		t.Fatal(err)
+	}
+	if _, err = upload("a.bin", rev); err != nil {
+		t.Fatal(err)
+	}
+	f.FailPart = 2
+	if _, err = upload("b.bin", ""); err == nil {
+		t.Fatal("分片失败仍提交")
+	}
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	if _, ok := f.Objects["folio/1/b.bin"]; ok || len(f.Uploads) != 0 {
+		t.Fatal("分片未取消")
+	}
+}
+
+func TestS3MultipartConditions(t *testing.T) {
+	b, f, _ := newRemote(t)
+	w, err := b.OpenUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := w.(*S3Store)
+	f.IgnoreComplete = true
+	if r.supportsMultipart() {
+		t.Fatal("接受忽略条件的服务")
+	}
+	if _, err = r.Upload("", "fallback.bin", strings.NewReader(strings.Repeat("x", int(2*partSize))), false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(f.Objects["folio/1/fallback.bin"].ETag, "-") {
+		t.Fatal("未退回单次写入")
+	}
+	f.IgnoreComplete = false
+	u, err := r.prepareParts("x", strings.NewReader("abc"), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Write("x", "new", "", true); err != nil {
+		t.Fatal(err)
+	}
+	_, err = u.complete("")
+	code(t, err, "target_exists")
+	u.abort()
+	if string(f.Objects["folio/1/x"].Data) != "new" {
+		t.Fatal("合并覆盖并发创建的文件")
+	}
+	u, err = r.prepareParts("y", strings.NewReader("abc"), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.LostComplete = true
+	before := f.Completed
+	_, err = u.complete("")
+	code(t, err, "durability_uncertain")
+	u.abort()
+	if f.Completed != before+1 || string(f.Objects["folio/1/y"].Data) != "abc" {
+		t.Fatal("丢失合并结果")
+	}
+}
+
 func TestS3ImportShared(t *testing.T) {
 	b, fake, _ := newRemote(t)
 	a, err := b.OpenUser(1)

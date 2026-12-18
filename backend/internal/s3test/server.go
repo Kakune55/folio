@@ -26,15 +26,18 @@ type Object struct {
 	Mtime time.Time
 }
 type Server struct {
-	Mu                   sync.Mutex
-	Objects              map[string]Object
-	FailDelete           string
-	FailPut              string
-	IgnoreConditions     bool
-	IgnoreCopyConditions bool
-	Copies               int
-	Pages                int
-	GetBytes             int64
+	Mu                                    sync.Mutex
+	Objects                               map[string]Object
+	FailDelete                            string
+	FailPut                               string
+	IgnoreConditions                      bool
+	IgnoreCopyConditions                  bool
+	Copies                                int
+	Pages                                 int
+	GetBytes                              int64
+	Uploads                               map[string]map[int]Object
+	Started, Aborted, Completed, FailPart int
+	IgnoreComplete, LostComplete          bool
 }
 
 func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +110,79 @@ func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	old, exists := f.Objects[key]
+	q := r.URL.Query()
+	if q.Has("uploads") && r.Method == "POST" {
+		f.Started++
+		id := strconv.Itoa(f.Started)
+		if f.Uploads == nil {
+			f.Uploads = map[string]map[int]Object{}
+		}
+		f.Uploads[key+":"+id] = map[int]Object{}
+		fmt.Fprintf(w, "<InitiateMultipartUploadResult><UploadId>%s</UploadId></InitiateMultipartUploadResult>", id)
+		return
+	}
+	if id := q.Get("uploadId"); id != "" {
+		name := key + ":" + id
+		parts := f.Uploads[name]
+		if parts == nil {
+			fail(404, "NoSuchUpload")
+			return
+		}
+		switch r.Method {
+		case "DELETE":
+			delete(f.Uploads, name)
+			f.Aborted++
+			w.WriteHeader(204)
+		case "PUT":
+			i, _ := strconv.Atoi(q.Get("partNumber"))
+			body, e := io.ReadAll(r.Body)
+			if e != nil || i == f.FailPart {
+				fail(500, "InternalError")
+				return
+			}
+			if fmt.Sprintf("%x", sha256.Sum256(body)) != r.Header.Get("X-Amz-Content-Sha256") {
+				fail(400, "BadDigest")
+				return
+			}
+			tag := fmt.Sprintf(`"%x"`, md5.Sum(body))
+			parts[i] = Object{Data: body, ETag: tag}
+			w.Header().Set("ETag", tag)
+		case "POST":
+			if !f.IgnoreComplete && (r.Header.Get("If-None-Match") == "*" && exists || r.Header.Get("If-Match") != "" && r.Header.Get("If-Match") != old.ETag) {
+				fail(412, "PreconditionFailed")
+				return
+			}
+			var in struct {
+				Part []struct {
+					PartNumber int
+					ETag       string
+				}
+			}
+			if xml.NewDecoder(r.Body).Decode(&in) != nil || len(in.Part) != len(parts) {
+				fail(400, "InvalidPart")
+				return
+			}
+			var body []byte
+			for i, p := range in.Part {
+				part := parts[i+1]
+				if p.PartNumber != i+1 || strings.Trim(p.ETag, `"`) != strings.Trim(part.ETag, `"`) {
+					fail(400, "InvalidPart")
+					return
+				}
+				body = append(body, part.Data...)
+			}
+			tag := fmt.Sprintf(`"%x-%d"`, md5.Sum(body), len(parts))
+			f.Objects[key] = Object{body, tag, time.Now().UTC().Truncate(time.Second)}
+			delete(f.Uploads, name)
+			f.Completed++
+			if f.LostComplete {
+				fail(500, "InternalError")
+				return
+			}
+			fmt.Fprintf(w, "<CompleteMultipartUploadResult><Bucket>bucket</Bucket><ETag>%s</ETag></CompleteMultipartUploadResult>", tag)
+		}
+		return
+	}
 	switch r.Method {
 	case "PUT":
 		if f.FailPut != "" && strings.Contains(key, f.FailPut) {
