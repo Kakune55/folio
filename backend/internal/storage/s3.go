@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"path"
@@ -244,32 +245,6 @@ func (r *S3Store) del(name, etag string) error {
 	remote.StatusCode = response.StatusCode
 	return s3Error(remote, false, true)
 }
-func (r *S3Store) objects() ([]s3Object, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	var result []s3Object
-	for o := range r.backend.client.ListObjects(ctx, r.backend.opts.Bucket, minio.ListObjectsOptions{Prefix: r.prefix, Recursive: true, FetchOwner: boolPointer(false)}) {
-		if o.Err != nil {
-			return nil, s3Error(o.Err, false, false)
-		}
-		if !strings.HasPrefix(o.Key, r.prefix) {
-			return nil, fail("path_invalid")
-		}
-		name := strings.TrimPrefix(o.Key, r.prefix)
-		if name == "" {
-			continue
-		}
-		if path.Clean(strings.TrimSuffix(name, "/")) != strings.TrimSuffix(name, "/") || strings.ContainsAny(name, "\\\x00") {
-			return nil, fail("path_invalid")
-		}
-		result = append(result, s3Object{name, quotedETag(o.ETag), o.Size, o.LastModified})
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, fail("storage_unavailable")
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
-	return result, nil
-}
 func boolPointer(value bool) *bool { return &value }
 func (r *S3Store) probe() error {
 	name := ".folio/probe-" + nonce()
@@ -297,11 +272,17 @@ func (r *S3Store) probe() error {
 	if err != nil || string(data) != "probe" {
 		return errors.New("条件请求改变了原件")
 	}
-	_, err = r.put(name, []byte("confirmed"), tag)
+	tag, err = r.put(name, []byte("confirmed"), tag)
+	if err == nil {
+		r.serverCopy = r.probeCopy(name, tag)
+		if !r.serverCopy {
+			log.Print("S3 双条件复制探测未通过，移动文件将使用本地暂存和条件写入")
+		}
+	}
 	return err
 }
 
-// S3Store 每用户一把锁。所有读取、修改与内部载荷操作均串行，避免半完成目录可见。
+// S3Store 每用户一把锁。目录变更与版本捕获串行，已绑定版本的传输不占用用户锁。
 type S3Store struct {
 	mu               sync.Mutex
 	backend          *S3Backend
@@ -311,6 +292,7 @@ type S3Store struct {
 	indexUsage       func() (int64, error)
 	history          *versionHistory
 	blocked          bool
+	serverCopy       bool
 	uploading        int
 }
 
@@ -345,6 +327,9 @@ func (r *S3Store) tree() (map[string]s3Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	return treeNodes(all)
+}
+func treeNodes(all []s3Object) (map[string]s3Object, error) {
 	nodes := map[string]s3Object{"": {Name: "/"}}
 	for _, o := range all {
 		if !public(o.Name) {
@@ -369,20 +354,6 @@ func (r *S3Store) tree() (map[string]s3Object, error) {
 	}
 	return nodes, nil
 }
-func (r *S3Store) parent(nodes map[string]s3Object, name string) error {
-	p := path.Dir(name)
-	if p == "." {
-		return nil
-	}
-	o, ok := nodes[p]
-	if !ok {
-		return fail("not_found")
-	}
-	if !strings.HasSuffix(o.Name, "/") {
-		return fail("not_a_directory")
-	}
-	return nil
-}
 func (r *S3Store) List(name string, offset, limit int) ([]Entry, int, error) {
 	if err := ValidPath(name, true); err != nil {
 		return nil, 0, err
@@ -392,7 +363,18 @@ func (r *S3Store) List(name string, offset, limit int) ([]Entry, int, error) {
 	if err := r.ready(); err != nil {
 		return nil, 0, err
 	}
-	nodes, err := r.tree()
+	prefix := ""
+	if name != "" {
+		if err := r.checkAncestors(name); err != nil {
+			return nil, 0, err
+		}
+		prefix = name + "/"
+	}
+	all, err := r.under(prefix, false)
+	if err != nil {
+		return nil, 0, err
+	}
+	nodes, err := treeNodes(all)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -440,17 +422,10 @@ func (r *S3Store) Mkdir(name string) error {
 	if err := r.ready(); err != nil {
 		return err
 	}
-	nodes, err := r.tree()
-	if err != nil {
+	if err := r.checkDestination(name); err != nil {
 		return err
 	}
-	if _, ok := nodes[name]; ok {
-		return fail("target_exists")
-	}
-	if err = r.parent(nodes, name); err != nil {
-		return err
-	}
-	_, err = r.put(name+"/", nil, "")
+	_, err := r.put(name+"/", nil, "")
 	return err
 }
 func textBytes(data []byte) error {
@@ -478,18 +453,17 @@ func (r *S3Store) Read(name string) (*Content, error) {
 	return &Content{Path: name, Kind: "text", Content: string(data), Encoding: "utf-8", Revision: digest(data), Size: o.Size, Mtime: o.Modified.UTC().Format(time.RFC3339Nano)}, nil
 }
 func (r *S3Store) usageLocked() (Usage, error) {
-	all, err := r.objects()
-	if err != nil {
-		return Usage{}, err
-	}
 	var u Usage
-	for _, o := range all {
+	err := r.walkObjects(context.Background(), "", true, false, func(o s3Object) {
 		if strings.HasSuffix(o.Name, "/") {
-			continue
+			return
 		}
 		if public(o.Name) || strings.HasPrefix(o.Name, ".folio/shares/") || strings.Contains(o.Name, "/payload/") || strings.HasSuffix(o.Name, "/payload") {
 			u.Used += o.Size
 		}
+	})
+	if err != nil {
+		return Usage{}, err
 	}
 	if r.quota != nil {
 		u.Quota, err = r.quota()
@@ -526,21 +500,23 @@ func (r *S3Store) write(name string, data []byte, revision string, create bool, 
 	return r.commit(name, bytes.NewReader(data), int64(len(data)), digest(data), revision, create, source)
 }
 func (r *S3Store) commit(name string, data io.ReadSeeker, size int64, next, revision string, create bool, source HistorySource) (string, error) {
-	nodes, err := r.tree()
-	if err != nil {
-		return "", err
-	}
-	if err = r.parent(nodes, name); err != nil {
-		return "", err
-	}
+	var err error
 	expected := ""
 	oldSize := int64(0)
 	var previous []byte
 	if create {
-		if _, ok := nodes[name]; ok {
-			return "", fail("target_exists")
+		if err := r.checkDestination(name); err != nil {
+			return "", err
 		}
 	} else {
+		if err := r.checkAncestors(path.Dir(name)); err != nil {
+			return "", err
+		}
+		if dir, e := r.hasDirectory(name); e != nil {
+			return "", e
+		} else if dir {
+			return "", fail("unsupported_file_type")
+		}
 		if revision == "" {
 			return "", fail("precondition_required")
 		}
@@ -667,33 +643,6 @@ func (r *S3Store) Upload(dir, name string, reader io.Reader, imageOnly bool) (*M
 	m, _, err := r.UploadConditional(dir, name, reader, imageOnly, "", true)
 	return m, err
 }
-func (r *S3Store) revision(nodes map[string]s3Object, name string) (string, string, error) {
-	o, ok := nodes[name]
-	if !ok {
-		return "", "", fail("not_found")
-	}
-	if !strings.HasSuffix(o.Name, "/") {
-		data, _, err := r.get(name, r.limits.Attachment)
-		return digest(data), "file", err
-	}
-	var keys []string
-	for k := range nodes {
-		if path.Dir(k) == name {
-			keys = append(keys, k)
-		}
-	}
-	sort.Strings(keys)
-	var b strings.Builder
-	b.WriteString("directory\x00")
-	for _, k := range keys {
-		rev, kind, err := r.revision(nodes, k)
-		if err != nil {
-			return "", "", err
-		}
-		fmt.Fprintf(&b, "%d:%s\x00%s\x00%s\x00", len(path.Base(k)), path.Base(k), kind, rev)
-	}
-	return digest([]byte(b.String())), "directory", nil
-}
 func (r *S3Store) EntryRevision(name string) (*EntryRevision, error) {
 	if err := ValidPath(name, false); err != nil {
 		return nil, err
@@ -703,11 +652,10 @@ func (r *S3Store) EntryRevision(name string) (*EntryRevision, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
-	nodes, err := r.tree()
-	if err != nil {
+	if err := r.checkAncestors(path.Dir(name)); err != nil {
 		return nil, err
 	}
-	rev, kind, err := r.revision(nodes, name)
+	rev, kind, _, err := r.inspect(name)
 	return &EntryRevision{name, kind, rev}, err
 }
 func (r *S3Store) Patch(name, diff, revision string, dryRun bool) (*PatchResult, error) {
@@ -726,7 +674,7 @@ func (r *S3Store) ScanPath(ctx context.Context, target string, visit func(IndexE
 		if err := r.ready(); err != nil {
 			return nil, err
 		}
-		all, err := r.objects()
+		all, err := r.subtree(ctx, target)
 		if err != nil {
 			return nil, err
 		}
@@ -751,14 +699,11 @@ func (r *S3Store) ScanPath(ctx context.Context, target string, visit func(IndexE
 			if name != o.Name {
 				continue
 			}
-			stamp := o.ETag
-			if o.Size <= TextLimit {
-				data, _, e := r.get(o.Name, TextLimit)
-				if e != nil {
-					return nil, e
-				}
-				stamp = digest(data)
+			// 索引标记只用于缓存失效。对象 ETag 不作为编辑、历史或回滚使用的原文版本。
+			if o.ETag == "" {
+				return nil, fail("storage_unavailable")
 			}
+			stamp := "s3:" + o.ETag
 			result = append(result, IndexEntry{Path: o.Name, Stamp: stamp, Size: o.Size})
 		}
 		return result, nil
@@ -782,23 +727,26 @@ func (r *S3Store) ReadIndexText(name, stamp string, limit int64) (string, error)
 		return "", err
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if err := r.ready(); err != nil {
+		r.mu.Unlock()
 		return "", err
 	}
-	data, info, err := r.get(name, limit)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	o, err := r.stat(ctx, name, limit)
+	r.mu.Unlock()
 	if isCode(err, "too_large") {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	actual := digest(data)
-	if int64(len(data)) > TextLimit {
-		actual = info.ETag
-	}
-	if actual != stamp {
+	if stamp != "s3:"+o.ETag {
 		return "", fail("file_changed")
+	}
+	data, err := r.readPart(ctx, o, o.Size)
+	if err != nil {
+		return "", err
 	}
 	if textBytes(data) != nil || imageType(data) != "" || bytes.HasPrefix(data, []byte("%PDF-")) || strings.EqualFold(path.Ext(name), ".pdf") {
 		return "", nil
@@ -814,16 +762,8 @@ func (r *S3Store) IndexFileSize(name string) (int64, error) {
 	if err := r.ready(); err != nil {
 		return 0, err
 	}
-	all, err := r.objects()
-	for _, o := range all {
-		if o.Name == name {
-			return o.Size, err
-		}
-	}
-	if err != nil {
-		return 0, err
-	}
-	return 0, fail("not_found")
+	o, err := r.head(name, 1<<63-1)
+	return o.Size, err
 }
 func (r *S3Store) readBundle(prefix string, files []BundleFile) ([]BundleFile, error) {
 	if len(files) == 0 || len(files) > BundleFileLimit {
@@ -865,7 +805,7 @@ func (r *S3Store) ReadBundle(files []BundleFile) ([]BundleFile, error) {
 func (r *S3Store) SnapshotUsage() (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	all, err := r.objects()
+	all, err := r.under(".folio/shares/", true)
 	var n int64
 	for _, o := range all {
 		if strings.HasPrefix(o.Name, ".folio/shares/") {
@@ -886,7 +826,7 @@ func (r *S3Store) ReadSnapshot(name string, files []BundleFile) ([]BundleFile, e
 	return r.readBundle(".folio/shares/"+name+"/", files)
 }
 func (r *S3Store) removePrefix(prefix string) error {
-	all, err := r.objects()
+	all, err := r.under(prefix, true)
 	if err != nil {
 		return err
 	}
@@ -973,14 +913,10 @@ func (r *S3Store) publish(destination string, files []BundleFile) error {
 	if err := r.checkQuota(n); err != nil {
 		return err
 	}
-	all, err := r.objects()
-	if err != nil {
+	if found, err := r.exists(destination); err != nil {
 		return err
-	}
-	for _, o := range all {
-		if o.Name == destination || strings.HasPrefix(o.Name, destination+"/") {
-			return fail("target_exists")
-		}
+	} else if found {
+		return fail("target_exists")
 	}
 	op := s3Operation{ID: nonce(), Kind: "publish", TargetPrefix: destination}
 	op.SourcePrefix = ".folio/staging/" + op.ID
@@ -1008,14 +944,7 @@ func (r *S3Store) ImportBundle(dir string, files []BundleFile) (string, error) {
 	if err := r.historyReady(); err != nil {
 		return "", err
 	}
-	nodes, err := r.tree()
-	if err != nil {
-		return "", err
-	}
-	if _, ok := nodes[dir]; ok {
-		return "", fail("target_exists")
-	}
-	if err = r.parent(nodes, dir); err != nil {
+	if err := r.checkDestination(dir); err != nil {
 		return "", err
 	}
 	action, err := r.history.relocate("new", "", dir)

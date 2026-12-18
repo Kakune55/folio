@@ -127,17 +127,14 @@ func (r *S3Store) attachHistory(db *sql.DB, owner int64) {
 		},
 		probe: func(name string, version bool) (string, error) {
 			if version {
-				data, _, err := r.get(name, 1<<30)
-				return digest(data), err
-			}
-			all, err := r.objects()
-			if err != nil {
-				return "", err
-			}
-			for _, o := range all {
-				if o.Name == name || strings.HasPrefix(o.Name, name+"/") {
-					return "", nil
+				o, err := r.head(name, 1<<30)
+				if err != nil {
+					return "", err
 				}
+				return r.objectDigest(o)
+			}
+			if ok, err := r.exists(name); err != nil || ok {
+				return "", err
 			}
 			return "", fail("not_found")
 		},

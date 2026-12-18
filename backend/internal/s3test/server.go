@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,13 +26,15 @@ type Object struct {
 	Mtime time.Time
 }
 type Server struct {
-	Mu               sync.Mutex
-	Objects          map[string]Object
-	FailDelete       string
-	FailPut          string
-	IgnoreConditions bool
-	Pages            int
-	GetBytes         int64
+	Mu                   sync.Mutex
+	Objects              map[string]Object
+	FailDelete           string
+	FailPut              string
+	IgnoreConditions     bool
+	IgnoreCopyConditions bool
+	Copies               int
+	Pages                int
+	GetBytes             int64
 }
 
 func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -46,14 +49,29 @@ func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("list-type") == "2" {
 		prefix := r.URL.Query().Get("prefix")
 		var keys []string
+		delimiter := r.URL.Query().Get("delimiter")
+		common := map[string]bool{}
 		for k := range f.Objects {
 			if strings.HasPrefix(k, prefix) {
+				if delimiter == "/" {
+					if i := strings.IndexByte(k[len(prefix):], '/'); i >= 0 {
+						k = k[:len(prefix)+i+1]
+						if common[k] {
+							continue
+						}
+						common[k] = true
+					}
+				}
 				keys = append(keys, k)
 			}
 		}
 		sort.Strings(keys)
 		offset, _ := strconv.Atoi(r.URL.Query().Get("continuation-token"))
-		end := min(offset+2, len(keys))
+		page := 2
+		if r.URL.Query().Get("max-keys") == "1" {
+			page = 1
+		}
+		end := min(offset+page, len(keys))
 		if offset > end {
 			fail(400, "InvalidArgument")
 			return
@@ -65,7 +83,9 @@ func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Size         int
 			LastModified string
 		}
+		type group struct{ Prefix string }
 		out := struct {
+			CommonPrefixes        []group
 			XMLName               xml.Name `xml:"ListBucketResult"`
 			IsTruncated           bool
 			NextContinuationToken string `xml:",omitempty"`
@@ -75,6 +95,10 @@ func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			out.NextContinuationToken = strconv.Itoa(end)
 		}
 		for _, k := range keys[offset:end] {
+			if common[k] {
+				out.CommonPrefixes = append(out.CommonPrefixes, group{k})
+				continue
+			}
 			o := f.Objects[k]
 			out.Contents = append(out.Contents, item{k, o.ETag, len(o.Data), o.Mtime.Format(time.RFC3339)})
 		}
@@ -87,6 +111,23 @@ func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "PUT":
 		if f.FailPut != "" && strings.Contains(key, f.FailPut) {
 			fail(500, "InternalError")
+			return
+		}
+		if src := r.Header.Get("X-Amz-Copy-Source"); src != "" {
+			name, e := url.PathUnescape(strings.TrimPrefix(src, "bucket/"))
+			o, ok := f.Objects[name]
+			if e != nil || !ok {
+				fail(404, "NoSuchKey")
+				return
+			}
+			if !f.IgnoreCopyConditions && (r.Header.Get("X-Amz-Copy-Source-If-Match") != o.ETag || exists && r.Header.Get("If-None-Match") == "*") {
+				fail(412, "PreconditionFailed")
+				return
+			}
+			f.Copies++
+			o.Data = bytes.Clone(o.Data)
+			f.Objects[key] = o
+			fmt.Fprintf(w, "<CopyObjectResult><ETag>%s</ETag></CopyObjectResult>", o.ETag)
 			return
 		}
 		if !f.IgnoreConditions && (r.Header.Get("If-None-Match") == "*" && exists || r.Header.Get("If-Match") != "" && (!exists || r.Header.Get("If-Match") != old.ETag)) {

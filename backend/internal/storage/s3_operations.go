@@ -1,8 +1,10 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"folio/internal/trash"
 	"path"
 	"sort"
@@ -39,7 +41,7 @@ func (r *S3Store) run(op s3Operation) error {
 	return nil
 }
 func (r *S3Store) recover() error {
-	all, err := r.objects()
+	all, err := r.under(".folio/operations/", true)
 	if err != nil {
 		return err
 	}
@@ -135,41 +137,47 @@ func (r *S3Store) resume(op s3Operation, journal, tag string) error {
 	if err := r.validateOperation(op); err != nil {
 		return err
 	}
-	for _, item := range op.Items {
-		source, info, se := r.get(item.Source, int64(1<<30))
-		if se == nil && (info.ETag != item.SourceETag || digest(source) != item.Hash) {
-			return fail("file_changed")
-		}
+	// 所有目标均通过完整摘要校验后才能删除任何源。恢复时只补缺失的目标。
+	targets := make([]string, len(op.Items))
+	for i, item := range op.Items {
+		source, se := r.head(item.Source, 1<<30)
 		if se != nil && !isCode(se, "not_found") {
 			return se
 		}
-		target, _, te := r.get(item.Target, int64(1<<30))
-		if te == nil {
-			if digest(target) != item.Hash {
-				return fail("revision_conflict")
-			}
-			continue
-		}
-		if !isCode(te, "not_found") {
-			return te
-		}
-		if se != nil {
+		if se == nil && source.ETag != item.SourceETag {
 			return fail("file_changed")
 		}
-		if _, err := r.put(item.Target, source, ""); err != nil {
-			return err
+		target, err := r.head(item.Target, 1<<30)
+		if isCode(err, "not_found") {
+			if se != nil {
+				return fail("file_changed")
+			}
+			if err = r.copyItem(item, source); err != nil {
+				return err
+			}
+			target, err = r.head(item.Target, 1<<30)
+		} else if err == nil && se == nil {
+			if err = r.verifyObject(source, item.Hash); err != nil {
+				return err
+			}
 		}
-	}
-	// 所有目标完整后才开始删除源；每次删除同时固定源 ETag。
-	for _, item := range op.Items {
-		target, _, err := r.get(item.Target, int64(1<<30))
 		if err != nil {
 			return err
 		}
-		if digest(target) != item.Hash {
+		if err = r.verifyObject(target, item.Hash); err != nil {
+			return err
+		}
+		targets[i] = target.ETag
+	}
+	for i, item := range op.Items {
+		target, err := r.head(item.Target, 1<<30)
+		if err != nil {
+			return err
+		}
+		if target.ETag != targets[i] {
 			return fail("revision_conflict")
 		}
-		_, source, err := r.get(item.Source, int64(1<<30))
+		source, err := r.head(item.Source, 1<<30)
 		if isCode(err, "not_found") {
 			continue
 		}
@@ -184,14 +192,10 @@ func (r *S3Store) resume(op s3Operation, journal, tag string) error {
 		}
 	}
 	if op.SourcePrefix != "" {
-		all, err := r.objects()
-		if err != nil {
-			return err
-		}
-		for _, o := range all {
-			if o.Name == op.SourcePrefix || strings.HasPrefix(o.Name, strings.TrimSuffix(op.SourcePrefix, "/")+"/") {
-				return fail("file_changed")
-			}
+		if found, e := r.exists(op.SourcePrefix); e != nil {
+			return e
+		} else if found {
+			return fail("file_changed")
 		}
 	}
 	if op.Trash != nil {
@@ -225,35 +229,93 @@ func (r *S3Store) resume(op s3Operation, journal, tag string) error {
 	}
 	return r.del(journal, tag)
 }
-func (r *S3Store) movePlan(from, to, kind string) (s3Operation, error) {
-	all, err := r.objects()
+
+// 同一份对象清单同时生成目录版本和恢复计划，避免校验后再次列举或读取另一个版本。
+func (r *S3Store) inspect(prefix string) (string, string, []s3Item, error) {
+	all, err := r.subtree(context.Background(), prefix)
 	if err != nil {
-		return s3Operation{}, err
+		return "", "", nil, err
 	}
-	op := s3Operation{ID: nonce(), Kind: kind, SourcePrefix: from, TargetPrefix: to}
+	if len(all) == 0 {
+		return "", "", nil, fail("not_found")
+	}
+	hashes := map[string]string{}
+	dirs := map[string]bool{}
+	children := map[string][]string{}
+	items := make([]s3Item, 0, len(all))
 	for _, o := range all {
-		if o.Name != from && !strings.HasPrefix(o.Name, from+"/") {
-			continue
+		name := strings.TrimSuffix(o.Name, "/")
+		if name != prefix && ValidPath(strings.TrimPrefix(name, prefix+"/"), false) != nil {
+			return "", "", nil, fail("path_invalid")
 		}
-		data, info, err := r.get(o.Name, int64(1<<30))
-		if err != nil {
-			return op, err
+		if o.ETag == "" {
+			return "", "", nil, fail("storage_unavailable")
 		}
-		target := to + strings.TrimPrefix(o.Name, from)
-		if (kind == "move" || kind == "trash") && !public(o.Name) || kind == "restore" && !public(target) {
+		hash := digest(nil)
+		if name == o.Name {
+			if o.Size > r.limits.Attachment {
+				return "", "", nil, fail("too_large")
+			}
+			hash, err = r.objectDigest(o)
+			if err != nil {
+				return "", "", nil, err
+			}
+			hashes[name] = hash
+		} else {
+			if o.Size != 0 {
+				return "", "", nil, fail("unsupported_file_type")
+			}
+			dirs[name] = true
+		}
+		items = append(items, s3Item{Source: o.Name, SourceETag: o.ETag, Hash: hash})
+		for child := name; child != prefix; {
+			parent := path.Dir(child)
+			if parent == "." || parent == child {
+				return "", "", nil, fail("path_invalid")
+			}
+			children[parent] = append(children[parent], child)
+			if dirs[parent] {
+				break
+			}
+			dirs[parent] = true
+			child = parent
+		}
+	}
+	for dir := range dirs {
+		if _, ok := hashes[dir]; ok {
+			return "", "", nil, fail("unsupported_file_type")
+		}
+	}
+	var version func(string) (string, string)
+	version = func(name string) (string, string) {
+		if !dirs[name] {
+			return hashes[name], "file"
+		}
+		keys := children[name]
+		sort.Strings(keys)
+		var b strings.Builder
+		b.WriteString("directory\x00")
+		for _, k := range keys {
+			rev, kind := version(k)
+			fmt.Fprintf(&b, "%d:%s\x00%s\x00%s\x00", len(path.Base(k)), path.Base(k), kind, rev)
+		}
+		return digest([]byte(b.String())), "directory"
+	}
+	rev, kind := version(prefix)
+	return rev, kind, items, nil
+}
+func (r *S3Store) payloadRevision(prefix string) (string, string, error) {
+	rev, kind, _, err := r.inspect(prefix)
+	return rev, kind, err
+}
+func movePlan(from, to, kind string, items []s3Item) (s3Operation, error) {
+	op := s3Operation{ID: nonce(), Kind: kind, SourcePrefix: from, TargetPrefix: to, Items: items}
+	for i, item := range items {
+		target := to + strings.TrimPrefix(item.Source, from)
+		if kind != "restore" && !public(item.Source) || kind != "trash" && !public(target) {
 			return op, fail("path_invalid")
 		}
-		op.Items = append(op.Items, s3Item{o.Name, info.ETag, target, digest(data)})
-	}
-	if !trash.ValidID(op.ID) || len(op.Items) == 0 {
-		return op, fail("not_found")
-	}
-	for _, i := range op.Items {
-		for _, o := range all {
-			if o.Name == i.Target {
-				return op, fail("target_exists")
-			}
-		}
+		op.Items[i].Target = target
 	}
 	return op, nil
 }
@@ -269,24 +331,20 @@ func (r *S3Store) Move(from, to, revision string) error {
 	if err := r.historyReady(); err != nil {
 		return err
 	}
-	nodes, err := r.tree()
-	if err != nil {
+	if err := r.checkDestination(to); err != nil {
 		return err
 	}
-	if _, ok := nodes[to]; ok {
-		return fail("target_exists")
-	}
-	if err = r.parent(nodes, to); err != nil {
+	if err := r.checkAncestors(path.Dir(from)); err != nil {
 		return err
 	}
-	current, _, err := r.revision(nodes, from)
+	current, _, items, err := r.inspect(from)
 	if err != nil {
 		return err
 	}
 	if current != revision {
 		return &Error{Code: "revision_conflict", Revision: current}
 	}
-	op, err := r.movePlan(from, to, "move")
+	op, err := movePlan(from, to, "move", items)
 	if err != nil {
 		return err
 	}
@@ -311,11 +369,10 @@ func (r *S3Store) Trash(name, revision string) (*trash.Record, error) {
 	if err := r.historyReady(); err != nil {
 		return nil, err
 	}
-	nodes, err := r.tree()
-	if err != nil {
+	if err := r.checkAncestors(path.Dir(name)); err != nil {
 		return nil, err
 	}
-	current, kind, err := r.revision(nodes, name)
+	current, kind, items, err := r.inspect(name)
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +381,12 @@ func (r *S3Store) Trash(name, revision string) (*trash.Record, error) {
 	}
 	rec := &trash.Record{ID: nonce(), Path: name, Kind: kind, Revision: revision, DeletedAt: time.Now().UTC().Format(time.RFC3339Nano), State: "ready"}
 	target := trashHistoryPath(rec.ID)
-	op, err := r.movePlan(name, target, "trash")
+	if found, e := r.exists(target); e != nil {
+		return nil, e
+	} else if found {
+		return nil, fail("target_exists")
+	}
+	op, err := movePlan(name, target, "trash", items)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +423,7 @@ func (r *S3Store) TrashList(offset, limit int) ([]trash.Record, int, error) {
 	if err := r.ready(); err != nil {
 		return nil, 0, err
 	}
-	all, err := r.objects()
+	all, err := r.under(".folio/trash/", true)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -392,17 +454,10 @@ func (r *S3Store) Restore(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	nodes, err := r.tree()
-	if err != nil {
+	if err := r.checkDestination(rec.Path); err != nil {
 		return "", err
 	}
-	if _, ok := nodes[rec.Path]; ok {
-		return "", fail("target_exists")
-	}
-	if err = r.parent(nodes, rec.Path); err != nil {
-		return "", err
-	}
-	actual, _, err := r.payloadRevision(".folio/trash/" + id + "/payload")
+	actual, _, items, err := r.inspect(trashHistoryPath(id))
 	if err != nil {
 		return "", err
 	}
@@ -410,7 +465,7 @@ func (r *S3Store) Restore(id string) (string, error) {
 		return "", fail("trash_damaged")
 	}
 	source := trashHistoryPath(id)
-	op, err := r.movePlan(source, rec.Path, "restore")
+	op, err := movePlan(source, rec.Path, "restore", items)
 	if err != nil {
 		return "", err
 	}
@@ -441,7 +496,7 @@ func (r *S3Store) Purge(id string) error {
 	if err = r.removePrefix(".folio/trash/" + id + "/payload/"); err != nil {
 		return err
 	}
-	_, o, err := r.get(".folio/trash/"+id+"/payload", int64(1<<30))
+	o, err := r.head(".folio/trash/"+id+"/payload", int64(1<<30))
 	if err == nil {
 		if err = r.del(o.Name, o.ETag); err != nil {
 			return err
@@ -453,34 +508,4 @@ func (r *S3Store) Purge(id string) error {
 }
 func sortTrash(records []trash.Record) {
 	sort.Slice(records, func(i, j int) bool { return records[i].DeletedAt > records[j].DeletedAt })
-}
-
-func (r *S3Store) payloadRevision(prefix string) (string, string, error) {
-	all, err := r.objects()
-	if err != nil {
-		return "", "", err
-	}
-	nodes := map[string]s3Object{}
-	for _, o := range all {
-		if o.Name != prefix && !strings.HasPrefix(o.Name, prefix+"/") {
-			continue
-		}
-		name := strings.TrimSuffix(o.Name, "/")
-		if name != prefix && ValidPath(strings.TrimPrefix(name, prefix+"/"), false) != nil {
-			return "", "", fail("path_invalid")
-		}
-		if old, ok := nodes[name]; ok && strings.HasSuffix(old.Name, "/") != strings.HasSuffix(o.Name, "/") {
-			return "", "", fail("trash_damaged")
-		}
-		nodes[name] = o
-		for p := path.Dir(name); p == prefix || strings.HasPrefix(p, prefix+"/"); p = path.Dir(p) {
-			if old, ok := nodes[p]; ok && !strings.HasSuffix(old.Name, "/") {
-				return "", "", fail("trash_damaged")
-			}
-			if _, ok := nodes[p]; !ok {
-				nodes[p] = s3Object{Name: p + "/"}
-			}
-		}
-	}
-	return r.revision(nodes, prefix)
 }

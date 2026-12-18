@@ -456,3 +456,122 @@ func TestS3TransferPinnedAndCanceled(t *testing.T) {
 		t.Fatal("已取消的请求仍能读取")
 	}
 }
+
+func TestS3ScopedListingAndIndex(t *testing.T) {
+	b, f, _ := newRemote(t)
+	w, err := b.OpenUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Mkdir("small"); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := w.Write("small/note.md", "content", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Mu.Lock()
+	sample := f.Objects["folio/1/small/note.md"]
+	for i := range 40 {
+		f.Objects[fmt.Sprintf("folio/1/other/nested/%d.md", i)] = sample
+	}
+	start := f.Pages
+	bytesBefore := f.GetBytes
+	f.Mu.Unlock()
+	entries, n, err := w.List("small", 0, 10)
+	if err != nil || n != 1 || entries[0].Name != "note.md" || f.Pages-start != 1 {
+		t.Fatal(entries, n, err, f.Pages-start)
+	}
+	entries, n, err = w.List("", 0, 10)
+	if err != nil || n != 2 || entries[0].Kind != "directory" || entries[0].Name != "other" || f.Pages-start != 3 {
+		t.Fatal(entries, n, err, f.Pages-start)
+	}
+	start = f.Pages
+	var stamp string
+	err = w.ScanPath(context.Background(), "small/note.md", func(e IndexEntry) error { stamp = e.Stamp; return nil })
+	if err != nil || stamp == "" || f.GetBytes != bytesBefore || f.Pages-start > 1 {
+		t.Fatal(err, stamp, f.GetBytes-bytesBefore, f.Pages-start)
+	}
+	if _, err = w.Write("small/note.md", "changed", rev, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.ReadIndexText("small/note.md", stamp, 1<<20); !isCode(err, "file_changed") {
+		t.Fatal("索引使用了过期版本", err)
+	}
+	if _, err = w.Write("other", "conflict", "", true); !isCode(err, "target_exists") {
+		t.Fatal("隐式目录被覆盖", err)
+	}
+}
+
+func TestS3CopySelectionAndTransferCost(t *testing.T) {
+	for _, compat := range []bool{false, true} {
+		t.Run(fmt.Sprint("ignore-conditions-", compat), func(t *testing.T) {
+			b, f, _ := newRemote(t)
+			f.IgnoreCopyConditions = compat
+			w, err := b.OpenUser(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if w.(*S3Store).serverCopy == compat {
+				t.Fatal("未识别双条件复制能力")
+			}
+			content := strings.Repeat("abcdef", 128<<10)
+			rev, err := w.Write("原件 + foo.md", content, "", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, copies := f.GetBytes, f.Copies
+			if err = w.Move("原件 + foo.md", "target.md", rev); err != nil {
+				t.Fatal(err)
+			}
+			expected := 2
+			copyCalls := 1
+			if compat {
+				expected++
+				copyCalls = 0
+			}
+			if f.GetBytes-before != int64(len(content)*expected) || f.Copies-copies != copyCalls {
+				t.Fatal("实际下载字节与复制次数", f.GetBytes-before, f.Copies-copies)
+			}
+			got, err := w.Read("target.md")
+			if err != nil || got.Revision != rev {
+				t.Fatal("目标版本不一致", err)
+			}
+		})
+	}
+}
+
+func TestS3CopyRetainsAllSourcesOnConflict(t *testing.T) {
+	b, f, _ := newRemote(t)
+	w, err := b.OpenUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Mkdir("source"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Write("source/note", "source", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Write("external", "unrelated", "", true); err != nil {
+		t.Fatal(err)
+	}
+	s := w.(*S3Store)
+	_, _, items, err := s.inspect("source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := movePlan("source", "dest", "move", items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Mu.Lock()
+	f.Objects["folio/1/dest/note"] = f.Objects["folio/1/external"]
+	f.Mu.Unlock()
+	code(t, s.run(op), "revision_conflict")
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	if _, ok := f.Objects["folio/1/source/"]; !ok || string(f.Objects["folio/1/source/note"].Data) != "source" || string(f.Objects["folio/1/dest/note"].Data) != "unrelated" {
+		t.Fatal("冲突后删除了源对象或覆盖了目标")
+	}
+}
