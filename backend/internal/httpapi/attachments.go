@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
+	"folio/internal/storage"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -43,7 +45,16 @@ var errUploadShape = errors.New("上传请求只能包含一个名为 file 的�
 
 func (a *api) registerAttachments(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/files/metadata", a.protect(func(w http.ResponseWriter, r *http.Request) {
-		metadata, err := a.Workspace.Metadata(r.URL.Query().Get("path"))
+		name := r.URL.Query().Get("path")
+		var metadata *storage.Metadata
+		var err error
+		if remote, ok := a.Workspace.(interface {
+			MetadataContext(context.Context, string) (*storage.Metadata, error)
+		}); ok {
+			metadata, err = remote.MetadataContext(r.Context(), name)
+		} else {
+			metadata, err = a.Workspace.Metadata(name)
+		}
 		if err != nil {
 			storageError(w, err)
 			return
@@ -103,12 +114,31 @@ func (a *api) registerAttachments(mux *http.ServeMux) {
 	}))
 }
 func (a *api) serveFile(w http.ResponseWriter, r *http.Request, preview bool) {
-	file, metadata, err := a.Workspace.ReadDownload(r.URL.Query().Get("path"), preview, int64(^uint64(0)>>1)-1)
+	name := r.URL.Query().Get("path")
+	if remote, ok := a.Workspace.(interface {
+		OpenTransfer(context.Context, string, bool) (*storage.Transfer, error)
+	}); ok {
+		transfer, err := remote.OpenTransfer(r.Context(), name, preview)
+		if err != nil {
+			storageError(w, err)
+			return
+		}
+		setFileHeaders(w, preview, transfer.Metadata)
+		serveTransfer(w, r, transfer)
+		return
+	}
+	file, metadata, err := a.Workspace.ReadDownload(name, preview, int64(^uint64(0)>>1)-1)
 	if err != nil {
 		storageError(w, err)
 		return
 	}
 	defer file.Close()
+	setFileHeaders(w, preview, metadata)
+	modified, _ := time.Parse(time.RFC3339Nano, metadata.Mtime)
+	http.ServeContent(w, r, path.Base(metadata.Path), modified, file)
+}
+
+func setFileHeaders(w http.ResponseWriter, preview bool, metadata *storage.Metadata) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox; frame-ancestors 'none'")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -120,6 +150,4 @@ func (a *api) serveFile(w http.ResponseWriter, r *http.Request, preview bool) {
 	}
 	w.Header().Set("Content-Type", media)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": path.Base(metadata.Path)}))
-	modified, _ := time.Parse(time.RFC3339Nano, metadata.Mtime)
-	http.ServeContent(w, r, path.Base(metadata.Path), modified, file)
 }

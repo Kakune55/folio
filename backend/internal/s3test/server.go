@@ -31,6 +31,7 @@ type Server struct {
 	FailPut          string
 	IgnoreConditions bool
 	Pages            int
+	GetBytes         int64
 }
 
 func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -124,7 +125,20 @@ func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sum := sha256.Sum256(old.Data)
 		w.Header().Set("x-amz-checksum-sha256", base64.StdEncoding.EncodeToString(sum[:]))
 		if r.Method == "GET" {
-			w.Write(old.Data)
+			data := old.Data
+			if value := r.Header.Get("Range"); value != "" {
+				var start, end int
+				if n, _ := fmt.Sscanf(value, "bytes=%d-%d", &start, &end); n != 2 || start < 0 || start > end || end >= len(data) {
+					w.WriteHeader(416)
+					return
+				}
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
+				data = data[start : end+1]
+				w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+				w.WriteHeader(206)
+			}
+			f.GetBytes += int64(len(data))
+			w.Write(data)
 		}
 	case "DELETE":
 		if f.FailDelete != "" && strings.Contains(key, f.FailDelete) {

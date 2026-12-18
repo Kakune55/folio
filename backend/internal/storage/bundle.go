@@ -64,7 +64,7 @@ func (s *Store) ReadBundle(files []BundleFile) ([]BundleFile, error) {
 			f.Close()
 			return nil, err
 		}
-		metadata, err := s.metadata(f, selected.Path, s.limits)
+		metadata, err := fileMetadata(f, selected.Path, s.limits)
 		f.Close()
 		if err != nil {
 			return nil, err

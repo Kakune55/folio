@@ -80,7 +80,7 @@ func imageType(data []byte) string {
 	}
 	return ""
 }
-func (s *Store) metadata(file *os.File, name string, limits Limits) (*Metadata, error) {
+func fileMetadata(file *os.File, name string, limits Limits) (*Metadata, error) {
 	info, err := regular(file)
 	if err != nil {
 		return nil, err
@@ -134,7 +134,7 @@ func (s *Store) Metadata(name string) (*Metadata, error) {
 		return nil, err
 	}
 	defer file.Close()
-	return s.metadata(file, name, s.limits)
+	return fileMetadata(file, name, s.limits)
 }
 
 // OpenDownload 返回已验证的描述符；后续传输不再按用户路径重新打开。
@@ -148,7 +148,7 @@ func (s *Store) OpenDownload(name string, preview bool) (*os.File, *Metadata, er
 	if err != nil {
 		return nil, nil, err
 	}
-	metadata, err := s.metadata(file, name, s.limits)
+	metadata, err := fileMetadata(file, name, s.limits)
 	if err != nil {
 		file.Close()
 		return nil, nil, err
@@ -262,14 +262,7 @@ func (s *Store) UploadConditional(directory, name string, reader io.Reader, imag
 	if peekErr != nil && peekErr != io.EOF && peekErr != bufio.ErrBufferFull {
 		return nil, "", peekErr
 	}
-	limit := limits.Attachment
-	ext := strings.ToLower(path.Ext(name))
-	if imageType(header) != "" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif" {
-		limit = min(limit, limits.Image)
-	}
-	if strings.HasPrefix(string(header), "%PDF-") || ext == ".pdf" {
-		limit = min(limit, limits.PDF)
-	}
+	limit := attachmentLimit(name, header, limits)
 	quotaLimited := remaining >= 0 && remaining < limit
 	if quotaLimited {
 		limit = remaining
@@ -298,7 +291,7 @@ func (s *Store) UploadConditional(directory, name string, reader io.Reader, imag
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return nil, "", err
 	}
-	metadata, err := s.metadata(file, full, limits)
+	metadata, err := fileMetadata(file, full, limits)
 	if err != nil {
 		return nil, "", err
 	}
@@ -387,4 +380,16 @@ func (s *Store) UploadConditional(directory, name string, reader io.Reader, imag
 		return nil, "", fail("durability_uncertain")
 	}
 	return metadata, next, s.history.complete(action)
+}
+
+func attachmentLimit(name string, header []byte, limits Limits) int64 {
+	limit := limits.Attachment
+	ext := strings.ToLower(path.Ext(name))
+	if imageType(header) != "" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif" {
+		limit = min(limit, limits.Image)
+	}
+	if strings.HasPrefix(string(header), "%PDF-") || ext == ".pdf" {
+		limit = min(limit, limits.PDF)
+	}
+	return limit
 }

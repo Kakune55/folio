@@ -36,6 +36,7 @@ type S3Backend struct {
 	client     *minio.Client
 	httpClient *http.Client
 	opts       S3Options
+	uploads    chan struct{}
 	mu         sync.Mutex
 	users      map[int64]*S3Store
 	db         *sql.DB
@@ -79,7 +80,7 @@ func NewS3(ctx context.Context, opts S3Options) (*S3Backend, error) {
 	if err != nil {
 		return nil, errors.New("S3 客户端配置无效，请检查 endpoint、地域及凭据格式")
 	}
-	return &S3Backend{client: client, httpClient: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, opts: opts, users: map[int64]*S3Store{}}, nil
+	return &S3Backend{uploads: make(chan struct{}, 4), client: client, httpClient: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, opts: opts, users: map[int64]*S3Store{}}, nil
 }
 func (b *S3Backend) OpenUser(id int64) (Workspace, error) {
 	if id <= 0 {
@@ -181,41 +182,19 @@ func quotedETag(tag string) string {
 func (r *S3Store) get(name string, limit int64) ([]byte, s3Object, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	// 先取得元信息，再以同一 ETag 条件读取，接受额外请求以保持实现简单。
-	info, err := r.backend.client.StatObject(ctx, r.backend.opts.Bucket, r.prefix+name, minio.StatObjectOptions{})
+	o, err := r.stat(ctx, name, limit)
 	if err != nil {
-		return nil, s3Object{}, s3Error(err, false, false)
+		return nil, s3Object{}, err
 	}
-	if info.Size > limit {
-		return nil, s3Object{}, fail("too_large")
-	}
-	if info.ETag == "" {
-		return nil, s3Object{}, fail("storage_unavailable")
-	}
-	options := minio.GetObjectOptions{Checksum: true}
-	if err = options.SetMatchETag(strings.Trim(info.ETag, "\"")); err != nil {
-		return nil, s3Object{}, fail("storage_unavailable")
-	}
-	reader, err := r.backend.client.GetObject(ctx, r.backend.opts.Bucket, r.prefix+name, options)
-	if err != nil {
-		return nil, s3Object{}, s3Error(err, false, false)
-	}
-	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
-	if err != nil {
-		return nil, s3Object{}, s3Error(err, false, false)
-	}
-	if int64(len(data)) > limit {
-		return nil, s3Object{}, fail("too_large")
-	}
-	if int64(len(data)) != info.Size {
-		return nil, s3Object{}, fail("file_changed")
-	}
-	return data, s3Object{name, quotedETag(info.ETag), info.Size, info.LastModified}, nil
+	data, err := r.readPart(ctx, o, o.Size)
+	return data, o, err
 }
 
 // expected 为空表示仅创建，否则必须匹配后端 ETag；禁止自动 multipart 和写入重试。
 func (r *S3Store) put(name string, data []byte, expected string) (string, error) {
+	return r.putReader(name, bytes.NewReader(data), int64(len(data)), expected)
+}
+func (r *S3Store) putReader(name string, data io.ReadSeeker, size int64, expected string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	options := minio.PutObjectOptions{DisableMultipart: true, SendContentMd5: true}
@@ -224,7 +203,7 @@ func (r *S3Store) put(name string, data []byte, expected string) (string, error)
 	} else {
 		options.SetMatchETag(strings.Trim(expected, "\""))
 	}
-	info, err := r.backend.client.PutObject(ctx, r.backend.opts.Bucket, r.prefix+name, bytes.NewReader(data), int64(len(data)), options)
+	info, err := r.backend.client.PutObject(ctx, r.backend.opts.Bucket, r.prefix+name, data, size, options)
 	if err != nil {
 		return "", s3Error(err, expected == "", true)
 	}
@@ -332,6 +311,7 @@ type S3Store struct {
 	indexUsage       func() (int64, error)
 	history          *versionHistory
 	blocked          bool
+	uploading        int
 }
 
 func (r *S3Store) Identity() (string, error) { return r.identity, nil }
@@ -543,6 +523,9 @@ func (r *S3Store) Usage() (Usage, error) {
 	return r.usageLocked()
 }
 func (r *S3Store) write(name string, data []byte, revision string, create bool, source HistorySource) (string, error) {
+	return r.commit(name, bytes.NewReader(data), int64(len(data)), digest(data), revision, create, source)
+}
+func (r *S3Store) commit(name string, data io.ReadSeeker, size int64, next, revision string, create bool, source HistorySource) (string, error) {
 	nodes, err := r.tree()
 	if err != nil {
 		return "", err
@@ -561,27 +544,40 @@ func (r *S3Store) write(name string, data []byte, revision string, create bool, 
 		if revision == "" {
 			return "", fail("precondition_required")
 		}
-		old, o, e := r.get(name, r.limits.Attachment)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		o, e := r.stat(ctx, name, r.limits.Attachment)
 		if e != nil {
 			return "", e
 		}
-		if digest(old) != revision {
-			return "", &Error{Code: "revision_conflict", Revision: digest(old)}
+		var current string
+		if r.history != nil && o.Size <= r.limits.Text {
+			old, e := r.readPart(ctx, o, o.Size)
+			if e != nil {
+				return "", e
+			}
+			current = digest(old)
+			if historyEligible(name, old, r.limits) {
+				previous = old
+			}
+		} else {
+			current, e = r.hashObject(ctx, o)
+			if e != nil {
+				return "", e
+			}
+		}
+		if current != revision {
+			return "", &Error{Code: "revision_conflict", Revision: current}
+		}
+		if previous == nil && source == HistoryRestore {
+			return "", fail("unsupported_file_type")
 		}
 		expected = o.ETag
 		oldSize = o.Size
-		if r.history != nil {
-			if historyEligible(name, old, r.limits) {
-				previous = old
-			} else if source == HistoryRestore {
-				return "", fail("unsupported_file_type")
-			}
-		}
 	}
-	if err = r.checkQuota(int64(len(data)) - oldSize); err != nil {
+	if err = r.checkQuota(size - oldSize); err != nil {
 		return "", err
 	}
-	next := digest(data)
 	var action *historyAction
 	if create {
 		action, err = r.history.relocate("new", "", name)
@@ -591,7 +587,7 @@ func (r *S3Store) write(name string, data []byte, revision string, create bool, 
 	if err != nil {
 		return "", err
 	}
-	if _, err = r.put(name, data, expected); err != nil {
+	if _, err = r.putReader(name, data, size, expected); err != nil {
 		if !isCode(err, "durability_uncertain") {
 			r.history.cancel(action)
 		}
@@ -618,7 +614,7 @@ func (r *S3Store) Write(name, source, revision string, create bool, provenance .
 	return r.write(name, data, revision, create, historySource(provenance))
 }
 
-// 有界内存快照是第一版的明确取舍，不对外暴露本地临时文件或 S3 句柄。
+// 需要完整 SHA-256 的调用方（如 MCP）仍使用独立的版本快照。
 type memoryDownload struct{ *bytes.Reader }
 
 func (memoryDownload) Close() error { return nil }
@@ -667,55 +663,9 @@ func (r *S3Store) ReadDownload(name string, preview bool, maxBytes int64) (*Down
 	}
 	return &Download{memoryDownload{bytes.NewReader(data)}, digest(data)}, m, nil
 }
-func (r *S3Store) Metadata(name string) (*Metadata, error) {
-	f, m, err := r.ReadDownload(name, false, r.Limits().Attachment)
-	if f != nil {
-		f.Close()
-	}
-	return m, err
-}
 func (r *S3Store) Upload(dir, name string, reader io.Reader, imageOnly bool) (*Metadata, error) {
 	m, _, err := r.UploadConditional(dir, name, reader, imageOnly, "", true)
 	return m, err
-}
-func (r *S3Store) UploadConditional(dir, name string, reader io.Reader, imageOnly bool, revision string, create bool) (*Metadata, string, error) {
-	if ValidPath(dir, true) != nil || strings.Contains(name, "/") {
-		return nil, "", fail("path_invalid")
-	}
-	full := name
-	if dir != "" {
-		full = dir + "/" + name
-	}
-	if err := ValidPath(full, false); err != nil {
-		return nil, "", err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err := r.historyReady(); err != nil {
-		return nil, "", err
-	}
-	data, err := io.ReadAll(io.LimitReader(reader, r.limits.Attachment+1))
-	if err != nil {
-		return nil, "", err
-	}
-	if int64(len(data)) > r.limits.Attachment {
-		return nil, "", fail("too_large")
-	}
-	ext := strings.ToLower(path.Ext(name))
-	image := imageType(data) != "" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif"
-	pdf := bytes.HasPrefix(data, []byte("%PDF-")) || ext == ".pdf"
-	if image && int64(len(data)) > r.limits.Image || pdf && int64(len(data)) > r.limits.PDF {
-		return nil, "", fail("too_large")
-	}
-	m, err := metadataBytes(full, data, time.Now().UTC(), r.limits)
-	if err != nil {
-		return nil, "", err
-	}
-	if imageOnly && m.Viewer != "image" {
-		return nil, "", fail("preview_unavailable")
-	}
-	rev, err := r.write(full, data, revision, create, HistoryAPI)
-	return m, rev, err
 }
 func (r *S3Store) revision(nodes map[string]s3Object, name string) (string, string, error) {
 	o, ok := nodes[name]

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func newRemote(t *testing.T) (*S3Backend, *s3test.Server, S3Options) {
@@ -381,5 +382,77 @@ func TestMinioReadRejectsVersionChangeBetweenMetadataAndBody(t *testing.T) {
 	mu.Unlock()
 	if _, err = store.Read("a.md"); !isCode(err, "revision_conflict") {
 		t.Fatal("版本变化后交付了混合读取结果", err)
+	}
+}
+
+func TestS3UploadDoesNotBlockEditing(t *testing.T) {
+	b, _, _ := newRemote(t)
+	w, err := b.OpenUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := w.Write("note.md", "before", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, out := io.Pipe()
+	defer out.Close()
+	defer in.Close()
+	result := make(chan error, 1)
+	go func() { _, _, e := w.UploadConditional("", "note.md", in, false, rev, false); result <- e }()
+	if _, err := io.WriteString(out, "stale"); err != nil {
+		t.Fatal(err)
+	}
+	saved := make(chan error, 1)
+	go func() { _, e := w.Write("note.md", "saved", rev, false); saved <- e }()
+	select {
+	case err := <-saved:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("慢上传阻塞保存")
+	}
+	code(t, w.EraseData(), "operation_in_progress")
+	out.Close()
+	code(t, <-result, "revision_conflict")
+	got, err := w.Read("note.md")
+	if err != nil || got.Content != "saved" {
+		t.Fatal(got, err)
+	}
+	if len(b.uploads) != 0 {
+		t.Fatal("没有释放暂存名额")
+	}
+}
+
+func TestS3TransferPinnedAndCanceled(t *testing.T) {
+	b, _, _ := newRemote(t)
+	w, err := b.OpenUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := w.Write("note.md", "old", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := w.(*S3Store)
+	transfer, err := s.OpenTransfer(context.Background(), "note.md", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Write("note.md", "new", rev, false); err != nil {
+		t.Fatal(err)
+	}
+	_, err = transfer.Open(1, 1)
+	code(t, err, "revision_conflict")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	transfer, err = s.OpenTransfer(ctx, "note.md", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := transfer.Open(0, 3); err == nil {
+		t.Fatal("已取消的请求仍能读取")
 	}
 }

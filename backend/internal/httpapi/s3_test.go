@@ -193,3 +193,51 @@ func TestAccountsQuotaIncludesLocalIndexForBothBackends(t *testing.T) {
 		})
 	}
 }
+
+func TestS3TransferRangesAndMetadata(t *testing.T) {
+	fake := &s3test.Server{Objects: map[string]s3test.Object{}}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	backend, err := storage.NewS3(context.Background(), storage.S3Options{AccessKey: "test", SecretKey: "test", Bucket: "bucket", Endpoint: srv.URL, PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := backend.OpenUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &api{Options: Options{Workspace: workspace}}
+	data := "%PDF-1.7\n" + strings.Repeat("abcdefgh", 1<<17)
+	if _, err := workspace.Upload("", "doc.pdf", strings.NewReader(data), false); err != nil {
+		t.Fatal(err)
+	}
+	start := fake.GetBytes
+	m, err := workspace.Metadata("doc.pdf")
+	if err != nil || m.Viewer != "pdf" || fake.GetBytes-start != 512 {
+		t.Fatal(m, err, fake.GetBytes-start)
+	}
+	for _, tc := range []struct {
+		method, span string
+		preview      bool
+		status       int
+		want         string
+		cost         int64
+	}{
+		{"HEAD", "", false, 200, "", 0},
+		{"GET", "bytes=1001-1010", true, 206, data[1001:1011], 522},
+		{"GET", "bytes=3000-99999", false, 206, data[3000:100000], 97000},
+		{"GET", "bytes=-50", false, 206, data[len(data)-50:], 50},
+		{"GET", "bytes=9999999-", false, 416, "", 0},
+		{"GET", "bytes=1-2,100-102", false, 206, "", 5},
+		{"GET", "", false, 200, data, int64(len(data))},
+	} {
+		start = fake.GetBytes
+		req := httptest.NewRequest(tc.method, "/?path=doc.pdf", nil)
+		req.Header.Set("Range", tc.span)
+		w := httptest.NewRecorder()
+		a.serveFile(w, req, tc.preview)
+		if w.Code != tc.status || fake.GetBytes-start != tc.cost || (tc.want != "" && w.Body.String() != tc.want) {
+			t.Fatalf("%s %s: status=%d bytes=%d upstream=%d", tc.method, tc.span, w.Code, w.Body.Len(), fake.GetBytes-start)
+		}
+	}
+}

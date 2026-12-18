@@ -197,6 +197,9 @@ next:
 func (r *S3Store) EraseData() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.uploading != 0 {
+		return fail("operation_in_progress")
+	}
 	all, err := r.objects()
 	if err != nil {
 		return err
