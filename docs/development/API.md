@@ -1,6 +1,6 @@
 # HTTP 接口协议
 
-基础路径为 `/api/v1`。本文维护共用规则与浏览器私有协议；应用令牌接口的参数、响应、权限和 operationId 以 [OpenAPI](../backend/internal/httpapi/openapi.json) 为唯一契约，接入流程见 [APPLICATION_API](APPLICATION_API.md)。不在这里复制完整应用路由表。
+浏览器接口和应用 API 共用 `/api/v1` 前缀。编写外部客户端请先看[应用 API 接入指南](../APPLICATION_API.md)，具体请求字段、权限和响应以 [OpenAPI](../../backend/internal/httpapi/openapi.json) 为准。
 
 ## 认证与身份
 
