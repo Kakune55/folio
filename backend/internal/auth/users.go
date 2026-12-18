@@ -38,7 +38,7 @@ type UserInput struct {
 
 func (s *Service) User(id int64) (User, error) {
 	var u User
-	err := s.db.QueryRow("SELECT id,username,admin,enabled,quota,traffic_quota FROM account WHERE id=?", id).Scan(&u.ID, &u.Username, &u.Admin, &u.Enabled, &u.Quota, &u.TrafficQuota)
+	err := s.readers.QueryRow("SELECT id,username,admin,enabled,quota,traffic_quota FROM account WHERE id=?", id).Scan(&u.ID, &u.Username, &u.Admin, &u.Enabled, &u.Quota, &u.TrafficQuota)
 	return u, err
 }
 func (s *Service) Users(q string, offset, limit int) ([]User, int, error) {

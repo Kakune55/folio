@@ -34,6 +34,7 @@ type attempt struct {
 }
 type Service struct {
 	db         *sql.DB
+	readers    *sql.DB
 	lock       *os.File
 	root       *os.Root
 	salt, hash []byte
@@ -177,6 +178,16 @@ func open(dir, initialPassword string, existingOnly bool) (*Service, error) {
 	if len(service.salt) != 16 || len(service.hash) != 32 {
 		return closeOnError(errors.New("账号数据损坏，拒绝启动"))
 	}
+	// 独立短查询每次读取 WAL 最新已提交状态。事务和所有写入仍走单连接。
+	service.readers, err = sql.Open("sqlite", fileio.FileURL(filepath.Join(root.Name(), "app.db"))+"?mode=ro&_pragma=query_only(ON)&_pragma=trusted_schema(OFF)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return closeOnError(err)
+	}
+	service.readers.SetMaxOpenConns(4)
+	service.readers.SetMaxIdleConns(4)
+	if err = service.readers.Ping(); err != nil {
+		return closeOnError(err)
+	}
 	return service, nil
 }
 
@@ -187,8 +198,11 @@ func (s *Service) WorkspaceID(identity string) string {
 }
 func (s *Service) Close() error {
 	var err error
+	if s.readers != nil {
+		err = s.readers.Close()
+	}
 	if s.db != nil {
-		err = s.db.Close()
+		err = errors.Join(err, s.db.Close())
 	}
 	return errors.Join(err, s.lock.Close(), s.root.Close())
 }
@@ -287,7 +301,7 @@ func (s *Service) Authenticate(token string) (*Principal, error) {
 		return nil, ErrCredentials
 	}
 	var user Principal
-	if err := s.db.QueryRow("SELECT a.id,a.username,a.admin,s.csrf,a.traffic_quota FROM sessions s JOIN account a ON a.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND a.enabled=1", tokenHash(token), time.Now().Unix()).Scan(&user.ID, &user.Username, &user.Admin, &user.CSRF, &user.TrafficQuota); err != nil {
+	if err := s.readers.QueryRow("SELECT a.id,a.username,a.admin,s.csrf,a.traffic_quota FROM sessions s JOIN account a ON a.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND a.enabled=1", tokenHash(token), time.Now().Unix()).Scan(&user.ID, &user.Username, &user.Admin, &user.CSRF, &user.TrafficQuota); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrCredentials
 		}
@@ -301,7 +315,8 @@ func (s *Service) Logout(token string) error {
 }
 
 // Database 返回受实例锁保护的核心连接池；借用方不得关闭。
-func (s *Service) Database() *sql.DB { return s.db }
+func (s *Service) Database() *sql.DB        { return s.db }
+func (s *Service) ReaderStats() sql.DBStats { return s.readers.Stats() }
 
 // OpenExisting 供停服维护使用，路径错误时不创建账号库。
 func OpenExisting(dir string) (*Service, error) { return open(dir, "", true) }
