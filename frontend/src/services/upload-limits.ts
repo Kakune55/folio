@@ -6,7 +6,8 @@ export type UploadLimits = { image: number; pdf: number; attachment: number }
 export async function uploadLimit(file: File, limits: UploadLimits, imageOnly: boolean) {
   const bytes = new Uint8Array(await file.slice(0, 512).arrayBuffer())
   const prefix = String.fromCharCode(...bytes)
-  const image = /\.(png|jpe?g|gif|webp)$/i.test(file.name) || prefix.startsWith('\x89PNG\r\n\x1a\n') || prefix.startsWith('\xff\xd8\xff') || /^GIF8[79]a/.test(prefix) || (prefix.startsWith('RIFF') && prefix.slice(8, 12) === 'WEBP')
+  const image = /\.(png|apng|jpe?g|gif|webp|avif|bmp|ico)$/i.test(file.name) || prefix.startsWith('\x89PNG\r\n\x1a\n') || prefix.startsWith('\xff\xd8\xff') || /^GIF8[79]a/.test(prefix) || (prefix.startsWith('RIFF') && prefix.slice(8, 12) === 'WEBP') ||
+    prefix.startsWith('\x00\x00\x01\x00') || (prefix.startsWith('BM') && bytes.length >= 18 && bytes.slice(6, 10).every(byte => !byte)) || /^ftypavi[fs]/.test(prefix.slice(4))
   const pdf = /\.pdf$/i.test(file.name) || prefix.startsWith('%PDF-')
   const limit = Math.min(limits.attachment, image || imageOnly ? limits.image : Infinity, pdf ? limits.pdf : Infinity)
   return { limit, kind: image || imageOnly ? '图片' : pdf ? 'PDF' : '附件' }

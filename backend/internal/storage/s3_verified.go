@@ -140,7 +140,7 @@ func (r *S3Store) ReadDownloadContext(ctx context.Context, name string, preview 
 	if err != nil {
 		return nil, nil, err
 	}
-	if preview && m.Viewer != "image" && m.Viewer != "pdf" {
+	if preview && !m.CanPreview() {
 		d.Close()
 		return nil, nil, fail("preview_unavailable")
 	}

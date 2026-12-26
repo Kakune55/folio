@@ -273,6 +273,17 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .pdf-attachment > .button { margin: 6px; }
 .pdf-viewer { display: block; width: 100%; border: 0; flex: 1; min-height: 0; }
 .share-reader .pdf-viewer { height: 75dvh; margin-top: 16px; }
+.media-attachment, .media-viewer { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+.media-attachment { min-height: 100%; padding: 16px; }
+.media-viewer { width: 100%; text-align: center; }
+.share-reader .media-viewer { margin-top: 24px; }
+.media-viewer video { max-width: 100%; max-height: 65dvh; background: #000; }
+.media-viewer audio { width: min(100%, 540px); }
+.dialog-content.markup-preview { width: min(1100px, calc(100vw - 24px)); height: 85dvh; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.markup-preview header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.markup-preview h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.markup-preview p { margin: 0; color: var(--muted-foreground); }
+.markup-preview iframe { flex: 1; border: 0; background: white; color-scheme: light; width: 100%; }
 .folio-markdown-image { max-width: 100%; max-height: 70dvh; object-fit: contain; }
 @media (max-width: 767px) { .image-viewer { padding: 20px; } }
 .notice > span { overflow-wrap: anywhere; }

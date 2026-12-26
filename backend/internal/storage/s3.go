@@ -10,7 +10,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"image"
 	"io"
 	"log"
 	"net/http"
@@ -616,11 +615,13 @@ func metadataBytes(name string, data []byte, mtime time.Time, l Limits) (*Metada
 	m := &Metadata{Path: name, Size: int64(len(data)), MediaType: "application/octet-stream", Viewer: "binary", Mtime: mtime.UTC().Format(time.RFC3339Nano)}
 	ext := strings.ToLower(path.Ext(name))
 	preview := canSniffPreview(ext)
-	if preview && int64(len(data)) <= l.Image && imageType(data) != "" {
-		cfg, err := decodeImageConfig(data)
-		if err == nil && cfg[0] > 0 && cfg[1] > 0 && int64(cfg[0]) <= l.ImagePixels/int64(cfg[1]) {
+	if m.classifyMedia(data[:min(512, len(data))], l) {
+		return m, nil
+	}
+	if media := imageType(data); preview && int64(len(data)) <= l.Image && media != "" {
+		if validImage(bytes.NewReader(data), media, m.Size, l.ImagePixels) {
 			m.Viewer = "image"
-			m.MediaType = imageType(data)
+			m.MediaType = media
 			return m, nil
 		}
 	}
@@ -1034,9 +1035,4 @@ func (r *S3Store) StorageDetails(ctx context.Context) (StorageBreakdown, error) 
 		r.measured = time.Now()
 	}
 	return out, err
-}
-
-func decodeImageConfig(data []byte) ([2]int, error) {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	return [2]int{cfg.Width, cfg.Height}, err
 }

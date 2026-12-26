@@ -207,6 +207,17 @@ func TestS3TransferRangesAndMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &api{Options: Options{Workspace: workspace}}
+	audio := "RIFF\x00\x04\x00\x00WAVE" + strings.Repeat("a", 1024)
+	if _, err := workspace.Upload("", "recording.wav", strings.NewReader(audio), false); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/?path=recording.wav", nil)
+	req.Header.Set("Range", "bytes=8-11")
+	audioResponse := httptest.NewRecorder()
+	a.serveFile(audioResponse, req, true)
+	if audioResponse.Code != 206 || audioResponse.Header().Get("Content-Type") != "audio/wav" || audioResponse.Body.String() != "WAVE" {
+		t.Fatal(audioResponse.Code, audioResponse.Header(), audioResponse.Body.String())
+	}
 	data := "%PDF-1.7\n" + strings.Repeat("abcdefgh", 1<<17)
 	if _, err := workspace.Upload("", "doc.pdf", strings.NewReader(data), false); err != nil {
 		t.Fatal(err)

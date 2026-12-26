@@ -36,6 +36,57 @@ async function login(page: Page) {
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
 }
 
+test('浏览器原生预览位图、音视频并支持范围请求', async ({ page }) => {
+  await login(page)
+  const prefix = `原生-${Date.now()}`
+  for (const [fixtureName, kind] of [['native.avif', 'img'], ['native.bmp', 'img'], ['native.ico', 'img'], ['native.mp4', 'video'], ['silence.wav', 'audio']]) {
+    const name = `${prefix}-${fixtureName}`
+    const buffer = await readFile(fixture(fixtureName))
+    await page.getByLabel('上传附件文件').setInputFiles({ name, mimeType: 'application/octet-stream', buffer })
+    await page.getByRole('button', { name, exact: true }).click()
+    if (kind === 'img') {
+      await expect(page.getByRole('img', { name })).toHaveJSProperty('naturalWidth', 16)
+    } else {
+      const media = page.locator(kind)
+      await expect(media).toBeVisible()
+      await expect.poll(() => media.evaluate(node => (node as HTMLMediaElement).duration)).toBeGreaterThan(0)
+      await expect(media).toHaveJSProperty('controls', true)
+      const response = await page.request.get((await media.getAttribute('src'))!, { headers: { Range: 'bytes=0-15' } })
+      expect(response.status()).toBe(206)
+      expect(await response.body()).toEqual(buffer.subarray(0, 16))
+    }
+  }
+})
+
+test('HTML 和 SVG 静态预览隔离脚本、导航和外部请求，关闭后保留源码', async ({ page }) => {
+  await login(page)
+  const requests: string[] = []
+  await page.route('**/blocked-preview**', route => { requests.push(route.request().url()); return route.abort() })
+  for (const [ext, source] of [
+    ['html', '<meta http-equiv="refresh" content="0;url=/blocked-preview"><h1>静态标题</h1><script>parent.postMessage("abc","*")</script><img src="/blocked-preview"><a href="/blocked-preview">跳转</a><style>body{background:url(/blocked-preview)}</style>'],
+    ['svg', '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><text x="5" y="30">静态标题</text><image href="/blocked-preview"/><script>alert(1)</script></svg>'],
+  ]) {
+    const name = `隔离-${Date.now()}.${ext}`
+    await page.getByLabel('上传附件文件').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(source) })
+    await page.getByRole('button', { name, exact: true }).click()
+    const editor = page.getByRole('textbox', { name: '源码编辑器' })
+    if (ext === 'html') {
+      await editor.press('Control+End')
+      await page.keyboard.insertText('<p>当前')
+      await page.keyboard.insertText('草稿</p>')
+    }
+    await page.getByRole('button', { name: '静态预览' }).click()
+    const frame = page.locator('iframe[title="静态预览"]')
+    await expect(frame).toHaveAttribute('sandbox', '')
+    await expect(frame.contentFrame().locator(ext === 'html' ? 'h1' : 'svg text')).toHaveText('静态标题')
+    if (ext === 'html') await expect(frame.contentFrame().locator('p')).toHaveText('当前草稿')
+    await expect(frame.contentFrame().locator('script, a, [onload], meta[http-equiv="refresh"]')).toHaveCount(0)
+    await page.getByRole('button', { name: '关闭预览' }).click()
+    await expect(editor).toContainText('<script>')
+    expect(requests).toEqual([])
+  }
+})
+
 test('上传图片、PDF 和未知附件，类型安全预览与原始下载', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))

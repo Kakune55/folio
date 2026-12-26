@@ -6,13 +6,18 @@ import { AttachmentDownload } from '../components/AttachmentDownload'
 import { ImagePreviewDialog } from './ImagePreviewDialog'
 import { Button } from '../components/ui/button'
 import PdfViewer from './PdfViewer'
+import { MediaViewer } from './MediaViewer'
 
 export default function AttachmentViewer({ metadata }: { metadata: FileMetadata }) {
   const [imageFailed, setImageFailed] = useState(false)
   const [imageOpen, setImageOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const label = metadata.path.split('/').at(-1) || '工作区图片'
+  const label = metadata.path.split('/').at(-1) || '工作区附件'
   const download = <AttachmentDownload className="button button-outline" href={fileURL(metadata.path)}><ArrowDownToLine size={15} />下载文件</AttachmentDownload>
+  if (metadata.viewer === 'audio' || metadata.viewer === 'video') return <div className="media-attachment">
+    <MediaViewer key={metadata.path} kind={metadata.viewer} url={fileURL(metadata.path, true)} title={label} />
+    {download}
+  </div>
   if (metadata.viewer === 'pdf') return <div className="pdf-attachment">
     <PdfViewer url={fileURL(metadata.path, true)} title={label} />
     <AttachmentDownload className="button button-outline" href={fileURL(metadata.path)}>下载原文件</AttachmentDownload>

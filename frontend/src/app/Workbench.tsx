@@ -55,6 +55,7 @@ import { FestiveCharm, FestiveCorner, FestiveGarland, FestiveScene, FestiveShowe
 import type { LinkEntry } from '../services/api'
 import type { Session } from '../sessions/workspace'
 import { DocumentEditor } from '../editors/registry'
+import { MarkupPreview } from '../viewers/MarkupPreview'
 import { imageMarkdown, relativeFileLink, resolveFileLink } from '../editors/bridge'
 import type { EditorBridge } from '../editors/bridge'
 import { ImagePreviewDialog, type ImagePreviewFile } from '../viewers/ImagePreviewDialog'
@@ -225,12 +226,12 @@ export default function Workbench({ onLogout, workspaceId, principal, imageTrust
     reference: (entry) => {
       if (entry.kind !== 'file') { notify.info('请拖入文件，暂不支持插入目录引用。'); return }
       if (current.locked || workspace.isLocked(current.path) || workspace.isLocked(entry.path)) { notify.info('相关文件正在处理操作，请稍后再插入引用。'); return }
-      return { url: relativeFileLink(current.path, entry.path), alt: entry.name, image: /\.(png|jpe?g|webp|gif)$/i.test(entry.name) }
+      return { url: relativeFileLink(current.path, entry.path), alt: entry.name, image: /\.(png|apng|jpe?g|webp|gif|avif|bmp|ico)$/i.test(entry.name) }
     },
     beginUpload: () => workspace.beginUpload(current.path),
     endUpload: () => workspace.endUpload(current.path),
     upload: async (file) => {
-      const extension = /\.(png|jpg|jpeg|webp|gif)$/i.exec(file.name)?.[1] ?? ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' } as Record<string, string>)[file.type] ?? 'png'
+      const extension = /\.(png|apng|jpg|jpeg|webp|gif|avif|bmp|ico)$/i.exec(file.name)?.[1] ?? ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/x-icon': 'ico', 'image/apng': 'apng' } as Record<string, string>)[file.type] ?? 'png'
       const named = new File([file], `image-${crypto.randomUUID().slice(0, 12)}.${extension}`, { type: file.type })
       const parent = current.path.split('/').slice(0, -1).join('/')
       const pending = uploadQueue.add(named, parent, true)
@@ -548,9 +549,11 @@ export default function Workbench({ onLogout, workspaceId, principal, imageTrust
     </div>{mobile && current && hasRichMode(current.viewer) && <div className="mobile-editor-actions"><Button size="icon" aria-label={current.mode === 'rich' ? '源码' : richLabel} title={current.mode === 'rich' ? '切换为源码' : `切换为${richLabel}`} disabled={current.composing || current.locked} onMouseDown={event => event.preventDefault()} onClick={() => workspace.setMode(current.path, current.mode === 'rich' ? 'source' : 'rich')}>{current.mode === 'rich' ? <Braces size={17} /> : <RichIcon size={17} />}</Button>{current.viewer === 'markdown' && <Button size="icon" aria-label="格式工具" title={formatsOpen ? '收起格式工具' : '展开格式工具'} aria-expanded={formatsOpen} aria-controls={formatsOpen ? `formatbar-${current.id}` : undefined} disabled={current.composing || current.locked} onMouseDown={event => event.preventDefault()} onClick={() => setMobileFormats({ owner: formatOwner, open: !formatsOpen })}><Type size={17} /></Button>}</div>}{current && <Button size="icon" className="close-current-tab" aria-label={`关闭 ${current.path}`} title="保存并关闭当前标签（也可在标签上按 Delete）" onClick={() => void closeFile(current)}><X size={14} /></Button>}<span id="file-tab-help" className="visually-hidden">左右方向键切换标签，Home 和 End 跳到首尾。按 Delete 保存并关闭此标签；保存失败时保留。右键或 Shift+F10 打开标签页操作菜单。</span></div>
     <section className="document-panel" id="document-panel" role={current ? 'tabpanel' : undefined} aria-labelledby={current ? `file-tab-${workspace.list().findIndex((session) => session.path === activePath)}` : undefined}>
       {current && <h1 className="visually-hidden">{basename(current.path)}</h1>}
+      {mobile && current?.viewer === 'text' && <MarkupPreview key={current.id} path={current.path} readSource={() => current.source} />}
       {!mobile && <div className="document-toolbar"><div className="breadcrumb">{current && <><span>工作区</span><ChevronRight size={13} /><span title={current.path}>{current.path}</span></>}</div><div className="document-actions">
         {current && <>{hasRichMode(current.viewer) && <div className="mode-switch" role="group" aria-label="编辑模式"><Button disabled={current.composing || current.locked} title="切换保留选区和撤销历史" aria-pressed={current.mode === 'rich'} onClick={() => workspace.setMode(current.path, 'rich')}><RichIcon size={14} />{richLabel}</Button><Button disabled={current.composing || current.locked} title="显示源码，切换不改写正文" aria-pressed={current.mode === 'source'} onClick={() => workspace.setMode(current.path, 'source')}><Braces size={14} />源码</Button></div>}
          {isEditableViewer(current.viewer) && <Button size="icon" aria-label="保存当前文件" title="保存（Ctrl/Cmd+S）" disabled={current.composing || current.locked || current.state === 'saving' || (!current.dirty && !current.external)} onClick={() => void handleSave(current.path)}><Save size={16} /></Button>}{current.viewer === 'markdown' ? <ExportMenu session={current} /> : isEditableViewer(current.viewer) ? <Button size="icon" aria-label="下载当前草稿" title="下载当前草稿" onClick={() => downloadDraft(current.path, current.source)}><ArrowDownToLine size={16} /></Button> : <AttachmentDownload className="button button-icon" href={fileURL(current.path)} aria-label="下载文件"><ArrowDownToLine size={16} /></AttachmentDownload>}
+        {current.viewer === 'text' && <MarkupPreview key={current.id} path={current.path} readSource={() => current.source} />}
         <Button size="icon" aria-label="分享" title="分享" disabled={current.locked} onClick={() => setSharingPath(current.path)}><Share2 size={16} /></Button></>}
         <div className="document-panel-actions" ref={panelActions}>{availablePanelTabs.map(({ id, label, Icon }) => <Button key={id} size="icon" aria-label={label} title={label} aria-pressed={panelTab === id} onClick={() => togglePanel(id)}><Icon size={16} /></Button>)}</div>
       </div></div>}

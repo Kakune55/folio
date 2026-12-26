@@ -99,7 +99,7 @@
 | GET `/public/shares/{id}/manifest` | 有资格时读取确认清单 |
 | GET `/public/shares/{id}/files/{file}/metadata` | 清单内文件的安全类型与元数据 |
 | GET `/public/shares/{id}/files/{file}/content` | 文本 `{metadata,content,html}`，html 是只读派生内容 |
-| GET `/public/shares/{id}/files/{file}/preview` | 安全位图／PDF，支持 Range |
+| GET `/public/shares/{id}/files/{file}/preview` | 位图、PDF、音视频，支持 Range；HTML／SVG 通过源码接口读取 |
 | GET `/public/shares/{id}/files/{file}/download` | 原件下载，支持 Range |
 
 创建／更新字段为 root、title、mode（snapshot/live）、files（`{path,revision}` 数组）、expiresAt（0 永久）、maxVisits（0 不限，最多 1000000）、password（可选六位数字）、disabled。更新另需 version；密码省略保留，空字符串移除。files 省略只改访问设置，提供则重新验证递归可达清单及文件版本；root／mode 不可改，主文件不能移除，实时只允许主文件。

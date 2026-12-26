@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"image"
 	"io"
 	"path"
 	"strings"
@@ -84,7 +83,7 @@ func objectMetadata(name string, o s3Object) *Metadata {
 	return &Metadata{Path: name, Size: o.Size, Mtime: o.Modified.UTC().Format(time.RFC3339Nano), Viewer: "binary", MediaType: "application/octet-stream"}
 }
 func (r *S3Store) classifyHeader(ctx context.Context, o s3Object, l Limits, header []byte, m *Metadata) error {
-	if !canSniffPreview(strings.ToLower(path.Ext(m.Path))) {
+	if !canSniffPreview(strings.ToLower(path.Ext(m.Path))) || m.classifyMedia(header, l) {
 		return nil
 	}
 	if bytes.HasPrefix(header, []byte("%PDF-")) && o.Size <= l.PDF {
@@ -93,16 +92,16 @@ func (r *S3Store) classifyHeader(ctx context.Context, o s3Object, l Limits, head
 		return nil
 	}
 	if media := imageType(header); media != "" && o.Size <= l.Image {
-		cfg, _, decodeErr := image.DecodeConfig(bytes.NewReader(header))
-		if decodeErr != nil && int64(len(header)) < o.Size {
+		valid := validImage(bytes.NewReader(header), media, o.Size, l.ImagePixels)
+		if !valid && int64(len(header)) < o.Size {
 			body, err := r.openPart(ctx, o, 0, o.Size)
 			if err != nil {
 				return err
 			}
-			cfg, _, decodeErr = image.DecodeConfig(io.LimitReader(body, o.Size))
+			valid = validImage(io.LimitReader(body, o.Size), media, o.Size, l.ImagePixels)
 			body.Close()
 		}
-		if decodeErr == nil && cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width) <= l.ImagePixels/int64(cfg.Height) {
+		if valid {
 			m.Viewer = "image"
 			m.MediaType = media
 		}
@@ -126,7 +125,7 @@ func (r *S3Store) describe(ctx context.Context, name string, preview, metadata b
 	}
 	ext := strings.ToLower(path.Ext(name))
 	var header []byte
-	if canSniffPreview(ext) && o.Size > 0 && o.Size <= max(l.Image, l.PDF) {
+	if canSniffPreview(ext) && o.Size > 0 && o.Size <= l.Attachment {
 		header, err = r.readPart(lookup, o, min(512, o.Size))
 		if err != nil {
 			return nil, err

@@ -7,12 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"net/http"
 	"os"
 	"path"
 	"strings"
@@ -73,14 +71,6 @@ func setTextMetadata(m *Metadata, ext string) {
 	}
 }
 
-func imageType(data []byte) string {
-	media := http.DetectContentType(data)
-	switch media {
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
-		return media
-	}
-	return ""
-}
 func fileMetadata(file *os.File, name string, limits Limits) (*Metadata, error) {
 	info, err := regular(file)
 	if err != nil {
@@ -94,9 +84,11 @@ func fileMetadata(file *os.File, name string, limits Limits) (*Metadata, error) 
 	header = header[:n]
 	result := &Metadata{Path: name, Size: info.Size(), MediaType: "application/octet-stream", Viewer: "binary", Mtime: info.ModTime().UTC().Format("2006-01-02T15:04:05.999999999Z07:00")}
 	ext := strings.ToLower(path.Ext(name))
+	if result.classifyMedia(header, limits) {
+		return result, nil
+	}
 	if media := imageType(header); media != "" && canSniffPreview(ext) && info.Size() <= limits.Image {
-		config, _, decodeErr := image.DecodeConfig(io.NewSectionReader(file, 0, info.Size()))
-		if decodeErr == nil && config.Width > 0 && config.Height > 0 && int64(config.Width) <= limits.ImagePixels/int64(config.Height) {
+		if validImage(io.NewSectionReader(file, 0, info.Size()), media, info.Size(), limits.ImagePixels) {
 			result.MediaType = media
 			result.Viewer = "image"
 			return result, nil
@@ -154,7 +146,7 @@ func (s *Store) OpenDownload(name string, preview bool) (*os.File, *Metadata, er
 		file.Close()
 		return nil, nil, err
 	}
-	if preview && metadata.Viewer != "image" && metadata.Viewer != "pdf" {
+	if preview && !metadata.CanPreview() {
 		file.Close()
 		return nil, nil, fail("preview_unavailable")
 	}
@@ -395,8 +387,13 @@ func (s *Store) UploadConditionalContext(ctx context.Context, directory, name st
 func attachmentLimit(name string, header []byte, limits Limits) int64 {
 	limit := limits.Attachment
 	ext := strings.ToLower(path.Ext(name))
-	if imageType(header) != "" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif" {
+	switch ext {
+	case ".png", ".apng", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".bmp", ".ico":
 		limit = min(limit, limits.Image)
+	default:
+		if imageType(header) != "" {
+			limit = min(limit, limits.Image)
+		}
 	}
 	if strings.HasPrefix(string(header), "%PDF-") || ext == ".pdf" {
 		limit = min(limit, limits.PDF)

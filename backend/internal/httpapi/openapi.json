@@ -2352,8 +2352,8 @@
     "/files/preview": {
       "get": {
         "operationId": "previewFile",
-        "summary": "隔离预览位图或 PDF",
-        "description": "仅下载强制 attachment/octet-stream；预览只支持验证过的位图和 PDF，SVG/HTML 不活动预览。不将 HTTP 日期或附件 mtime 当正文写入版本。Range 失败的 416 来自标准文件响应，正文可能不是 JSON。",
+        "summary": "隔离预览位图、PDF 或音视频",
+        "description": "仅下载强制 attachment/octet-stream；预览支持位图、PDF 和文件头与扩展名匹配的音视频。SVG/HTML 仅通过源码接口读取。不将 HTTP 日期或附件 mtime 当正文写入版本。Range 失败的 416 来自标准文件响应，正文可能不是 JSON。",
         "tags": [
           "附件"
         ],
@@ -2406,6 +2406,17 @@
                   "format": "binary"
                 }
               },
+              "image/avif": {"schema":{"type":"string","format":"binary"}},
+              "image/bmp": {"schema":{"type":"string","format":"binary"}},
+              "image/x-icon": {"schema":{"type":"string","format":"binary"}},
+              "audio/mpeg": {"schema":{"type":"string","format":"binary"}},
+              "audio/mp4": {"schema":{"type":"string","format":"binary"}},
+              "audio/wav": {"schema":{"type":"string","format":"binary"}},
+              "audio/ogg": {"schema":{"type":"string","format":"binary"}},
+              "audio/flac": {"schema":{"type":"string","format":"binary"}},
+              "video/mp4": {"schema":{"type":"string","format":"binary"}},
+              "video/webm": {"schema":{"type":"string","format":"binary"}},
+              "video/quicktime": {"schema":{"type":"string","format":"binary"}},
               "application/pdf": {
                 "schema": {
                   "type": "string",
@@ -2506,6 +2517,17 @@
                   "format": "binary"
                 }
               },
+              "image/avif": {"schema":{"type":"string","format":"binary"}},
+              "image/bmp": {"schema":{"type":"string","format":"binary"}},
+              "image/x-icon": {"schema":{"type":"string","format":"binary"}},
+              "audio/mpeg": {"schema":{"type":"string","format":"binary"}},
+              "audio/mp4": {"schema":{"type":"string","format":"binary"}},
+              "audio/wav": {"schema":{"type":"string","format":"binary"}},
+              "audio/ogg": {"schema":{"type":"string","format":"binary"}},
+              "audio/flac": {"schema":{"type":"string","format":"binary"}},
+              "video/mp4": {"schema":{"type":"string","format":"binary"}},
+              "video/webm": {"schema":{"type":"string","format":"binary"}},
+              "video/quicktime": {"schema":{"type":"string","format":"binary"}},
               "application/pdf": {
                 "schema": {
                   "type": "string",
@@ -3133,6 +3155,8 @@
               "table",
               "image",
               "pdf",
+              "audio",
+              "video",
               "binary"
             ]
           },

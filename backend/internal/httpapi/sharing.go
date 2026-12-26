@@ -260,7 +260,7 @@ func (a *api) registerSharing(mux *http.ServeMux) {
 			writeJSON(w, 200, map[string]any{"metadata": file.Metadata, "content": string(file.Data), "html": rendered})
 		case "preview", "download":
 			preview := action == "preview"
-			if preview && file.Metadata.Viewer != "image" && file.Metadata.Viewer != "pdf" {
+			if preview && !file.Metadata.CanPreview() {
 				writeError(w, 415, "preview_unavailable", "此文件不支持安全预览", nil)
 				return
 			}

@@ -257,6 +257,7 @@ test('PDF、二进制和 HTML 分享沿用安全预览与原件下载', async ({
  const principal = await (await page.request.get('/api/v1/auth/me')).json()
  const headers = { 'X-CSRF-Token': principal.csrfToken }
  const files = [{ name: `分享PDF-${Date.now()}.pdf`, mimeType: 'application/pdf', buffer: await readFile(new URL('../fixtures/preview.pdf', import.meta.url)) }, { name: `分享二进制-${Date.now()}.bin`, mimeType: 'application/octet-stream', buffer: Buffer.from([0, 1, 255, 128, 3]) }, { name: `分享HTML-${Date.now()}.html`, mimeType: 'text/html', buffer: Buffer.from('<script>window.shareExecuted=true</script><h1>不执行的 HTML</h1>') }]
+ files.push({ name: `分享视频-${Date.now()}.mp4`, mimeType: 'video/mp4', buffer: await readFile(new URL('../fixtures/native.mp4', import.meta.url)) })
  const context = await browser.newContext({ baseURL: new URL(page.url()).origin })
  try {
   const viewer = await context.newPage()
@@ -273,8 +274,13 @@ test('PDF、二进制和 HTML 分享沿用安全预览与原件下载', async ({
     const pdf = viewer.getByTitle(`PDF：${file.name}`)
     await expect(pdf).toBeVisible()
     await expect(pdf).toHaveAttribute('src', new RegExp(`/public/shares/${record.id}/files/${record.files[0].id}/preview\\?`))
+   } else if (file.mimeType === 'video/mp4') {
+    await expect.poll(() => viewer.locator('video').evaluate(video => video.duration)).toBeGreaterThan(0)
    } else if (file.mimeType === 'text/html') {
     await expect(viewer.locator('.shared-source')).toContainText('<script>')
+    await viewer.getByRole('button', { name: '静态预览' }).click()
+    await expect(viewer.frameLocator('iframe[title="静态预览"]').locator('h1')).toHaveText('不执行的 HTML')
+    await viewer.getByRole('button', { name: '关闭预览' }).click()
     expect(await viewer.evaluate(() => 'shareExecuted' in window)).toBe(false)
    } else await expect(viewer.getByText('此类型提供原件下载，不执行或解压文件。')).toBeVisible()
    const response = await viewer.request.get(`/api/v1/public/shares/${record.id}/files/${record.files[0].id}/download`)

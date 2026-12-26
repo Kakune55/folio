@@ -2,7 +2,7 @@ import { resolveFileLink } from '../../editors/bridge'
 import { ApiError, exportImageURL } from '../../services/api'
 import { apiFetch } from '../../services/connectivity'
 
-export const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+export const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'image/x-icon'])
 export const imageLimit = 5 * 1024 ** 2
 export const totalImageLimit = 20 * 1024 ** 2
 export type ImageLoader = (path: string, limit: number) => Promise<Blob | undefined>

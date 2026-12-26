@@ -7,6 +7,6 @@ const SourceEditor = lazy(() => import('./codemirror/SourceEditor'))
 const AttachmentViewer = lazy(() => import('../viewers/AttachmentViewer'))
 
 export function DocumentEditor({ session, sessions, onBlocked, bridge, searchTarget, onSearchLocated, navigationTarget, formatbarVisible = true, workspaceId, positionKey, onWordCount }: EditorFeedback & { navigationTarget?: HTMLElement | null; formatbarVisible?: boolean; session: Session; sessions: WorkspaceSessions; onBlocked: (message: string) => void; bridge?: EditorBridge; searchTarget?: SearchTarget; onSearchLocated?: SearchLocated }) {
-  if (session.metadata && ['image', 'pdf', 'binary'].includes(session.viewer)) return <AttachmentViewer metadata={session.metadata} />
+  if (session.metadata && ['image', 'pdf', 'audio', 'video', 'binary'].includes(session.viewer)) return <AttachmentViewer metadata={session.metadata} />
   return <SourceEditor navigationTarget={navigationTarget} formatbarVisible={formatbarVisible} session={session} sessions={sessions} onBlocked={onBlocked} bridge={bridge} searchTarget={searchTarget} onSearchLocated={onSearchLocated} workspaceId={workspaceId} positionKey={positionKey} onWordCount={onWordCount} />
 }
