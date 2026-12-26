@@ -4,6 +4,7 @@ import AxeBuilder from '@axe-core/playwright'
 test('系统设置在线生效、失败保留，系统状态明暗和手机布局', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await page.getByRole('button', { name: '账号', exact: true }).click()

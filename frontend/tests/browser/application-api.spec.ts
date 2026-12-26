@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 test('应用 API 文档、筛选、错误重试与往返保留草稿', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()

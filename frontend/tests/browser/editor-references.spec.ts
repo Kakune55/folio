@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 for (const mode of ['实时预览', '源码']) {
   test(`${mode}粘贴和拖入图片上传到笔记目录，Ctrl 点击引用打开文件`, async ({ page }) => {
     await page.goto('/')
+    await page.getByLabel('账号', { exact: true }).fill('admin')
     await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
     await page.getByRole('button', { name: '进入工作区' }).click()
     await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
@@ -62,6 +63,7 @@ for (const mode of ['实时预览', '源码']) {
 
 test('图片上传失败保留原件，重试后补回原笔记', async ({ page }) => {
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()

@@ -11,6 +11,7 @@ async function prepare(page: Page, nested = false) {
   if (nested) await mkdir(join(root, name))
   await writeFile(join(root, path), '# 初始内容\n')
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   if (nested) await page.getByRole('button', { name, exact: true }).click()

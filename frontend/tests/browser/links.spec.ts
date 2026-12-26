@@ -7,6 +7,7 @@ async function setup(page: Page, files: Record<string, string>) {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.addInitScript(() => localStorage.setItem('folio.theme', 'dark'))
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()

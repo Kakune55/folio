@@ -11,6 +11,7 @@ test('保存两次后按原文比较和恢复，未保存修改时禁止恢复',
   await page.emulateMedia({ colorScheme: 'light' })
   await page.addInitScript(() => localStorage.setItem('folio.theme', 'dark'))
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()

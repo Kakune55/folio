@@ -140,7 +140,12 @@ func (a *api) serveFile(w http.ResponseWriter, r *http.Request, preview bool) {
 }
 
 func setFileHeaders(w http.ResponseWriter, preview bool, metadata *storage.Metadata) {
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox; frame-ancestors 'none'")
+	policy := "default-src 'none'; sandbox; frame-ancestors 'none'"
+	if preview && metadata.MediaType == "application/pdf" {
+		// 浏览器内置 PDF 阅读器无法在 sandbox 中加载，仅允许同源页面嵌入。
+		policy = "default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+	}
+	w.Header().Set("Content-Security-Policy", policy)
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	disposition := "attachment"

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 async function prepare(page: Page, playwright: Playwright, content: string, extension = 'txt') {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   const connected = page.waitForResponse(response => response.url().includes('/workspace/events?') && response.status() === 200)
   await page.getByRole('button', { name: '进入工作区' }).click()

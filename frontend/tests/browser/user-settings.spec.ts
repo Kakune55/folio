@@ -107,6 +107,7 @@ test('工作区左下角显示构建版本，手机文件抽屉保留版本标�
   const { version } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string }
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   const label = page.getByLabel(`Folio 版本 ${version}`, { exact: true })
@@ -127,6 +128,7 @@ test('MCP 指南提供当前站点地址、复制恢复与明暗手机布局', a
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await page.getByRole('button', { name: '账号', exact: true }).click()
@@ -209,6 +211,7 @@ test('MCP 指南提供当前站点地址、复制恢复与明暗手机布局', a
 
 test('八字节密码可创建、重置与自助改密，七字节不提交', async ({ page, browser }) => {
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await page.getByRole('button', { name: '账号', exact: true }).click()
@@ -265,6 +268,7 @@ test('八字节密码可创建、重置与自助改密，七字节不提交', as
 test('令牌有效期常用档位、自定义边界及明暗手机表单', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await page.getByRole('button', { name: '账号', exact: true }).click()

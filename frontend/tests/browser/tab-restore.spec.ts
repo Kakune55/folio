@@ -4,6 +4,7 @@ import AxeBuilder from '@axe-core/playwright'
 test('刷新恢复标签顺序与当前文件，关闭同步、读取最新正文并保留失败记录', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
@@ -80,6 +81,7 @@ test('刷新恢复标签顺序与当前文件，关闭同步、读取最新正�
 
 test('异步恢复不抢走用户选择，也不替换已编辑会话', async ({ page }) => {
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
@@ -107,6 +109,7 @@ test('异步恢复不抢走用户选择，也不替换已编辑会话', async ({
 
 test('失败路径手动打开后再关闭，不会重新进入待恢复记录', async ({ page }) => {
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()

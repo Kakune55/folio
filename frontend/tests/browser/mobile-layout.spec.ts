@@ -4,6 +4,7 @@ test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true
 
 test('手机长文本行号紧凑，底栏全部内容在固定单行内可见', async ({ page }) => {
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   const login = page.getByRole('button', { name: '进入工作区' })
   for (const [theme, foreground, background] of [['light', 'rgb(32, 33, 36)', 'rgb(255, 255, 255)'], ['dark', 'rgb(238, 238, 238)', 'rgb(32, 33, 36)']]) {

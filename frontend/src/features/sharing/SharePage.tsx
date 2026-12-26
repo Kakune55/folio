@@ -15,7 +15,7 @@ import { ShareImportDialog } from './ShareImportDialog'
 import { challengeError, solveShareChallenge } from './shareChallenge'
 import { useTheme } from '../../app/useTheme'
 import { notify } from '../../stores/notifications'
-const PdfViewer = lazy(() => import('../../viewers/PdfViewer'))
+import PdfViewer from '../../viewers/PdfViewer'
 const SharedMarkdown = lazy(() => import('./SharedMarkdown'))
 
 export default function SharePage({ id }: { id: string }) {
@@ -103,7 +103,7 @@ export default function SharePage({ id }: { id: string }) {
       const href = a.getAttribute('href') ?? '';if (href.startsWith('?file=')) {event.preventDefault();const next = new URLSearchParams(href.slice(1)).get('file');if (next && record.files.some(file => file.id === next)) select(next)}
       else if (href === '#not-included') {event.preventDefault();notify.info('此文件未包含在分享中。')}
       else if (/^https?:\/\//i.test(href)) {event.preventDefault();window.open(href, '_blank', 'noopener,noreferrer')}
-     }}><SharedMarkdown html={content.data.html} /></div> : <pre className="shared-source">{content.data.content}</pre>) : metadata.data.viewer === 'image' ? <div className="shared-image">{imageError ? <p role="alert">图片无法加载，分享可能已失效，请重新检查分享。</p> : <img src={previewURL} alt={file!.path} onError={() => setImageError(true)} />}</div> : metadata.data.viewer === 'pdf' ? <PdfViewer metadata={metadata.data} url={previewURL} downloadURL={shareFileURL(id, file!.id, 'download')} /> : <p>此类型提供原件下载，不执行或解压文件。</p>}
+     }}><SharedMarkdown html={content.data.html} /></div> : <pre className="shared-source">{content.data.content}</pre>) : metadata.data.viewer === 'image' ? <div className="shared-image">{imageError ? <p role="alert">图片无法加载，分享可能已失效，请重新检查分享。</p> : <img src={previewURL} alt={file!.path} onError={() => setImageError(true)} />}</div> : metadata.data.viewer === 'pdf' ? <PdfViewer url={previewURL} title={file!.path} /> : <p>此类型提供原件下载，不执行或解压文件。</p>}
     </Suspense>}
    </section></div>
   </>}

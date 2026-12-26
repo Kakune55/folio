@@ -3,6 +3,7 @@ import { test, expect } from '@playwright/test'
 for (const mode of ['实时预览', '源码']) test(`${mode}侧栏文件引用真实拖入、条件保存与撤销保留原文`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()

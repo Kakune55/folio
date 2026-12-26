@@ -30,6 +30,7 @@ async function create(kind, name) {
 try {
   await page.goto(url)
   if (phase === 'write') {
+    await page.getByLabel('账号', { exact: true }).fill('admin')
     await page.getByLabel('密码', { exact: true }).fill(process.env.FOLIO_ACCEPT_PASSWORD)
     await page.getByRole('button', { name: '进入工作区' }).click()
     await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
@@ -128,6 +129,7 @@ try {
   } else if (phase === 'reset') {
     await expect(page.getByLabel('密码', { exact: true })).toBeVisible()
     expect(await page.evaluate(async () => (await fetch('/api/v1/auth/me')).status)).toBe(401)
+    await page.getByLabel('账号', { exact: true }).fill('admin')
     await page.getByLabel('密码', { exact: true }).fill(process.env.FOLIO_ACCEPT_PASSWORD)
     await page.getByRole('button', { name: '进入工作区' }).click()
     await expect(page.getByRole('alert')).toHaveText('账号或密码错误')

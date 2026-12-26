@@ -5,6 +5,7 @@ import AxeBuilder from '@axe-core/playwright'
 async function prepare(page: Page, source = '\ufeff# 手机阅读\r\n\r\n保留空白  \n中间\r尾行') {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   const ready = page.waitForResponse(response => response.url().includes('/workspace/events?') && response.status() === 200)
   await page.getByRole('button', { name: '进入工作区' }).click()

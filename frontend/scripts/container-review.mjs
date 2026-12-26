@@ -35,6 +35,7 @@ try {
   const landing = await page.goto(url)
   expect(landing.headers()['content-security-policy']).toContain("script-src 'self'")
   expect(landing.headers()['content-security-policy']).toContain("frame-ancestors 'none'")
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill(process.env.FOLIO_REVIEW_PASSWORD)
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()

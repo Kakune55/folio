@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 test('分享总数为零时隐藏表格、计数和翻页', async ({ page }) => {
   await page.route('**/api/v1/shares?**', route => route.fulfill({ json: { entries: [], total: 0 } }))
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await page.getByRole('button', { name: '账号', exact: true }).click()
@@ -21,6 +22,7 @@ test('快照附件分享、匿名密码访问、刷新计数、独立转存及�
  test.setTimeout(90_000)
  await page.emulateMedia({ reducedMotion: 'reduce' })
  await page.goto('/')
+ await page.getByLabel('账号', { exact: true }).fill('admin')
  await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
  await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
@@ -170,6 +172,7 @@ test('单文件实时分享、管理页面布局与独立账号转存', async ({
  test.setTimeout(90_000)
  await page.emulateMedia({ reducedMotion: 'reduce' })
  await page.goto('/')
+ await page.getByLabel('账号', { exact: true }).fill('admin')
  await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
  await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
@@ -247,6 +250,7 @@ test('单文件实时分享、管理页面布局与独立账号转存', async ({
 test('PDF、二进制和 HTML 分享沿用安全预览与原件下载', async ({ page, browser }) => {
  test.setTimeout(60_000)
  await page.goto('/')
+ await page.getByLabel('账号', { exact: true }).fill('admin')
  await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
  await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
@@ -266,9 +270,9 @@ test('PDF、二进制和 HTML 分享沿用安全预览与原件下载', async ({
    await viewer.getByRole('button', { name: '进入分享', exact: true }).click()
    await expect(viewer.getByRole('heading', { name: file.name, exact: true })).toBeVisible()
    if (file.mimeType === 'application/pdf') {
-    await expect(viewer.getByText('1 / 1', { exact: true })).toBeVisible()
-    await expect(viewer.getByText('正在渲染 PDF…')).not.toBeVisible()
-    await expect(viewer.getByRole('img', { name: 'PDF 第 1 页' })).toBeVisible()
+    const pdf = viewer.getByTitle(`PDF：${file.name}`)
+    await expect(pdf).toBeVisible()
+    await expect(pdf).toHaveAttribute('src', new RegExp(`/public/shares/${record.id}/files/${record.files[0].id}/preview\\?`))
    } else if (file.mimeType === 'text/html') {
     await expect(viewer.locator('.shared-source')).toContainText('<script>')
     expect(await viewer.evaluate(() => 'shareExecuted' in window)).toBe(false)
@@ -286,6 +290,7 @@ test('文件工具栏直接创建、限制开关及已有密码保留', async ({
  await page.emulateMedia({reducedMotion:'reduce'})
  await page.setViewportSize({width:1440,height:900})
  await page.goto('/')
+ await page.getByLabel('账号', { exact: true }).fill('admin')
  await page.getByLabel('密码', {exact:true}).fill('folio-browser-test-password-2026')
  await page.getByRole('button', {name:'进入工作区'}).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()

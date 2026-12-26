@@ -19,6 +19,26 @@ import (
 	"folio/internal/storage"
 )
 
+func TestPDFPreviewPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		media   string
+		preview bool
+		embed   bool
+	}{
+		{"application/pdf", true, true},
+		{"application/pdf", false, false},
+		{"image/png", true, false},
+	} {
+		w := httptest.NewRecorder()
+		setFileHeaders(w, tc.preview, &storage.Metadata{Path: "file", MediaType: tc.media})
+		policy := w.Header().Get("Content-Security-Policy")
+		if strings.Contains(policy, "frame-ancestors 'self'") != tc.embed ||
+			strings.Contains(policy, "sandbox; frame-ancestors 'none'") == tc.embed {
+			t.Fatalf("%+v: %s", tc, policy)
+		}
+	}
+}
+
 func TestAttachmentBoundary(t *testing.T) {
 	root := t.TempDir()
 	store, err := storage.Open(root)

@@ -5,6 +5,7 @@ test('共用侧面板切换、关闭、限宽和记忆宽度，明暗桌面与�
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   const account = page.getByRole('button', { name: '账号', exact: true })
@@ -101,6 +102,7 @@ test('共用侧面板切换、关闭、限宽和记忆宽度，明暗桌面与�
 test('大纲准确定位重复标题、实时更新并保持实例；文本缩略图跳转与响应式主题', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
@@ -190,6 +192,7 @@ test('十万行抽象缩略图绘制有界，连续滚动只移动遮罩，编�
     }
   })
   await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
   await page.getByRole('button', { name: '进入工作区' }).click()
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()

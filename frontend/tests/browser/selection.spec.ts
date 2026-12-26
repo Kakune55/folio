@@ -4,6 +4,7 @@ for (const theme of ['light', 'dark'] as const) {
   test(`${theme}：源码拖选清晰，当前行不遮挡选区，编辑器不画整圈焦点框`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
     await page.goto('/')
+    await page.getByLabel('账号', { exact: true }).fill('admin')
     await page.getByLabel('密码', { exact: true }).fill('folio-browser-test-password-2026')
     await page.getByRole('button', { name: '进入工作区' }).click()
     await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()

@@ -13,6 +13,28 @@ async function login(page: Page, username = 'admin', password = adminPassword) {
   await expect(page.getByRole('button', { name: '账号', exact: true })).toBeVisible()
 }
 
+test('首次登录账号为空，退出后只记住上次成功登录的账号', async ({ page }) => {
+  await page.goto('/')
+  const account = page.getByRole('textbox', { name: '账号', exact: true })
+  const password = page.getByLabel('密码', { exact: true })
+  await expect(account).toHaveValue('')
+  await expect(account).toBeFocused()
+  await account.fill('admin')
+  await password.fill(adminPassword)
+  await page.getByRole('button', { name: '进入工作区' }).click()
+  await page.getByRole('button', { name: '账号', exact: true }).click()
+  await page.getByRole('menuitem', { name: '退出登录' }).click()
+  await expect(account).toHaveValue('admin')
+  await expect(password).toHaveValue('')
+  await expect(password).toBeFocused()
+  await account.fill('wrong-user')
+  await password.fill('invalid-password')
+  await page.getByRole('button', { name: '进入工作区' }).click()
+  await expect(page.getByRole('alert')).toContainText('账号或密码错误')
+  await page.reload()
+  await expect(account).toHaveValue('admin')
+})
+
 test('用户管理创建、编辑、改密、禁用，明暗与移动页面', async ({ page, browser, baseURL }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await login(page)
