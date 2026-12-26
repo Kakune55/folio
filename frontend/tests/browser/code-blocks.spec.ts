@@ -94,6 +94,29 @@ test('代码复制保留原始空白和混合换行，不包含围栏或文件BO
   expect(writes).toHaveLength(1)
 })
 
+test('TypeScript 语义颜色在明暗主题下生效，注释斜体且不改写正文', async ({ page }) => {
+  const source = '```ts\nfunction greet(name: string) {\n  const pattern = /test/;\n  if (name) return true; // check\n}\n```'
+  const { editor, writes } = await prepare(page, source)
+  await expect(editor.locator('.folio-token-parameter')).toHaveText('name')
+  await expect(editor.locator('.folio-token-constant')).toHaveText('pattern')
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(value => document.documentElement.dataset.theme = value, theme)
+    const styles = await editor.evaluate(root => {
+      const colors: Record<string, string> = {}
+      for (const span of root.querySelectorAll('.cm-line span')) {
+        if (!span.childElementCount) colors[span.textContent!] = getComputedStyle(span).color
+      }
+      const parameter = root.querySelector('.folio-token-parameter')!
+      return { colors, parameter: getComputedStyle(parameter.lastElementChild ?? parameter).color }
+    })
+    const colors = ['function', 'greet', 'string', 'pattern', '/test/', 'if', 'true', 'name', '// check'].map(word => styles.colors[word])
+    expect(colors).not.toContain(undefined)
+    expect(new Set([...colors, styles.parameter]).size).toBe(10)
+    await expect(editor.getByText('// check', { exact: true })).toHaveCSS('font-style', 'italic')
+  }
+  expect(writes).toEqual([])
+})
+
 test('JSON 语义与括号配色区分，明暗和手机代码选区不被底色遮住', async ({ page }) => {
   const source = '```json\n{\n  "name": "John",\n  "items": [30, false, null]\n}\n```\n'
   const { editor, read, writes, revision } = await prepare(page, source)

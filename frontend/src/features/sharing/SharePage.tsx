@@ -1,4 +1,4 @@
-import { isEditableViewer } from '../../services/viewer'
+import { hasJsonTree, isEditableViewer } from '../../services/viewer'
 import { SharePasswordInput } from './SharePasswordInput'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -19,6 +19,7 @@ import PdfViewer from '../../viewers/PdfViewer'
 import { MediaViewer } from '../../viewers/MediaViewer'
 import { MarkupPreview } from '../../viewers/MarkupPreview'
 const SharedMarkdown = lazy(() => import('./SharedMarkdown'))
+const JsonTree = lazy(() => import('../../editors/json/JsonTree'))
 
 export default function SharePage({ id }: { id: string }) {
  useTheme()
@@ -96,7 +97,7 @@ export default function SharePage({ id }: { id: string }) {
      <div className="share-content-heading"><div><h1>{record.title}</h1><p>{record.mode === 'snapshot' ? '分享快照' : '实时内容'} · {record.files.length} 个文件</p></div><div className="share-content-actions"><Button variant="outline" disabled={!principal.data || !file || busy || !!metadata.error} title={principal.data ? '创建独立副本，不覆盖已有文件' : '登录后可保存到自己的工作区'} onClick={() => {if (principal.data && file) setImportTarget({ file, principal: principal.data, includeAttachments: file.path === record.root })}}>保存到我的工作区</Button>{file && <AttachmentDownload className="button button-outline" href={shareFileURL(id, file.id, 'download')}>下载当前文件</AttachmentDownload>}</div></div>
    {principal.error && <p role="alert">{principal.error.message}<Button onClick={() => void principal.refetch()}>重试登录状态</Button></p>}
    <div className="share-reader-layout">{record.files.length > 1 && <nav className="share-files" aria-label="分享中的文件">{record.files.map(entry => <button key={entry.id} aria-current={file?.id === entry.id ? 'page' : undefined} onClick={() => select(entry.id)}>{entry.path}</button>)}</nav>}
-   <section className="share-reader" aria-label="分享内容">{file && <div className="share-file-heading"><span>{file.path}</span><Button onClick={() => {setImageError(false);void metadata.refetch();void content.refetch()}}>刷新内容</Button>{metadata.data?.viewer === 'markdown' && <Button aria-pressed={showSource} onClick={() => setShowSource(value => !value)}>{showSource ? '查看预览' : '查看源码'}</Button>}</div>}
+   <section className="share-reader" aria-label="分享内容">{file && <div className="share-file-heading"><span>{file.path}</span><Button onClick={() => {setImageError(false);void metadata.refetch();void content.refetch()}}>刷新内容</Button>{metadata.data && (metadata.data.viewer === 'markdown' || hasJsonTree(metadata.data.viewer, file.path)) && <Button aria-pressed={showSource} onClick={() => setShowSource(value => !value)}>{showSource ? metadata.data.viewer === 'markdown' ? '查看预览' : '查看树形' : '查看源码'}</Button>}</div>}
     {metadata.isPending && <p role="status">正在读取文件…</p>}
     {(metadata.error || content.error) && <div role="alert"><p>{metadata.error?.message ?? content.error?.message}</p><Button onClick={() => {pendingPassword.current = undefined;setProof(undefined);setRecord(undefined);void info.refetch();setError('请重新进入分享；若已暂停或过期，将无法继续读取。')}}>重新检查分享</Button></div>}
     {metadata.data && !metadata.error && <Suspense fallback={<p role="status">正在加载预览…</p>}>
@@ -105,7 +106,7 @@ export default function SharePage({ id }: { id: string }) {
       const href = a.getAttribute('href') ?? '';if (href.startsWith('?file=')) {event.preventDefault();const next = new URLSearchParams(href.slice(1)).get('file');if (next && record.files.some(file => file.id === next)) select(next)}
       else if (href === '#not-included') {event.preventDefault();notify.info('此文件未包含在分享中。')}
       else if (/^https?:\/\//i.test(href)) {event.preventDefault();window.open(href, '_blank', 'noopener,noreferrer')}
-     }}><SharedMarkdown html={content.data.html} /></div> : <>
+     }}><SharedMarkdown html={content.data.html} /></div> : hasJsonTree(metadata.data.viewer, file!.path) && !showSource ? <JsonTree source={content.data.content} /> : <>
       {metadata.data.viewer === 'text' && <MarkupPreview key={file!.id} path={file!.path} readSource={() => content.data!.content} />}
       <pre className="shared-source">{content.data.content}</pre>
      </>) : metadata.data.viewer === 'image' ? <div className="shared-image">{imageError ? <p role="alert">图片无法加载，分享可能已失效，请重新检查分享。</p> : <img src={previewURL} alt={file!.path} onError={() => setImageError(true)} />}</div>

@@ -2,6 +2,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/lang
 import { StateField, type EditorState, type Range } from '@codemirror/state'
 import { Decoration, EditorView } from '@codemirror/view'
 import { highlightTree, tags } from '@lezer/highlight'
+import { contextualHighlighting } from './contextual-highlighting'
 
 const rainbowColors = ['brace', 'bracket', 'paren', 'number', 'property', 'keyword']
 
@@ -42,17 +43,28 @@ const rainbowBrackets = StateField.define({
 })
 
 export const codeHighlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.typeName, tags.className, tags.bool, tags.null], color: 'var(--syntax-keyword)' },
+  { tag: tags.keyword, color: 'var(--syntax-keyword)' },
+  { tag: [tags.controlKeyword, tags.controlOperator], color: 'var(--syntax-control)' },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: 'var(--syntax-type)' },
+  { tag: [tags.bool, tags.null, tags.atom], color: 'var(--syntax-literal)' },
+  { tag: tags.variableName, color: 'var(--syntax-variable)' },
+  { tag: [tags.constant(tags.variableName), tags.constant(tags.propertyName), tags.self], color: 'var(--syntax-constant)' },
   { tag: tags.operator, color: 'var(--syntax-operator)' },
-  { tag: [tags.propertyName, tags.attributeName], color: 'var(--syntax-property)' },
+  { tag: tags.propertyName, color: 'var(--syntax-property)' },
+  { tag: tags.tagName, color: 'var(--syntax-tag)' },
+  { tag: tags.attributeName, color: 'var(--syntax-attribute)' },
   { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: 'var(--syntax-function)' },
-  { tag: [tags.string, tags.special(tags.string)], color: 'var(--syntax-string)' },
-  { tag: tags.number, color: 'var(--syntax-number)' },
+  { tag: [tags.string, tags.special(tags.string), tags.character, tags.attributeValue], color: 'var(--syntax-string)' },
+  { tag: [tags.number, tags.unit], color: 'var(--syntax-number)' },
+  { tag: tags.regexp, color: 'var(--syntax-regexp)' },
+  { tag: tags.escape, color: 'var(--syntax-escape)' },
+  { tag: [tags.annotation, tags.macroName], color: 'var(--syntax-annotation)' },
   { tag: tags.punctuation, color: 'var(--syntax-operator)' },
   { tag: tags.brace, color: 'var(--syntax-brace)' },
   { tag: tags.squareBracket, color: 'var(--syntax-bracket)' },
   { tag: tags.paren, color: 'var(--syntax-paren)' },
-  { tag: [tags.comment, tags.meta], color: 'var(--muted-foreground)' },
+  { tag: tags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
+  { tag: tags.meta, color: 'var(--muted-foreground)' },
   { tag: [tags.heading, tags.link], color: 'var(--accent)' },
   { tag: tags.strong, fontWeight: 'bold' }, { tag: tags.emphasis, fontStyle: 'italic' },
 ])
@@ -71,5 +83,6 @@ export const codeTheme = [
     '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
   }),
   syntaxHighlighting(codeHighlightStyle),
+  contextualHighlighting,
   rainbowBrackets,
 ]

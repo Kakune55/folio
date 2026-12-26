@@ -4,6 +4,8 @@ import { markdownLinkGestures } from './link-gestures'
 import { SourceNavigation } from '../navigation/SourceNavigation'
 import { createPortal } from 'react-dom'
 import { TableGrid } from '../table/TableGrid'
+import JsonTree from '../json/JsonTree'
+import { hasJsonTree } from '../../services/viewer'
 import { literalRange } from '../../features/search/location'
 import type { SearchTarget, SearchLocated } from '../../features/search/location'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -82,6 +84,8 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
   const tableSerializer = useRef<(state: EditorState) => string>(undefined)
   const isMarkdown = session.viewer === 'markdown'
   const showTable = session.viewer === 'table' && session.mode === 'rich'
+  const showTree = hasJsonTree(session.viewer, session.path) && session.mode === 'rich'
+  const treeSource = showTree ? session.source : ''
   const rawTableSource = useCallback((state?: EditorState) => {
     if (!state) return session.source
     if (!tableSerializer.current) throw new Error('表格原始字节映射已失效，未应用编辑。')
@@ -333,7 +337,7 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
       }
     } else range = literalRange(view.state.doc.toString(), searchTarget.query)
     if (range) {
-      if (session.viewer === 'table' && session.mode === 'rich') sessions.setMode(session.path, 'source')
+      if (!isMarkdown && session.mode === 'rich') sessions.setMode(session.path, 'source')
       // 显式搜索导航优先，不能再被初始化的延迟滚动恢复覆盖。
       if (restoreFrame.current !== null) cancelAnimationFrame(restoreFrame.current)
       restoreFrame.current = null
@@ -341,10 +345,26 @@ export default function SourceEditor({ session, sessions, onBlocked, bridge, sea
       view.focus()
     }
     onSearchLocated?.(searchTarget, !!range)
-  }, [searchTarget, onSearchLocated, session, session.locked, sessions])
+  }, [searchTarget, onSearchLocated, session, session.locked, sessions, isMarkdown])
   return <div className="editor-content-column">{isMarkdown && formatbarVisible && <div id={`formatbar-${session.id}`} className="editor-formatbar" role="toolbar" aria-label="Markdown 格式">{formats.map(({ label, icon: Icon, run }) => <Button key={label} size="icon" aria-label={label} title={label} disabled={session.locked || session.composing} onMouseDown={event => event.preventDefault()} onClick={() => { if (editorView.current) run(editorView.current) }}><Icon size={15} /></Button>)}<TableControls view={navigationView} disabled={!!(session.locked || session.composing || session.compositionInterrupted)} onBlocked={onBlocked} /></div>}
-    <div hidden={showTable} className={`source-host ${isMarkdown ? 'markdown-host' : ''} ${isMarkdown && session.mode === 'rich' ? 'live-preview-host' : ''}`} data-mode={isMarkdown ? session.mode : 'source'} ref={host} />
+    <div hidden={showTable || showTree} className={`source-host ${isMarkdown ? 'markdown-host' : ''} ${isMarkdown && session.mode === 'rich' ? 'live-preview-host' : ''}`} data-mode={isMarkdown ? session.mode : 'source'} ref={host} />
+    {showTree && navigationView && <JsonTree source={treeSource} locate={(from, to) => {
+      sessions.setMode(session.path, 'source')
+      requestAnimationFrame(() => {
+        if (editorView.current !== navigationView || session.mode !== 'source') return
+        // 树中的范围对应原文，CodeMirror 去掉 BOM 并将 CRLF 视作一个字符。
+        const normalized = (text: string) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+        if (normalized(treeSource) !== navigationView.state.doc.toString()) {
+          onBlocked?.('正文已变化，请重新打开树形视图定位。')
+          return
+        }
+        const anchor = normalized(treeSource.slice(0, from)).length
+        const head = normalized(treeSource.slice(0, to)).length
+        navigationView.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+        navigationView.focus()
+      })
+    }} />}
     {showTable && navigationView && <TableGrid view={navigationView} raw={rawTableSource} path={session.path} workspaceId={workspaceId} queryKey={positionKey && `folio.table-query.v1:${JSON.stringify([positionKey, session.path])}`} disabled={session.locked || !!session.compositionInterrupted} imeActive={!!session.composing} onComposition={tableComposition} onSource={() => sessions.setMode(session.path, 'source')} onBlocked={onBlocked} />}
-    {!showTable && navigationTarget && navigationView && createPortal(<SourceNavigation view={navigationView} markdown={isMarkdown} />, navigationTarget)}
+    {!showTable && !showTree && navigationTarget && navigationView && createPortal(<SourceNavigation view={navigationView} markdown={isMarkdown} />, navigationTarget)}
   </div>
 }
